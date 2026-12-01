@@ -320,6 +320,17 @@ def test_training_sheet_offers_only_current_or_future_brochure_intakes(desk, set
     assert [intake["label"] for intake in course["intakes"]] == expected
 
 
+def test_desp_initial_sheet_and_call_guide_do_not_require_ssiap3(desk):
+    client, _, _ = desk
+    html = client.get("/secretariat").get_data(as_text=True)
+    catalogue, _ = json.JSONDecoder().raw_decode(html.split("const formations=", 1)[1])
+    course = next(record for record in catalogue if record["code"] == "DESP_INIT")
+    guide = " ".join(f"{label} {question}" for label, question in course["admission_checks"])
+    for text in (course["prerequisites"], guide):
+        assert "entretien d’admission" in text
+        assert not application.is_ssiap3(text)
+
+
 def test_secretariat_complete_dom_journeys(desk, monkeypatch, set_offer_month):
     """Execute the rendered inline script with a DOM, mocked CRM and Calendly.
 

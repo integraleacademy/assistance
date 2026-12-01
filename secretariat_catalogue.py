@@ -135,7 +135,7 @@ PROFESSIONAL_COURSES = {
     "DESP_INIT": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/desp-initial",
         "audience": "Créateurs, repreneurs et futurs responsables d’une entreprise de sécurité privée.",
-        "prerequisites": "Être majeur et maîtriser le français. Niveau bac ou équivalent, SSIAP 3, expérience à responsabilités ou avis favorable à l’entretien d’admission.",
+        "prerequisites": "Être majeur et maîtriser le français. L’admission est possible avec un niveau bac ou équivalent, une expérience à responsabilités ou un avis favorable à l’entretien d’admission.",
         "location": "Puget-sur-Argens ou Paris selon la session",
         "format": "Distanciel et présentiel", "rhythm": "5 semaines à distance (175 h), puis 2 semaines en centre (70 h).",
         "topics": ["Créer ou reprendre une entreprise de sécurité", "Respecter les obligations réglementaires", "Construire un budget et une offre commerciale", "Gérer le personnel et piloter les prestations"],
@@ -253,7 +253,7 @@ DESK_ADMISSION = {
     "SSIAP3": [("Voie diplôme", "Êtes-vous titulaire d’un diplôme de niveau 4, soit le niveau du baccalauréat, ou d’un niveau supérieur ?"),
                ("Autre voie d’accès", "À défaut, il faut un SSIAP 2 ou l’ancien diplôme ERP 2 ou IGH 2, avec trois ans d’exercice comme chef d’équipe. Préparez le diplôme et les justificatifs d’emploi."), FIRST_AID_CHECK],
     "DESP_INIT": [("Projet", "Souhaitez-vous créer, reprendre ou diriger une entreprise de sécurité privée ? Il faut être majeur et maîtriser le français oral et écrit."),
-                  ("Admission", "Demandez si la personne a le niveau bac, le SSIAP 3 ou une expérience à responsabilités. L’entretien d’admission permet aussi d’étudier un autre profil."),
+                  ("Admission", "Avez-vous le niveau bac ou équivalent, ou avez-vous déjà exercé des responsabilités professionnelles ? Si votre parcours est différent, votre candidature peut être étudiée lors de l’entretien d’admission."),
                   ("Après le titre", f"Pour diriger l’entreprise, une demande distincte d’agrément est à déposer auprès du {SECURITY_AUTHORITY}.")],
     "DESP_VAE": [("Expérience", "Quelles responsabilités avez-vous déjà exercées en sécurité privée ? Par exemple, gérer une équipe, un budget, des contrats ou l’exploitation d’une agence."),
                  ("Justificatifs", "Prévoyez des preuves de ces activités, comme une fiche de poste, une attestation d’employeur ou des réalisations professionnelles."),
