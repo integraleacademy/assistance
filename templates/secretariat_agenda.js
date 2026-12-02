@@ -2,19 +2,33 @@
   const panel = document.getElementById('deskAgenda');
   const input = document.getElementById('agendaDay');
   const toggle = document.getElementById('agendaToggle'), body = document.getElementById('agendaPanel');
+  const toggleLabel = document.getElementById('agendaToggleLabel');
+  const closeButton = document.getElementById('agendaPanelClose');
   const compact = window.matchMedia?.('(max-width: 800px)');
   let chosenState;
   function setExpanded(value) {
     toggle.setAttribute('aria-expanded', String(value));
-    toggle.title = value ? 'Replier l’agenda téléphonique' : 'Ouvrir l’agenda téléphonique';
-    toggle.setAttribute('aria-label', toggle.title);
+    if (toggleLabel) {
+      toggleLabel.textContent = value ? 'Fermer l’agenda' : 'Ouvrir l’agenda';
+      panel.closest('.desk-agenda').hidden = !value;
+    } else {
+      toggle.title = value ? 'Replier l’agenda téléphonique' : 'Ouvrir l’agenda téléphonique';
+      toggle.setAttribute('aria-label', toggle.title);
+    }
     body.hidden = !value;
   }
   setExpanded(!compact?.matches);
   toggle.onclick = () => {
     chosenState = body.hidden;
     setExpanded(chosenState);
+    if (chosenState) closeButton?.focus();
+    if (chosenState && toggleLabel && compact?.matches) panel.scrollIntoView({block: 'start'});
     if (input && !body.hidden) refreshVisible();
+  };
+  if (closeButton) closeButton.onclick = () => {
+    chosenState = false;
+    setExpanded(false);
+    toggle.focus({preventScroll: true});
   };
   compact?.addEventListener('change', event => {
     setExpanded(chosenState ?? !event.matches);

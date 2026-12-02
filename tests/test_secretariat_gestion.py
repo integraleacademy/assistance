@@ -128,7 +128,12 @@ def test_external_desk_can_report_without_repeating_an_uncertain_delivery(desk, 
     operator = app.app.test_client()
     operator.post("/login?next=/secretariat/gestion", data={"email": account["email"], "password": account["password"]})
     assert b'id="deskFeedback"' in operator.get("/secretariat/gestion").data
-    assert b'id="deskFeedback"' not in app.app.test_client().get("/secretariat/gestion").data
+    public = app.app.test_client()
+    assert b'id="deskFeedback"' in public.get("/secretariat/gestion").data
+    assert public.get("/api/secretariat/session").status_code == 401
+    assert operator.get("/api/secretariat/session").headers["Cache-Control"] == "private, no-store"
+    with operator.session_transaction() as scope:
+        assert operator.get("/api/secretariat/session").json == {"csrf": scope["external_access_csrf"]}
     with operator.session_transaction() as session:
         headers = {"X-CSRF-Token": session["external_access_csrf"]}
     msg = {"call_key": "b" * 32, "message": "Comment obtenir le plan d’accès ?"}
@@ -271,6 +276,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
     browser_api = pytest.importorskip("playwright.sync_api")
     client, _ = desk
     calls, _, event = calendar
+    feedback_deliveries = []
+    monkeypatch.setattr(app, "send_email_html", lambda *args: feedback_deliveries.append(args) or True)
     if booking_mode == "sms":
         def fake_delivery(_data, entry, _contact, only=None):
             entry["email_summary_status"] = "sent" if only == "email" else "failed"
@@ -311,18 +318,36 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 requested_paths.append(url.path)
                 if url.path.endswith("/prefill-schema"):
                     return req.fulfill(json=app._secretariat_booking_schema(event["scheduling_url"], [event]))
+                if booking_mode == "sms" and url.path == "/api/secretariat/demandes" and requested_paths.count(url.path) == 1:
+                    with client.session_transaction() as expired:
+                        expired.clear()
                 response = client.open(url.path + ("?" + url.query if url.query else ""), method=req.request.method,
                                        data=req.request.post_data, headers={k:v for k,v in req.request.headers.items() if k in {"content-type", "x-csrf-token"}})
                 if booking_mode == "return_to_calendly" and url.path == "/api/secretariat/demandes" and requested_paths.count(url.path) == 1:
                     assert response.status_code == 201
                     return req.abort()
+                if booking_mode == "sms" and url.path.endswith("/information-manquante"):
+                    assert response.status_code == 200 and response.json["status"] == "sent"
+                    attempts = requested_paths.count(url.path)
+                    if attempts <= 2:
+                        return req.fulfill(json={} if attempts == 1 else {"status": "unexpected"})
                 req.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
             page.route("**/*", route)
             page.goto("https://desk.test/secretariat/gestion")
             assert page.locator('[data-step="3"]').is_visible()
             assert page.locator("#trainingAiPanel").count() == 0
+            if booking_mode == "sms":
+                page.click("#openDeskFeedback")
+                page.locator("#feedbackDialog #deskFeedbackText").fill("Où stationner pendant le stage ?")
+                page.click("#closeDeskFeedback")
+                assert not feedback_deliveries
             width_with_agenda = page.locator(".card").bounding_box()["width"]
-            page.get_by_role("button", name="Replier l’agenda téléphonique").click()
+            assert page.locator("#agendaToggleLabel").inner_text() == "Fermer l’agenda"
+            local_close = page.get_by_role("button", name="Fermer le panneau de l’agenda téléphonique", exact=True)
+            assert local_close.locator(".agenda-close-icon").bounding_box()["width"] >= 44
+            assert local_close.locator(".agenda-close-icon").bounding_box()["height"] >= 44
+            local_close.click()
+            assert page.locator("#agendaToggle").evaluate("button => document.activeElement === button")
             assert page.locator(".card").bounding_box()["width"] > width_with_agenda + 150
             for term in ["A3P", "garde du corps", "APR", "bodyguard"]:
                 page.fill("#formationSearch", term)
@@ -342,17 +367,50 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert page.input_value("#prenom") == "Chloé" and page.input_value("#email") == MAIL
             page.click("#callerSubmit")
             assert page.locator("#qualificationForm").evaluate("f => getComputedStyle(f.firstElementChild).gridTemplateColumns.split(' ').length") == 1
-            page.get_by_label("Aide sur l’Identité Numérique La Poste", exact=True).click()
-            assert page.get_by_text("faire vérifier votre identité en ligne ou en bureau de poste", exact=False).is_visible()
+            page.check('[name="france_travail"][value="OUI"]')
+            page.check('[name="cnaps_ok"][value="NON"]')
+            if booking_mode == "sms":
+                page.set_viewport_size({"width": 390, "height": 844})
+            helpers = page.locator("#qualificationForm .question-help-toggle")
+            assert helpers.count() == 10
+            for button in helpers.all():
+                assert button.is_visible() and "Que dire ?" in button.inner_text()
+                assert button.bounding_box()["height"] >= 44
+                button.click()
+                answer = page.locator("#" + button.get_attribute("aria-controls"))
+                assert answer.is_visible() and "Masquer l’aide" in button.inner_text()
+                assert page.locator(".question-help-answer:visible").count() == 1
+            last = helpers.last
+            last.press("Escape")
+            assert last.get_attribute("aria-expanded") == "false" and last.evaluate("b => document.activeElement === b")
+            identity_help = page.get_by_role("button", name="Que dire ? — l’Identité Numérique La Poste")
+            identity_help.press("Enter")
+            assert page.locator("#identite_numerique-help").is_visible()
+            assert "votre téléphone ou faites-vous accompagner en bureau de poste" in page.locator("#identite_numerique-help").inner_text()
+            page.get_by_role("button", name="Masquer l’aide — l’Identité Numérique La Poste").click()
+            assert page.locator("#identite_numerique-help").is_hidden()
+            if booking_mode == "sms":
+                page.set_viewport_size({"width": 1280, "height": 900})
             questions = page.locator('#qualificationForm [id$="-question"]').all_text_contents()
             assert questions.index("Êtes-vous inscrit à France Travail ?") < questions.index("Souhaitez-vous demander un financement à France Travail ?")
             for key in ["cpf_consulte", "inscrit_ft", "france_travail", "financement_perso", "identite_numerique", "cnaps_ok", "devis"]:
                 page.check(f'[name="{key}"][value="OUI" i]' if key == "cnaps_ok" else f'[name="{key}"][value="NON"]')
             page.click("#nextQualification")
-            assert page.locator(".desk-agenda").bounding_box()["width"] <= 55
+            assert page.locator(".desk-agenda").is_hidden()
+            page.set_viewport_size({"width": 320, "height": 780})
+            brand, notes, agenda, feedback = [page.locator(selector).bounding_box() for selector in
+                                              (".masthead .brand", "#openCallNotes", "#agendaToggle", "#openDeskFeedback")]
+            assert brand["y"] < agenda["y"] and notes["y"] < feedback["y"]
+            assert brand["x"] + brand["width"] < notes["x"]
+            assert agenda["x"] + agenda["width"] < feedback["x"] and abs(agenda["y"] - feedback["y"]) <= 2
             page.set_viewport_size({"width": 390, "height": 780})
             assert page.locator("#agendaPanel").is_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.get_by_role("button", name="Ouvrir l’agenda", exact=True).click()
+            assert page.locator("#agendaPanel").is_visible()
+            assert local_close.evaluate("button => document.activeElement === button")
+            assert page.locator("#agendaToggleLabel").inner_text() == "Fermer l’agenda"
+            page.get_by_role("button", name="Fermer l’agenda", exact=True).click()
             if booking_mode == "sms":
                 page.click('[data-go-step="2"]')
                 page.fill("#email", "")
@@ -363,8 +421,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 page.click('[data-go-step="6"]')
                 assert page.locator('[data-step="6"]').is_visible()
             page.set_viewport_size({"width": 1024, "height": 800})
-            assert page.locator(".desk-agenda").bounding_box()["width"] <= 55
-            page.get_by_role("button", name="Ouvrir l’agenda téléphonique").click()
+            assert page.locator(".desk-agenda").is_hidden()
+            page.get_by_role("button", name="Ouvrir l’agenda", exact=True).click()
             assert page.locator(".desk-agenda").bounding_box()["width"] >= 250
             page.set_viewport_size({"width": 1280, "height": 900})
             assert page.locator("#calendlyInline iframe").count() == 0
@@ -374,7 +432,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 assert page.locator("#deskReminderChoice").is_hidden()
                 assert page.locator("#reviewRequest").is_disabled()
             else:
-                page.click("#chooseSmsBooking")
+                page.get_by_role("button", name="RDV avec rappel SMS", exact=True).click()
                 page.locator("#deskSlot optgroup option").wait_for(state="attached")
                 assert page.locator("#calendlyInline iframe").count() == 0
                 assert page.input_value("#deskSmsNumber") == "+33639980042"
@@ -417,6 +475,9 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.click("#resumeCall")
             page.click("#reviewRequest")
             assert page.locator('[data-step="7"]').is_visible()
+            assert page.locator("#reviewFeedbackSlot #deskFeedbackHeading").is_visible()
+            if booking_mode == "sms":
+                assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
             overview = page.locator("#reviewOverview")
             assert MAIL in overview.inner_text() and "Carte professionnelle" in overview.inner_text()
             page.fill("#precision", "Souhaite connaître les modalités d’inscription.")
@@ -430,6 +491,16 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert overview.locator("dt", has_text="Inscription à France Travail").locator("..").locator("dd").inner_text() == "Oui"
             assert page.input_value("#precision") == "Souhaite connaître les modalités d’inscription."
             page.click("#finish")
+            if booking_mode == "sms":
+                page.locator("#callReconnectLink").wait_for()
+                assert page.locator('[data-step="7"]').is_visible() and requested_paths.count("/api/secretariat/demandes") == 1
+                assert page.input_value("#precision") == "Souhaite connaître les modalités d’inscription."
+                assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
+                # A separate tab re-authenticates. The active call still has the old page and must refresh its token.
+                with client.session_transaction() as restored:
+                    restored["user_email"] = "clement@integraleacademy.com"
+                    restored["external_access_csrf"] = "renewed-desk-token"
+                page.click("#finish")
             if booking_mode == "return_to_calendly":
                 page.locator("#error").wait_for()
                 page.fill("#precision", "Texte modifié après la perte de la réponse.")
@@ -437,6 +508,18 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.locator('[data-step="8"]').wait_for()
             if booking_mode == "return_to_calendly":
                 assert "premier envoi" in page.locator("#doneSummary").inner_text()
+            assert page.locator("#savedFeedbackSlot #deskFeedbackHeading").is_visible()
+            if booking_mode == "sms":
+                for attempt in range(2):
+                    page.locator("#deskFeedbackStatus").get_by_text("Votre texte est conservé.", exact=False).wait_for()
+                    assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
+                    page.click("#sendDeskFeedback")
+                    page.wait_for_function("(count) => performance.getEntriesByType('resource').filter(e => e.name.endsWith('/information-manquante')).length >= count", arg=attempt + 2)
+                page.locator("#savedFeedbackSlot").get_by_text("Signalement envoyé à Clément.").wait_for()
+                assert len(feedback_deliveries) == 1 and feedback_deliveries[0][0] == "clement@integraleacademy.com"
+                assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
+            else:
+                assert not feedback_deliveries
             saved = page.locator("#savedOverview").inner_text()
             assert MAIL in saved and "Souhaite connaître les modalités d’inscription." in saved
             assert "Carte professionnelle" in saved and "Dates à définir" in saved
@@ -445,7 +528,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 retry.locator("input").fill("corrected@example.test")
                 retry.get_by_role("button", name="Renvoyer l’e-mail").click()
                 page.locator("#savedOverview").get_by_text("corrected@example.test", exact=True).wait_for()
-            assert requested_paths.count("/api/secretariat/demandes") == (2 if booking_mode == "return_to_calendly" else 1)
+            assert requested_paths.count("/api/secretariat/demandes") == {"sms": 3, "return_to_calendly": 2, "calendly": 1}[booking_mode]
             assert len(calls) == (1 if booking_mode == "sms" else 0)
             assert errors == []
         finally:
@@ -499,13 +582,13 @@ def test_aps_prerequisites_and_residence_example_for_the_paris_date(desk):
     assert "<h3>Prérequis</h3>" in page
     assert all("?" not in detail for checks in [*DESK_ADMISSION.values(), BTS_CHECKS] for _, detail in checks)
     assert "Êtes-vous inscrit à France Travail ?" in page
-    help_texts = re.findall(r'<details class="question-help">.*?<p>(.*?)</p></details>', page)
+    help_texts = re.findall(r'<p class="question-help-answer" id="[^"]+" hidden>(.*?)</p>', page)
     assert len(help_texts) == 10
     assert all(0 < len(text.split()) <= 35 for text in help_texts)
     assert any("en bureau de poste" in text and "sur votre téléphone" in text for text in help_texts)
     assert any("le centre prépare et dépose votre demande" in text for text in help_texts)
     cutoff = residence_permit_cutoff(datetime.now(app.secretariat_calls.PARIS).date())
-    assert any(f"{cutoff:%d/%m/%Y} au plus tard" in text for text in help_texts)
+    assert any(f"depuis le {cutoff:%d/%m/%Y}" in text for text in help_texts)
     assert residence_permit_cutoff(date(2026, 11, 25)) == date(2021, 11, 25)
     assert residence_permit_cutoff(date(2028, 2, 29)) == date(2023, 2, 28)
     for name in ("CNAPS", "CNAPS (ministère de l’Intérieur)", "ministère de l’Intérieur (CNAPS)", app.SECURITY_AUTHORITY):

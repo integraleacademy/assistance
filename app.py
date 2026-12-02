@@ -4318,6 +4318,13 @@ def _secretariat_private(value, status=200):
     return response
 
 
+@app.get("/api/secretariat/session")
+def secretariat_desk_session():
+    if not _secretariat_role():
+        return _secretariat_private(jsonify(error="Connexion au secrétariat requise."), 401)
+    return _secretariat_private(jsonify(csrf=crm_external_access.csrf_token()))
+
+
 @app.get("/api/secretariat/agenda")
 def secretariat_agenda():
     if not _secretariat_role():
@@ -4747,6 +4754,10 @@ def api_secretariat_demandes():
     payload = request.get_json(silent=True) or {}
     if payload.get("type") not in {"formation", "autre"}:
         return jsonify({"ok": False, "error": "Type de demande invalide"}), 400
+    if payload.get("desk_session_required") is True:
+        if not _secretariat_role():
+            return _secretariat_private(jsonify(error="Reconnectez-vous pour enregistrer cet appel."), 401)
+        crm_external_access._require_csrf()
     call_key = _secretariat_call_key(payload)
     if "call_key" in payload and not call_key:
         return jsonify(error="Identifiant de l’appel invalide."), 400

@@ -254,7 +254,11 @@ notesForm.addEventListener('submit', async event => {
 async function postDeskData(path, payload) {
   const response = await fetch(path, {method: 'POST', headers: deskJsonHeaders(), body: JSON.stringify(payload)});
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.ok === false) throw new Error(result.error || 'L’enregistrement a échoué. Réessayez.');
+  if (!response.ok || result.ok === false) {
+    const error = new Error(result.error || 'L’enregistrement a échoué. Réessayez.');
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -262,47 +266,154 @@ async function postDeskData(path, payload) {
 const callSubmissions = new Map();
 async function submitDeskCall(payload) {
   if (formationFirst) {
+    if (deskSessionRequired) payload.desk_session_required = true;
     payload.submission_id = newDeskCallKey();
     callSubmissions.set(payload.submission_id, payload);
   }
-  const result = await postDeskData('/api/secretariat/demandes', payload);
+  let result;
+  const postCall = () => postDeskData('/api/secretariat/demandes', payload);
+  try {
+    result = await postCall();
+  } catch (error) {
+    if (!deskFeedback || ![401, 403].includes(error.status)) throw error;
+    deskSessionRequired = payload.desk_session_required = true;
+    const errorTarget = notesDialog.open ? interruptError : currentStep === 6 ? appointmentError : document.getElementById('error');
+    errorTarget.before(callReconnect);
+    callReconnect.hidden = false;
+    if (!await refreshFeedbackSession()) throw new Error('Enregistrement en attente de votre reconnexion.');
+    result = await postCall();
+  }
+  if (callReconnect) callReconnect.hidden = true;
   if (formationFirst && !result.demande?.id) throw new Error('La confirmation de l’enregistrement est indisponible. Réessayez.');
   browsingCourses = false;
-  if (deskFeedback && result.demande?.id) {
-    deskFeedback.dataset.requestId = result.demande.id;
-    deskFeedback.hidden = false;
-  }
   const savedPayload = callSubmissions.get(result.demande?.submission_id) || payload;
   renderReceipt(result, savedPayload);
   if (savedPayload !== payload) doneSummary.textContent += ' Le premier envoi avait déjà été enregistré. Le récapitulatif reprend les informations de cet envoi.';
   callSubmissions.clear();
   showStep(8);
+  if (deskFeedback) {
+    deskFeedback.dataset.requestId = result.demande.id;
+    document.getElementById('savedFeedbackSlot').append(deskFeedback);
+    document.getElementById('deskFeedbackHint').textContent = 'Vous pouvez aussi envoyer une précision après l’enregistrement de l’appel.';
+    feedbackSend.hidden = false;
+    if (feedbackField.value.trim()) void sendDeskFeedback();
+  }
 }
 
 const deskFeedback = document.getElementById('deskFeedback');
-deskFeedback?.addEventListener('submit', async event => {
-  event.preventDefault();
-  const field = document.getElementById('deskFeedbackText');
-  const status = document.getElementById('deskFeedbackStatus');
-  const send = deskFeedback.querySelector('button[type="submit"]');
-  const message = field.value.trim();
-  if (send.disabled) return;
+const feedbackField = document.getElementById('deskFeedbackText');
+const feedbackStatus = document.getElementById('deskFeedbackStatus');
+const feedbackSend = document.getElementById('sendDeskFeedback');
+const feedbackLogin = document.getElementById('deskFeedbackLogin');
+const feedbackDialog = document.getElementById('feedbackDialog');
+const newCallButton = document.getElementById('startNewDeskCall');
+const callReconnect = document.getElementById('callReconnect');
+let deskSessionRequired = Boolean(document.body.dataset.deskRole);
+let feedbackLoginOpened = false;
+let feedbackRecorded = false;
+let feedbackSessionRefresh = null;
+
+async function refreshFeedbackSession() {
+  // The operator may have signed in in another tab without reloading the current call.
+  if (!feedbackSessionRefresh) {
+    feedbackSessionRefresh = fetch('/api/secretariat/session', {cache: 'no-store'})
+      .then(async response => {
+        if (response.status === 401 || response.status === 403) {
+          delete document.body.dataset.deskCsrf;
+          feedbackLogin.hidden = false;
+          return false;
+        }
+        if (!response.ok) throw new Error('Connexion au secrétariat indisponible. Réessayez.');
+        const result = await response.json();
+        if (typeof result.csrf !== 'string' || !result.csrf) throw new Error('Connexion au secrétariat à vérifier.');
+        deskSessionRequired = true;
+        document.body.dataset.deskCsrf = result.csrf;
+        feedbackLogin.hidden = true;
+        feedbackLoginOpened = false;
+        return true;
+      }).finally(() => { feedbackSessionRefresh = null; });
+  }
+  return feedbackSessionRefresh;
+}
+
+for (const link of document.querySelectorAll('#deskFeedbackLoginLink, #callReconnectLink')) {
+  link.addEventListener('click', () => { feedbackLoginOpened = true; });
+}
+window.addEventListener('focus', () => {
+  if (feedbackLoginOpened) refreshFeedbackSession().then(connected => {
+    if (connected && !feedbackRecorded && feedbackField.value.trim()) {
+      feedbackStatus.textContent = deskFeedback.dataset.requestId
+        ? 'Connexion établie. Vous pouvez envoyer votre signalement.' : 'Connexion établie. Votre signalement sera envoyé à la fin de l’appel.';
+    }
+  }).catch(() => { feedbackStatus.textContent = 'Connexion à vérifier. Votre texte est conservé.'; });
+});
+
+document.getElementById('openDeskFeedback')?.addEventListener('click', () => {
+  if (currentStep === 7 || currentStep === 8) {
+    deskFeedback.scrollIntoView({block: 'center'});
+  } else {
+    document.getElementById('feedbackDialogSlot').append(deskFeedback);
+    feedbackDialog.showModal();
+  }
+  feedbackField.focus({preventScroll: true});
+});
+document.getElementById('closeDeskFeedback')?.addEventListener('click', () => feedbackDialog.close());
+feedbackDialog?.addEventListener('close', () => {
+  document.getElementById(deskFeedback.dataset.requestId ? 'savedFeedbackSlot' : 'reviewFeedbackSlot').append(deskFeedback);
+});
+
+async function sendDeskFeedback() {
+  if (feedbackSend.disabled || !deskFeedback.dataset.requestId) return;
+  const message = feedbackField.value.trim();
   if (!message) {
-    field.value = '';
-    field.reportValidity();
+    feedbackStatus.textContent = 'Saisissez la précision à transmettre.';
+    feedbackField.focus();
     return;
   }
-  field.readOnly = send.disabled = true;
-  status.textContent = 'Envoi en cours…';
+  feedbackField.readOnly = feedbackSend.disabled = newCallButton.disabled = true;
+  feedbackStatus.textContent = 'Envoi du signalement…';
+  const path = '/api/secretariat/demandes/' + encodeURIComponent(deskFeedback.dataset.requestId) + '/information-manquante';
+  const post = () => postDeskData(path, {call_key: deskCallKey, message});
   try {
-    const path = '/api/secretariat/demandes/' + encodeURIComponent(deskFeedback.dataset.requestId) + '/information-manquante';
-    const result = await postDeskData(path, {call_key: deskCallKey, message});
-    status.textContent = result.status === 'sent' ? 'Signalement envoyé à Clément.'
+    let result;
+    if (document.body.dataset.deskCsrf) {
+      try { result = await post(); }
+      catch (error) { if (error.status !== 401 && error.status !== 403) throw error; }
+    }
+    if (!result) {
+      if (!await refreshFeedbackSession()) {
+        feedbackStatus.textContent = 'Brouillon conservé. Connectez-vous pour envoyer votre signalement à Clément.';
+        return;
+      }
+      result = await post();
+    }
+    if (!['sent', 'unknown'].includes(result?.status)) {
+      throw new Error('La messagerie n’a pas confirmé le signalement. Votre texte est conservé. Réessayez.');
+    }
+    feedbackRecorded = true;
+    feedbackStatus.textContent = result.status === 'sent' ? 'Signalement envoyé à Clément.'
       : 'Signalement enregistré. La messagerie n’a pas confirmé sa réception.';
-  } catch (exception) {
-    status.textContent = exception instanceof TypeError ? 'Connexion interrompue. Réessayez l’envoi.' : exception.message;
-    field.readOnly = send.disabled = false;
+  } catch (error) {
+    feedbackStatus.textContent = error instanceof TypeError ? 'Connexion interrompue. Réessayez l’envoi.' : error.message;
+  } finally {
+    newCallButton.disabled = false;
+    feedbackField.readOnly = feedbackSend.disabled = feedbackRecorded;
   }
+}
+
+deskFeedback?.addEventListener('submit', event => { event.preventDefault(); void sendDeskFeedback(); });
+function feedbackBeforeUnload(event) {
+  if (!feedbackRecorded && feedbackField?.value.trim()) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+}
+window.addEventListener('beforeunload', feedbackBeforeUnload);
+newCallButton.addEventListener('click', () => {
+  if (!feedbackRecorded && feedbackField?.value.trim() &&
+      !window.confirm('Le signalement n’a pas été envoyé. Voulez-vous abandonner ce brouillon et commencer un nouvel appel ?')) return;
+  window.removeEventListener('beforeunload', feedbackBeforeUnload);
+  location.reload();
 });
 
 function receiptRow(label, value, status = '') {

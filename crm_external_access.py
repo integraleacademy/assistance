@@ -186,7 +186,7 @@ def install(legacy):
         # The call desk has its own identity checks and scoped agenda actions.
         if user.get("desk_access") is True and request.endpoint in {
             "secretariat", "secretariat_autres_demandes", "secretariat_transmettre_message",
-            "secretariat_agenda", "secretariat_calendly_prefill_schema", "secretariat_booking_slots",
+            "secretariat_desk_session", "secretariat_agenda", "secretariat_calendly_prefill_schema", "secretariat_booking_slots",
         } and request.method in {"GET", "HEAD"}:
             return None
         if user.get("desk_access") is True and request.method == "POST" and request.endpoint in {
