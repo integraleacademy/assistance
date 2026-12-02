@@ -1178,7 +1178,51 @@ function calendarPage(){
   calendarRefresh.onclick=()=>loadCalendar(true);
   loadCalendar();
 }
-function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${c.id}"`:''}><time>${esc(a.calendar_slot.time)}</time><i></i><div><b>${esc(a.name||'Rendez-vous Calendly')}</b><span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>${a.calendar_slot.phone?`<small class="calendar-phone">${esc(formatContactPhone(a.calendar_slot.phone))}</small>`:''}<small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>${calendarContactMetrics(c)}${calendarConversion(a)}</div><div class="calendar-event-side">${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}<span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>${appointmentResponseControl(a)}</div></article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
+const pendingWhatsAppCalls=new Map();
+const whatsAppUpdates=!C.external_meta && typeof BroadcastChannel==='function' ? new BroadcastChannel('crm-appel-whatsapp') : null;
+
+function whatsAppCallCheckbox(contact){
+ if(!contact.id || C.external_meta)return '';
+ const id=String(contact.id),checked=pendingWhatsAppCalls.get(id) ?? (contact.appel_whatsapp===true);
+ return `<label class="whatsapp-call"><input type="checkbox" data-whatsapp-contact="${esc(id)}" ${checked?'checked':''} ${pendingWhatsAppCalls.has(id)?'disabled':''}>Appel WhatsApp ?</label>`;
+}
+function showWhatsAppCall(id,checked){
+ mergeContactInStore(id,{appel_whatsapp:checked});
+ for(const row of displayedCalendarRows||[]){
+  if(row.contact && String(row.contact.id)===id)row.contact.appel_whatsapp=checked;
+ }
+ for(const input of page.querySelectorAll('[data-whatsapp-contact]')){
+  if(input.dataset.whatsappContact!==id)continue;
+  input.checked=pendingWhatsAppCalls.get(id) ?? checked;
+  input.disabled=pendingWhatsAppCalls.has(id);
+ }
+}
+if(whatsAppUpdates)whatsAppUpdates.onmessage=({data})=>{
+ if(typeof data?.id==='string' && typeof data.checked==='boolean')showWhatsAppCall(data.id,data.checked);
+};
+page.addEventListener('change',async event=>{
+ const input=event.target.closest('input[data-whatsapp-contact]');
+ if(!input)return;
+ const id=input.dataset.whatsappContact,value=input.checked;
+ if(pendingWhatsAppCalls.has(id))return;
+ pendingWhatsAppCalls.set(id,value);
+ showWhatsAppCall(id,value);
+ let confirmed=!value;
+ try{
+  const result=await api(`/api/crm/contacts/${encodeURIComponent(id)}/appel-whatsapp`,{
+   method:'PATCH',body:JSON.stringify({appel_whatsapp:value})
+  });
+  confirmed=result.appel_whatsapp;
+  whatsAppUpdates?.postMessage({id,checked:confirmed});
+ }catch(error){toast(error.message,true)}
+ finally{pendingWhatsAppCalls.delete(id);showWhatsAppCall(id,confirmed)}
+});
+function calendarPhone(appointment,contact){
+ const phone=appointment.calendar_slot.phone || contact.telephone;
+ if(!phone && !contact.id)return '';
+ return `<div class="calendar-phone-line">${phone?`<small class="calendar-phone">${esc(formatContactPhone(phone))}</small>`:''}${whatsAppCallCheckbox(contact)}</div>`;
+}
+function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${c.id}"`:''}><time>${esc(a.calendar_slot.time)}</time><i></i><div><b>${esc(a.name||'Rendez-vous Calendly')}</b><span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>${calendarPhone(a,c)}<small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>${calendarContactMetrics(c)}${calendarConversion(a)}</div><div class="calendar-event-side">${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}<span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>${appointmentResponseControl(a)}</div></article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
 async function loadCalendar(manual=false){
   const root=document.querySelector('#calendarContent'),button=document.querySelector('#calendarRefresh');
   if(!root)return;
@@ -1265,7 +1309,7 @@ function contactHeaderBadges(c){
 function contactHeaderEditor(c,last){
  const input=(name,label,type,value,autocomplete)=>`<label><span>${label}</span><input form="contactForm" data-header-contact-field name="${name}" type="${type}" value="${esc(value)}" autocomplete="${autocomplete}"></label>`;
  const coordinate=(name,label,type,value,autocomplete,copyLabel,copySuccess)=>`<label class="contact-header-coordinate contact-header-coordinate-${name}"><span>${label}</span><div class="contact-header-coordinate-control"><input form="contactForm" data-header-contact-field name="${name}" type="${type}" value="${esc(value)}" autocomplete="${autocomplete}"><button type="button" class="contact-copy" data-copy-field="${name}" data-copy-success="${copySuccess}" aria-label="${copyLabel}" title="${copyLabel}">Copier</button></div></label>`;
- return`<div class="contact-header-editor"><div class="contact-title-line"><h1 class="contact-header-title">Fiche de ${esc(displayName(c))}</h1><div class="contact-header-name-fields">${input('prenom','Prénom','text',formatFirstName(c.prenom),'given-name')}${input('nom','Nom','text',c.nom,'family-name')}</div></div><div class="contact-essential"><span><b>Commercial :</b> ${esc(c.commercial||(!C.external_meta&&C.first_name)||'Non assigné')}</span><span><b>Origine :</b> ${esc(c.origine||'Non renseignée')}</span><span><b>Dernier contact :</b> ${last?fmt(last.date):'Aucun contact'}</span>${contactHeaderActivitySummary(c)}</div><div class="contact-header-coordinate-fields">${coordinate('telephone','Téléphone','tel',formatContactPhone(c.telephone),'tel','Copier le numéro de téléphone','Numéro de téléphone copié')}${coordinate('mail','E-mail','email',c.mail,'email','Copier l’adresse e-mail','Adresse e-mail copiée')}</div></div>`;
+ return`<div class="contact-header-editor"><div class="contact-title-line"><h1 class="contact-header-title">Fiche de ${esc(displayName(c))}</h1><div class="contact-header-name-fields">${input('prenom','Prénom','text',formatFirstName(c.prenom),'given-name')}${input('nom','Nom','text',c.nom,'family-name')}</div></div><div class="contact-essential"><span><b>Commercial :</b> ${esc(c.commercial||(!C.external_meta&&C.first_name)||'Non assigné')}</span><span><b>Origine :</b> ${esc(c.origine||'Non renseignée')}</span><span><b>Dernier contact :</b> ${last?fmt(last.date):'Aucun contact'}</span>${contactHeaderActivitySummary(c)}</div><div class="contact-header-coordinate-fields"><div class="contact-phone-field">${coordinate('telephone','Téléphone','tel',formatContactPhone(c.telephone),'tel','Copier le numéro de téléphone','Numéro de téléphone copié')}${whatsAppCallCheckbox(c)}</div>${coordinate('mail','E-mail','email',c.mail,'email','Copier l’adresse e-mail','Adresse e-mail copiée')}</div></div>`;
 }
 async function showContact(id,initialTab='contactInfoTab'){
   stopActiveVoiceDictation();
@@ -1681,7 +1725,7 @@ function bindContact(c,initialTab='contactInfoTab'){
   if(headerPhoneInput)headerPhoneInput.addEventListener('blur',()=>{headerPhoneInput.value=formatContactPhone(headerPhoneInput.value)});
   form.addEventListener('input',autofillCnapsUsername);
   headerContactEditor?.addEventListener('input',autofillCnapsUsername);
-  const handleContactInput=e=>{const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}if(['formation','desp_type'].includes(e.target.name)){c.formation=form.formation.value;c.desp_type=form.desp_type.value;const defaultPrice=crmSalePriceFor(c.formation,c.desp_type);if(defaultPrice!==null&&form.prix_vente)form.prix_vente.value=String(defaultPrice);refreshSessions()}if(e.target.name==='lieu'){c.lieu=form.lieu.value;refreshSessions()}saveState.textContent='Enregistrement…';clearTimeout(timer);timer=setTimeout(async()=>{try{const previousSecondary=c.statut_secondaire||'',payload=contactFormPayload(form);if(payload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete payload.statut_demande_financement_ft;const updated=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(payload)});if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;Object.assign(c,updated);mergeContactInStore(c.id,updated);renderSavedCnapsCardValidity();renderActivityFeed();if((c.statut_secondaire||'')!==previousSecondary){showContact(c.id);toast('Deuxième timeline mise à jour automatiquement');return}form.prenom.value=c.prenom;form.nom.value=c.nom;form.telephone.value=formatContactPhone(c.telephone);form.mail.value=c.mail;document.querySelector('.contact-head>.avatar').textContent=initials(c);document.querySelector('.contact-header-title').textContent=`Fiche de ${displayName(c)}`;const journeyLabel=document.querySelector('.contact-journey-label');journeyLabel.textContent=contactJourney(c);journeyLabel.className=`contact-journey-label ${contactFormationTone(c)}`;window.CRMDocumentTitle.applyContact(c,C.section,C.page_label);saveState.textContent='✓ Enregistré';renderIntegrationScore(c);const savedRemainder=form.querySelector('[name=reste_a_charge_perso]:checked');if(!c.reste_a_charge_perso&&savedRemainder)savedRemainder.checked=false;conditional();if(['cpf','financement_ft','statut_demande_financement_ft'].includes(e.target.name))refreshFundingBadges(c);if(['mail','telephone'].includes(e.target.name))scheduleContactIntegrations(c)}catch(e){if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;saveState.textContent='Erreur';toast(e.message,true)}},550)};
+  const handleContactInput=e=>{if(e.target.matches('[data-whatsapp-contact]'))return;const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}if(['formation','desp_type'].includes(e.target.name)){c.formation=form.formation.value;c.desp_type=form.desp_type.value;const defaultPrice=crmSalePriceFor(c.formation,c.desp_type);if(defaultPrice!==null&&form.prix_vente)form.prix_vente.value=String(defaultPrice);refreshSessions()}if(e.target.name==='lieu'){c.lieu=form.lieu.value;refreshSessions()}saveState.textContent='Enregistrement…';clearTimeout(timer);timer=setTimeout(async()=>{try{const previousSecondary=c.statut_secondaire||'',payload=contactFormPayload(form);if(payload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete payload.statut_demande_financement_ft;const updated=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(payload)});if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;Object.assign(c,updated);mergeContactInStore(c.id,updated);renderSavedCnapsCardValidity();renderActivityFeed();if((c.statut_secondaire||'')!==previousSecondary){showContact(c.id);toast('Deuxième timeline mise à jour automatiquement');return}form.prenom.value=c.prenom;form.nom.value=c.nom;form.telephone.value=formatContactPhone(c.telephone);form.mail.value=c.mail;document.querySelector('.contact-head>.avatar').textContent=initials(c);document.querySelector('.contact-header-title').textContent=`Fiche de ${displayName(c)}`;const journeyLabel=document.querySelector('.contact-journey-label');journeyLabel.textContent=contactJourney(c);journeyLabel.className=`contact-journey-label ${contactFormationTone(c)}`;window.CRMDocumentTitle.applyContact(c,C.section,C.page_label);saveState.textContent='✓ Enregistré';renderIntegrationScore(c);const savedRemainder=form.querySelector('[name=reste_a_charge_perso]:checked');if(!c.reste_a_charge_perso&&savedRemainder)savedRemainder.checked=false;conditional();if(['cpf','financement_ft','statut_demande_financement_ft'].includes(e.target.name))refreshFundingBadges(c);if(['mail','telephone'].includes(e.target.name))scheduleContactIntegrations(c)}catch(e){if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;saveState.textContent='Erreur';toast(e.message,true)}},550)};
   form.oninput=handleContactInput;
   if(headerContactEditor)headerContactEditor.oninput=handleContactInput;
   autofillCnapsUsername();
@@ -1718,6 +1762,31 @@ function safeAdminUrl(value){try{const url=new URL(String(value||''));return ['h
 function bindSharedRefresh(c){document.querySelectorAll('#cnapsRefresh,#vaeRefresh').forEach(button=>button.onclick=()=>loadReglementaire(c,true))}
 function cnapsPanelHeader(actions=''){return `<div class="cnaps-head"><div class="cnaps-head-title"><span class="cnaps-head-icon" aria-hidden="true">${crmIcon('activity')}</span><div><span class="cnaps-eyebrow">GESTION STAGIAIRES</span><h4>Suivi du dossier CNAPS</h4><small>Données synchronisées en lecture seule</small></div></div>${actions?`<div class="cnaps-actions">${actions}</div>`:''}</div>`}
 function cnapsErrorState(title,message){return `<div class="cnaps-empty-state cnaps-error"><span aria-hidden="true">!</span><div><b>${esc(title)}</b><p>${esc(message)}</p></div></div>`}
+function cnapsStatusDay(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value||'');
+ if(!match)return 'Date non renseignée';
+ const date=new Date(value+'T12:00:00Z');
+ return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value
+  ? `${match[3]}/${match[2]}/${match[1]}` : 'Date non renseignée';
+}
+function cnapsReviewMarkup(review){
+ if(!review || !Array.isArray(review.status_history) || !Array.isArray(review.documents)){
+  return '<p class="cnaps-review">L’historique et le contrôle des pièces sont indisponibles.</p>';
+ }
+ const history=review.status_history.map(event=>`<li><span>${esc(event.status)}</span><time>${cnapsStatusDay(event.date)}</time></li>`).join('');
+ const labels={conforme:'Conforme',non_conforme:'Non conforme',pending:'À vérifier',
+  notified_expected:'Non conforme · remplacement attendu',missing:'Manquante'};
+ const pieces=review.documents;
+ const received=pieces.filter(doc=>doc.status!=='missing').length;
+ const conform=pieces.filter(doc=>doc.status==='conforme').length;
+ const missing=pieces.length-received;
+ let summary='Aucune pièce reçue';
+ if(received)summary=conform===pieces.length?'Toutes les pièces reçues sont conformes':`${conform} / ${received} pièces reçues conformes`;
+ if(missing)summary+=` · ${missing} pièce${missing>1?'s manquantes':' manquante'}`;
+ const rows=pieces.map(doc=>`<li><span>${esc(doc.label)}</span><strong>${esc(labels[doc.status]||'État non renseigné')}</strong></li>`).join('');
+ return `<section class="cnaps-review"><h5>Historique des statuts</h5>${history?`<ol>${history}</ol>`:'<p>Aucun changement de statut daté dans le dossier CNAPS.</p>'}
+  <h5>Contrôle des pièces</h5><p>${esc(summary)}</p>${rows?`<ul>${rows}</ul>`:''}</section>`;
+}
 function renderReglementaire(c,data){
  const box=document.querySelector('#cnapsPanel');
  if(!box||!needsCnapsTracking(c))return;
@@ -1729,6 +1798,8 @@ function renderReglementaire(c,data){
  }
  const cnaps=data.cnaps||data,
   status=cnapsValue(cnaps,'cnaps_status','statut_cnaps','status','statut')||'INCONNU',
+  history=cnaps.review?.status_history, latest=Array.isArray(history)?history.at(-1):null,
+  statusDay=latest && latest.status===status?cnapsStatusDay(latest.date):'Date non renseignée',
   cardPro=data.card_pro||{},
   titles=cnapsValue(cardPro,'titles','titres')||cnapsValue(cnaps,'titles','titres','professional_titles')||[],
   checked=cnapsValue(cnaps,'last_checked_at','last_verification_at','date_derniere_verification','checked_at'),
@@ -1737,7 +1808,7 @@ function renderReglementaire(c,data){
   url=safeAdminUrl(cnapsValue(data,'source_url','trainee_admin_url','trainee_url','stagiaire_url','fiche_url','url')),
   actions=`<button type="button" class="btn" id="cnapsRefresh">Actualiser</button>${url?`<a class="btn blue" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ouvrir la fiche stagiaire</a>`:''}`,
   titlesMarkup=titles.length?`<section class="cnaps-titles-section"><div class="cnaps-titles-header"><div><span>TITRES ET AUTORISATIONS</span><h5>${titles.length} titre${titles.length>1?'s':''} retrouvé${titles.length>1?'s':''}</h5></div></div><div class="cnaps-titles">${titles.map(title=>{const name=cnapsValue(title,'type','title','titre','name')||'Titre CNAPS',state=cnapsValue(title,'state','status','etat')||'INCONNU',expiry=cnapsValue(title,'expires_at','expiration_date','date_expiration','valid_until');return`<article><div><strong>${esc(name)}</strong><b class="cnaps-badge ${cnapsTone(state)}">${esc(state)}</b></div><p>Expiration : ${cnapsDate(expiry)}</p>${title.expires_before_training===true?'<p class="cnaps-warning">Expiration avant la formation</p>':''}</article>`}).join('')}</div></section>`:'<div class="cnaps-empty cnaps-muted">Aucun titre CNAPS retourné.</div>';
- box.innerHTML=`${cnapsPanelHeader(actions)}<div class="cnaps-overview"><article class="cnaps-summary cnaps-summary-status"><span>Statut CNAPS</span><b class="cnaps-badge ${cnapsTone(status)}">${esc(status)}</b></article><article class="cnaps-summary"><span>NUB</span><b>${esc(nub||'Non renseigné')}</b></article><article class="cnaps-summary"><span>Inscription</span><b>${esc(inscription||'Non renseignée')}</b></article></div>${titlesMarkup}<div class="cnaps-footer"><p class="cnaps-checked">Dernière vérification : ${checked?fmt(checked):'Non disponible'}</p></div>${cnaps.nub_missing===true||cnaps.nub_present===false?'<p class="cnaps-notice">NUB absent : la vérification CNAPS est impossible.</p>':''}${cnaps.cnaps_unavailable===true?'<p class="cnaps-notice">Annuaire CNAPS indisponible lors de la dernière vérification.</p>':''}`;
+ box.innerHTML=`${cnapsPanelHeader(actions)}<div class="cnaps-overview"><article class="cnaps-summary cnaps-summary-status"><span>Statut CNAPS</span><b class="cnaps-badge ${cnapsTone(status)}">${esc(status)}</b><small>${statusDay}</small></article><article class="cnaps-summary"><span>NUB</span><b>${esc(nub||'Non renseigné')}</b></article><article class="cnaps-summary"><span>Inscription</span><b>${esc(inscription||'Non renseignée')}</b></article></div>${cnapsReviewMarkup(cnaps.review)}${titlesMarkup}<div class="cnaps-footer"><p class="cnaps-checked">Dernière vérification : ${checked?fmt(checked):'Non disponible'}</p></div>${cnaps.nub_missing===true||cnaps.nub_present===false?'<p class="cnaps-notice">NUB absent : la vérification CNAPS est impossible.</p>':''}${cnaps.cnaps_unavailable===true?'<p class="cnaps-notice">Annuaire CNAPS indisponible lors de la dernière vérification.</p>':''}`;
  bindSharedRefresh(c);
 }
 const vaeDates={livret_1_received_at:'Livret 1 reçu',livret_1_validated_at:'Livret 1 validé',livret_1_transmitted_scotia_at:'Livret 1 transmis à Scotia',livret_2_received_at:'Livret 2 reçu',livret_2_validated_at:'Livret 2 validé',livret_2_transmitted_scotia_at:'Livret 2 transmis à Scotia',diploma_obtained_at:'Diplôme obtenu'};

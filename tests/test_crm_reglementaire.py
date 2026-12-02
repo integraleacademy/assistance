@@ -153,7 +153,10 @@ def test_cnaps_training_uses_name_tracking_without_linking(tmp_path, monkeypatch
     captured = {}
     payload = {
         "found": True,
-        "cnaps": {"status": "Aucun titre CNAPS trouvé"},
+        "cnaps": {"status": "Aucun titre CNAPS trouvé", "review": {
+            "status_history": [{"status": "TRANSMIS", "date": "2026-11-25"}],
+            "documents": [{"label": "Photo", "status": "non_conforme"}],
+        }},
         "nub": "7654321",
         "inscription": "Non inscrite",
         "trainee": {"nom": "DUPRE MARTIN", "prenom": "Élise"},
@@ -168,7 +171,7 @@ def test_cnaps_training_uses_name_tracking_without_linking(tmp_path, monkeypatch
 
     assert result.status_code == 200
     assert captured["url"] == "https://gestion.example/api/integrations/crm/cnaps-tracking"
-    assert captured["params"] == {"nom": "dupre martin", "prenom": "elise"}
+    assert captured["params"] == {"nom": "dupre martin", "prenom": "elise", "include": "review"}
     assert captured["headers"]["Authorization"] == "Bearer top-secret"
     assert payload.items() <= result.get_json().items()
     assert {"scoring_snapshot", "integration_score"} <= result.get_json().keys()

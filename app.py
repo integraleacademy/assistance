@@ -9554,7 +9554,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261125-diffusion-sessions"
+CRM_ASSET_VERSION = "20261202-whatsapp-suivi-cnaps"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -12963,6 +12963,7 @@ def _crm_contact_response(contact, data=None, regulatory_snapshot=None,
             contact.get("refus_ft_perso") or ""
         )
     response.setdefault("qualification_flag", "")
+    response.setdefault("appel_whatsapp", False)
     # Le statut Intégrale EDOF est calculé une seule fois pour toute la liste des contacts
     # puis injecté ici. Ne jamais relire toute la base Intégrale EDOF depuis cette fonction :
     # elle est appelée une fois par piste et transformerait la requête en N × M.
@@ -17080,6 +17081,7 @@ def crm_calendly_status():
 
 CRM_CALENDAR_CONTACT_FIELDS = (
     "id", "prenom", "nom", "telephone", "mail", "formation", "lieu",
+    "appel_whatsapp",
     "statut", "dates_formation", "origine", "relance_date",
     "prochaine_action_manuelle", "desp_type", "cpf", "cpf_montant", "cpf_palier",
     "identite_creation", "identite_ok", "financement_ft",
@@ -17101,6 +17103,7 @@ def _crm_calendar_contact_payload(data, contact):
         key: contact.get(key)
         for key in CRM_CALENDAR_CONTACT_FIELDS
     }
+    payload["appel_whatsapp"] = contact.get("appel_whatsapp") is True
     snapshot = data.get("crm_cnaps_scoring_snapshots", {}).get(
         str(contact.get("id") or "")
     )
@@ -18481,6 +18484,7 @@ def _crm_persist_prepared_contact_if_idle(prepared_contact):
 
 CRM_CONTACT_SUMMARY_FIELDS = (
     "id", "prenom", "nom", "telephone", "mail", "formation", "lieu",
+    "appel_whatsapp",
     "statut", "statut_secondaire", "statut_demande_financement_ft",
     "statut_demande_financement_ft_source", "dates_formation", "cpf",
     "cpf_montant", "cpf_palier", "financement_ft", "montant_accorde_ft",
@@ -19540,6 +19544,25 @@ def crm_contact(contact_id):
         return _crm_patch_contact_locked(data, contact, contact_id)
 
 
+@app.patch("/api/crm/contacts/<contact_id>/appel-whatsapp")
+@login_required
+@_crm_serialized
+def crm_contact_appel_whatsapp(contact_id):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("appel_whatsapp"), bool):
+        return jsonify(error="Indiquez si l’appel doit se faire sur WhatsApp."), 400
+    data = load_data()
+    contact = _crm_contact(data, contact_id)
+    if contact is None:
+        return jsonify(error="Contact introuvable"), 404
+    value = payload["appel_whatsapp"]
+    if contact.get("appel_whatsapp", False) != value:
+        contact["appel_whatsapp"] = value
+        contact["updated_at"] = _crm_now()
+        save_data(data)
+    return jsonify(appel_whatsapp=value)
+
+
 @app.route(
     "/api/crm/contacts/<contact_id>/cnaps-card-validity",
     methods=["POST"],
@@ -20490,37 +20513,48 @@ def _crm_read_reglementaire(contact_id, *, refresh_requested=False):
                 return jsonify(cached[0]), cached[1]
 
         from crm_cnaps_tracking import proxy_reglementaire, scoring_snapshot_from_remote
-        remote = proxy_reglementaire(app, contact, http_get=requests.get)
+        remote = proxy_reglementaire(app, contact, http_get=requests.get, include_review=True)
         response = remote[0] if isinstance(remote, tuple) else remote
         status_code = remote[1] if isinstance(remote, tuple) else response.status_code
         payload = response.get_json(silent=True) or {}
-        snapshots = data.setdefault("crm_cnaps_scoring_snapshots", {})
-        previous = snapshots.get(str(contact_id))
-        if status_code == 200 or (status_code == 404 and payload.get("reason") == "cnaps_not_found"):
-            snapshot = scoring_snapshot_from_remote(payload, http_status=status_code)
-            old_score = calculate_candidate_integration_score(contact, previous)
-            snapshots[str(contact_id)] = snapshot
-            new_score = calculate_candidate_integration_score(contact, snapshot)
-            if not previous or previous.get("normalized_status") != snapshot.get("normalized_status"):
-                labels = {"accepted": "Accepté", "transmitted": "Transmis", "in_review": "En instruction", "registered": "Enregistré", "refused": "Refusé", "no_result": "Aucun résultat", "unknown": "Inconnu"}
-                if snapshot["normalized_status"] == "accepted":
-                    title = "Autorisation CNAPS acceptée"
-                else:
-                    title = f"Suivi CNAPS passé de {labels.get((previous or {}).get('normalized_status'), 'Inconnu')} à {labels[snapshot['normalized_status']]}"
-                _crm_activity(contact, "score", title)
-            if old_score.get("level") != new_score.get("level"):
-                _crm_activity(contact, "score", f"Score d’intégration passé de {old_score.get('score')} à {new_score.get('score')} : {new_score.get('label')}")
-            save_data(data)
-            payload["integration_score"] = new_score
-            payload["scoring_snapshot"] = snapshot
-            payload["cached"] = False
-            _crm_store_reglementaire_cache(contact, payload, status_code)
+        # Apply the remote result to the latest file. The network call may overlap
+        # a WhatsApp preference change or an edit in another contact sheet.
+        with _CRM_RECONCILIATION_LOCK:
+            queried = contact
+            data = load_data()
+            contact = _crm_contact(data, contact_id)
+            if contact is None:
+                return jsonify(error="Contact introuvable"), 404
+            identity_fields = ("nom", "prenom", "mail", "telephone", "cnaps_nub", "formation", "desp_type")
+            if any(contact.get(key) != queried.get(key) for key in identity_fields):
+                return jsonify(error="La fiche a été modifiée. Actualisez le suivi."), 409
+            snapshots = data.setdefault("crm_cnaps_scoring_snapshots", {})
+            previous = snapshots.get(str(contact_id))
+            if status_code == 200 or (status_code == 404 and payload.get("reason") == "cnaps_not_found"):
+                snapshot = scoring_snapshot_from_remote(payload, http_status=status_code)
+                old_score = calculate_candidate_integration_score(contact, previous)
+                snapshots[str(contact_id)] = snapshot
+                new_score = calculate_candidate_integration_score(contact, snapshot)
+                if not previous or previous.get("normalized_status") != snapshot.get("normalized_status"):
+                    labels = {"accepted": "Accepté", "transmitted": "Transmis", "in_review": "En instruction", "registered": "Enregistré", "refused": "Refusé", "no_result": "Aucun résultat", "unknown": "Inconnu"}
+                    if snapshot["normalized_status"] == "accepted":
+                        title = "Autorisation CNAPS acceptée"
+                    else:
+                        title = f"Suivi CNAPS passé de {labels.get((previous or {}).get('normalized_status'), 'Inconnu')} à {labels[snapshot['normalized_status']]}"
+                    _crm_activity(contact, "score", title)
+                if old_score.get("level") != new_score.get("level"):
+                    _crm_activity(contact, "score", f"Score d’intégration passé de {old_score.get('score')} à {new_score.get('score')} : {new_score.get('label')}")
+                save_data(data)
+                payload["integration_score"] = new_score
+                payload["scoring_snapshot"] = snapshot
+                payload["cached"] = False
+                _crm_store_reglementaire_cache(contact, payload, status_code)
+                return jsonify(payload), status_code
+            # Une panne distante ne détruit jamais le dernier fait réussi.
+            if previous:
+                payload["integration_score"] = calculate_candidate_integration_score(contact, previous)
+                payload["scoring_snapshot"] = {**previous, "refresh_failed": True}
             return jsonify(payload), status_code
-        # Une panne distante ne détruit jamais le dernier fait réussi.
-        if previous:
-            payload["integration_score"] = calculate_candidate_integration_score(contact, previous)
-            payload["scoring_snapshot"] = {**previous, "refresh_failed": True}
-        return jsonify(payload), status_code
 
 
 @app.route("/api/crm/reformuler", methods=["POST"])

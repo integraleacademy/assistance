@@ -1110,6 +1110,18 @@ img,svg,video,canvas,iframe{max-width:100%}
 .contact-header-name-fields,.contact-header-coordinate-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .contact-header-name-fields{min-width:300px;flex:1}
 .contact-header-editor label{display:grid;gap:3px;min-width:0}
+.contact-phone-field{display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;min-width:0}
+.contact-phone-field>.contact-header-coordinate{flex:1 1 145px}
+.calendar-phone-line{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.contact-header-editor label.whatsapp-call,.calendar-event label.whatsapp-call{display:inline-flex;align-items:center;justify-self:start;gap:5px;width:fit-content;color:#34546a;font-size:12px;font-weight:600;cursor:pointer}
+.contact-header-editor .whatsapp-call input,.calendar-event .whatsapp-call input{appearance:auto;width:14px;height:14px;min-width:14px;padding:0;margin:0;accent-color:#147553}
+.cnaps-review{padding:0 18px 14px;color:#34465f;font-size:12px}
+.cnaps-review h5{margin:8px 0;font-size:13px}
+.cnaps-review p{margin:6px 0}
+.cnaps-review ul,.cnaps-review ol{list-style:none;padding:0;margin:0}
+.cnaps-review li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid #e3e9f1;padding:5px 0}
+.cnaps-review li time,.cnaps-review li strong{flex-shrink:0}
+@media(max-width:480px){.cnaps-review li{flex-wrap:wrap;gap:3px 8px}}
 .contact-header-editor label>span{color:#758399;font-size:9px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 .contact-header-editor input{width:100%;min-width:0;height:34px;padding:6px 9px;border:1px solid #d9e2ee;border-radius:8px;background:#f9fbfe;color:#273952;font:750 12px 'DM Sans';outline:0;transition:border-color .15s,background .15s,box-shadow .15s}
 .contact-header-coordinate-control{display:flex;min-width:0}

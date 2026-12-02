@@ -320,7 +320,7 @@ def scoring_snapshot_from_remote(remote, http_status=200, now=None):
             "synced_at": current.isoformat()}
 
 
-def proxy_reglementaire(app, contact: Dict[str, Any], http_get=None, http_post=None, *, cnaps_only=False):
+def proxy_reglementaire(app, contact: Dict[str, Any], http_get=None, http_post=None, *, cnaps_only=False, include_review=False):
     """Recherche le stagiaire puis tente au besoin de rattacher le suivi demandé."""
     api_url = gestion_stagiaires_api_url()
     api_token = str(os.getenv("GESTION_STAGIAIRES_API_TOKEN") or "").strip()
@@ -338,6 +338,10 @@ def proxy_reglementaire(app, contact: Dict[str, Any], http_get=None, http_post=N
         }
         if not params["nom"] or not params["prenom"]:
             return jsonify({"error": "Le suivi CNAPS nécessite le nom et le prénom du contact."}), 422
+        if include_review:
+            params["include"] = "review"
+            if contact.get("cnaps_nub"):
+                params["nub"] = normalize_cnaps_nub(contact["cnaps_nub"])
     else:
         params = {"crm_contact_id": contact["id"]}
 
@@ -348,6 +352,9 @@ def proxy_reglementaire(app, contact: Dict[str, Any], http_get=None, http_post=N
             headers={
                 "Authorization": f"Bearer {api_token}",
                 "Accept": "application/json",
+                **({"X-CRM-Contact-Email": identity["email"]}
+                   if is_cnaps_training and include_review and identity["email"]
+                   and not re.search(r"[\r\n]", identity["email"]) and identity["email"].isascii() else {}),
             },
             timeout=float(os.getenv("GESTION_STAGIAIRES_CNAPS_TIMEOUT", "8")),
         )
@@ -361,6 +368,8 @@ def proxy_reglementaire(app, contact: Dict[str, Any], http_get=None, http_post=N
         return jsonify({"error": "Réponse invalide de Gestion Stagiaires"}), 502
     if response.status_code == 200:
         return jsonify(public_payload(remote))
+    if is_cnaps_training and response.status_code == 409 and remote.get("reason") == "ambiguous_match":
+        return jsonify(error="Plusieurs dossiers CNAPS correspondent à cette identité.", reason="ambiguous_match"), 409
     if is_cnaps_training and response.status_code == 404:
         return jsonify({
             "error": "Aucun dossier CNAPS correspondant à ce nom et ce prénom n’a été trouvé dans le suivi CNAPS.",
