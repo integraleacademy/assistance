@@ -14,7 +14,7 @@ import hebergement_reminders
 import crm_external_access
 from secretariat_catalogue import (
     BTS_ADMISSIONS, BTS_CHECKS, BTS_COURSES, BTS_INTAKES, DESK_ADMISSION, DESK_INTRODUCTIONS, PROFESSIONAL_COURSES,
-    AUTHORIZATION_HELP, FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_help,
+    FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_cutoff, residence_permit_help,
     PUBLIC_CATALOGUE, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
 )
 import crm_public_sessions
@@ -1456,8 +1456,8 @@ def _preserve_newer_callback_lifecycle(data, persisted):
     persisted_entries = [
         entry
         for entry in (persisted.get("secretariat_demandes") or [])
-        if secretariat_calls.is_callback_request(entry)
-        and entry.get("id")
+        if isinstance(entry, dict) and entry.get("id")
+        and (secretariat_calls.is_callback_request(entry) or entry.get("missing_information"))
     ]
     if not persisted_entries:
         return
@@ -1482,19 +1482,26 @@ def _preserve_newer_callback_lifecycle(data, persisted):
             not outgoing or not outgoing.get("callback_requested")
             or (current.get("desk_completed") and not outgoing.get("desk_completed"))
         )
-        if restore_intake:
+        saved_report = current.get("missing_information") or {}
+        if saved_report and not (outgoing or {}).get("desk_completed"):
+            restore_intake = True
+        if restore_intake and current.get("type") == "formation":
             recovered_prospect_calls.append(current)
         if outgoing is None:
             outgoing_entries.append(copy.deepcopy(current))
             outgoing_by_id[request_id] = outgoing_entries[-1]
             protected_request_ids.add(request_id)
             continue
-        email_preserved = crm_callback_email.preserve(outgoing, current)
         protected = False
         if restore_intake:
             # Preserve the idempotency key, delivery receipts and quote from the completed intake.
             outgoing.update(copy.deepcopy(current))
             protected = True
+        if saved_report.get("revision", 0) > (outgoing.get("missing_information") or {}).get("revision", 0):
+            outgoing["missing_information"] = copy.deepcopy(saved_report)
+        if not secretariat_calls.is_callback_request(current):
+            continue
+        email_preserved = crm_callback_email.preserve(outgoing, current)
         if current.get("waiting_read"):
             outgoing["waiting_read"] = True
         # Supplements are append-only and can arrive while a CRM status is being saved.
@@ -4251,7 +4258,7 @@ def _secretariat_catalogue(data_store):
         for centre_code, centre_label in FORMATION_CENTRES.items():
             rows = sessions.get(centre_code, {}).get(code, [])
             month_choices.extend(row["month_preference"] for row in rows if row.get("month_preference"))
-            rows = [crm_public_sessions.display_session(row) for row in rows if not row.get("month_preference")]
+            rows = [crm_public_sessions.desk_session(row) for row in rows if not row.get("month_preference")]
             if rows:
                 centres.append({"code": centre_code, "label": centre_label, "sessions": rows})
         category = "bts" if code.startswith("BTS_") else "security"
@@ -4292,8 +4299,7 @@ def secretariat(formation_first=False):
         recipients=[member["name"] for member in USERS.values()],
         desk_role=role, desk_csrf=crm_external_access.csrf_token() if role else "",
         desk_today=today.isoformat(), security_authority=SECURITY_AUTHORITY,
-        authorization_help=AUTHORIZATION_HELP, funding_request_help=FUNDING_REQUEST_HELP,
-        permit_help=residence_permit_help(today),
+        permit_cutoff=residence_permit_cutoff(today).strftime("%d/%m/%Y"),
     )
     return _secretariat_private(page)
 
@@ -4717,6 +4723,8 @@ def _secretariat_receipt(entry):
     fields = ("id", "type", "formation", "rdv", "rdv_date", "rdv_time", "rdv_status",
               "devis", "callback_requested", "callback_recipient", "callback_due_at", "financement_a_confirmer")
     details = {key: entry.get(key) for key in fields}
+    if entry.get("desk_submission_id"):
+        details["submission_id"] = entry["desk_submission_id"]
     details["quote_created"] = bool(entry.get("devis_id"))
     details["linked"] = bool(entry.get("crm_contact_id"))
     messages = {channel: secretariat_calls.delivery_state(entry, channel) for channel in ("email", "sms")
@@ -4822,6 +4830,9 @@ def api_secretariat_demandes():
                      rdv_invitee_uri=receipt["invitee_uri"], rdv_event_uri=receipt["event_uri"])
     if call_key:
         entry["call_key_hash"] = call_key
+        submission_id = payload.get("submission_id")
+        if isinstance(submission_id, str) and re.fullmatch(r"[a-f0-9]{32}", submission_id):
+            entry["desk_submission_id"] = submission_id
     if entry["formation_date_status"] == "a_definir":
         for field in ("formation_date_souhaitee", "formation_session_label", "formation_date_examen"):
             entry[field] = ""
@@ -4943,6 +4954,68 @@ def api_secretariat_demandes():
         "crm_contact_id": crm_contact.get("id") if creates_new_lead and crm_contact else None,
         "messages": message_results,
     }), 201
+
+
+@app.post("/api/secretariat/demandes/<request_id>/information-manquante")
+def secretariat_missing_information(request_id):
+    if not _secretariat_role():
+        return _secretariat_private(jsonify(error="Connectez-vous au secrétariat pour envoyer un signalement."), 401)
+    crm_external_access._require_csrf()
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("message"), str):
+        return _secretariat_private(jsonify(error="Saisissez l’information qui vous a manqué."), 400)
+    message = payload["message"].strip()
+    if not 1 <= len(message) <= 2000:
+        return _secretariat_private(jsonify(error="Saisissez un signalement de 1 à 2 000 caractères."), 400)
+    key = _secretariat_call_key(payload)
+
+    def completed_call(data):
+        return next((row for row in data.get("secretariat_demandes", [])
+                     if row.get("id") == request_id and row.get("desk_completed")), None)
+
+    with _DATA_WRITE_LOCK:
+        data = load_data()
+        entry = completed_call(data)
+        if not key or not entry or not hmac.compare_digest(entry.get("call_key_hash", ""), key):
+            return _secretariat_private(jsonify(error="Cet appel enregistré est introuvable."), 404)
+        report = entry.get("missing_information") or {}
+        if report.get("status") in {"sent", "sending", "unknown"}:
+            if report.get("message") != message:
+                return _secretariat_private(jsonify(error="Le texte initial a été conservé pour cet appel. Le nouveau texte n’a pas été envoyé."), 409)
+            return _secretariat_private(jsonify(status="sent" if report["status"] == "sent" else "unknown"))
+
+        course = SECRETARIAT_FORMATIONS.get(entry.get("formation"), {}).get("label")
+        operator = (current_user() or {}).get("name") or "Secrétariat"
+        entry["missing_information"] = {"message": message, "operator": operator, "attempted_at": _crm_now(),
+                                        "status": "sending", "revision": report.get("revision", 0) + 1}
+        save_data(data)
+        lines = [f"Signalement de {operator}."]
+        if entry.get("date"):
+            lines.append(f"Appel du {entry['date']}.")
+    del data, entry
+    if course:
+        lines.append(f"Formation · {course}")
+    lines.extend(["", "Information manquante pendant l’appel", message])
+    body = "\n".join(lines)
+    # Share the SMTP/Brevo guard that suppresses fallback after an ambiguous acknowledgement.
+    token = _CALLBACK_EMAIL_DELIVERY.set(True)
+    try:
+        sent = send_email_html("clement@integraleacademy.com", "Secrétariat · Information manquante",
+                               body, "<p>" + html_module.escape(body).replace("\n", "<br>") + "</p>")
+        status = "sent" if sent else "failed"
+    except Exception:
+        app.logger.warning("Desk feedback email delivery unconfirmed")
+        status = "unknown"
+    finally:
+        _CALLBACK_EMAIL_DELIVERY.reset(token)
+    with _DATA_WRITE_LOCK:
+        data = load_data()
+        report = completed_call(data)["missing_information"]
+        report.update(status=status, revision=report["revision"] + 1)
+        save_data(data)
+    if status == "failed":
+        return _secretariat_private(jsonify(error="L’e-mail n’a pas pu être envoyé. Vous pouvez réessayer."), 503)
+    return _secretariat_private(jsonify(status=status))
 
 
 @app.post("/api/secretariat/demandes/<request_id>/renvoyer/<channel>")

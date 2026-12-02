@@ -9,7 +9,16 @@ let bookingSlotsVersion = 0, bookingPending = false, bookingUncertain = false, n
 function deskBookingConfirmed() { return Boolean(formationFirst && calendlyEvent); }
 function lockBookingChoice() {
   document.querySelectorAll('[name=wants_rdv]').forEach(input => { input.disabled = true; });
-  document.querySelector('[data-step="6"] [data-back]').disabled = true;
+  // A confirmed Calendly booking belongs to this caller and course. Its session
+  // preference and qualification answers can still be corrected before saving.
+  formationChoices.forEach(button => { button.disabled = button.dataset.formationCode !== formation.value; });
+  clearTimeout(callerLookupTimer);
+  callerLookupVersion++;
+  callerCandidates.hidden = callerMatch.hidden = callerLookupStatus.hidden = true;
+  setCallerCompact(true);
+  document.getElementById('editCaller').hidden = true;
+  callerForm.querySelectorAll('input').forEach(input => { input.readOnly = true; });
+  document.querySelectorAll('.booking-lock-note').forEach(note => { note.hidden = false; });
   calendlyInline.hidden = true;
   if (directBooking) directBooking.hidden = hostedBooking.hidden = reminderChoice.hidden = chooseSmsBooking.hidden = true;
   document.getElementById('hostedBookingIntro').hidden = true;

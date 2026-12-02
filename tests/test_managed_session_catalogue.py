@@ -19,6 +19,16 @@ def test_saved_full_badge_is_formatted_without_changing_the_stored_label():
     assert app.crm_public_sessions.display_session(displayed) == displayed
 
 
+def test_desk_badges_follow_public_planning_thresholds_and_actual_capacity():
+    for capacity, sold, expected in [(12, 0, "available"), (12, 3, "available"), (12, 6, "moderate"),
+                                     (12, 8, "low"), (12, 9, "critical"), (12, 11, "critical"),
+                                     (12, 12, "full"), (8, 2, "available"), (8, None, "unknown")]:
+        row, = managed.options([source(capacity=capacity, sold=sold)], {}, app._session_date_range)["cote_azur"]["APS"]
+        assert app.crm_public_sessions.desk_session(row)["badge_tone"] == expected
+    assert app.crm_public_sessions.desk_session({"badge": "1 place dispo"})["badge_tone"] == "critical"
+    assert app.crm_public_sessions.desk_session({"badge": ""}) == {"badge": ""}
+
+
 def test_catalogue_form_crm_and_admin(monkeypatch, tmp_path):
     rows=[source()]
     monkeypatch.setattr(managed,"read",lambda: rows)

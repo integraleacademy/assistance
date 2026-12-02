@@ -51,9 +51,13 @@ PERMIT_REQUIREMENT = (
 )
 
 
-def residence_permit_help(today):
+def residence_permit_cutoff(today):
     year = today.year - 5
-    cutoff = today.replace(year=year, day=min(today.day, calendar.monthrange(year, today.month)[1]))
+    return today.replace(year=year, day=min(today.day, calendar.monthrange(year, today.month)[1]))
+
+
+def residence_permit_help(today):
+    cutoff = residence_permit_cutoff(today)
     return (f"{PERMIT_REQUIREMENT} Pour une demande le {today:%d/%m/%Y}, il faut pouvoir justifier "
             f"la détention d’un titre depuis le {cutoff:%d/%m/%Y} au plus tard. "
             "Pour un ressortissant français ou de l’UE/EEE, cette condition de cinq ans ne s’applique pas. "
@@ -76,6 +80,14 @@ BTS_INTAKES = [{
     "start_month": "2027-09", "label": "Septembre 2027",
     "detail": "Promotion 2027–2029 · Jour de rentrée communiqué par l’école.",
 }]
+
+# Arrêté du 2 mai 2005, art. 5 (conditions d’entrée) et annexe III (formation SSIAP 2).
+SSIAP2_ADMISSION = [
+    ("Qualification", "SSIAP 1 ou autre qualification prévue à l’article 4, paragraphe 2, de l’arrêté du 2 mai 2005."),
+    ("Expérience", "Au moins 1 607 heures comme agent de sécurité incendie sur les 24 derniers mois, justifiées par l’employeur ou le contrat de travail."),
+    ("Secourisme", "AFPS ou PSC de moins de deux ans, ou SST ou PSE 1 en cours de validité."),
+    ("Aptitude physique", "Certificat médical de moins de trois mois conforme à l’annexe VII de l’arrêté."),
+]
 
 PROFESSIONAL_COURSES = {
     "PARCOURS_SECURITE_ALTERNANCE": {
@@ -119,6 +131,16 @@ PROFESSIONAL_COURSES = {
         "careers": "Agent de sécurité incendie dans un centre commercial, un hôpital, un site événementiel ou un immeuble de grande hauteur.",
         "funding": "Employeur, France Travail ou financement personnel. CPF pour les offres éligibles selon le dossier.",
         "extra_label": "Choix de la formule", "extra": "SSIAP 1 seul si le secourisme est valable. Choisir une session avec SST si le candidat doit aussi préparer le secourisme.",
+    },
+    "SSIAP2": {
+        "audience": "Agents de sécurité incendie expérimentés qui souhaitent encadrer une équipe.",
+        "prerequisites": " ".join(detail for _, detail in SSIAP2_ADMISSION),
+        "funding": "Un devis peut être remis à l’employeur ou à l’organisme de financement pour étude.",
+        "topics": ["Encadrement et formation des agents", "Utilisation des systèmes de sécurité incendie",
+                   "Sécurité au travail et commissions de sécurité", "Conduite du poste de sécurité en situation de crise"],
+        "certification": "Diplôme SSIAP 2 de chef d’équipe de sécurité incendie et d’assistance à personnes.",
+        "assessment": "QCM, animation d’une séance de formation et exercice pratique de gestion du poste de sécurité.",
+        "careers": "Chef d’équipe de sécurité incendie dans un établissement recevant du public ou un immeuble de grande hauteur.",
     },
     "SSIAP3": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-3",
@@ -229,48 +251,60 @@ BTS_COURSES = {
 }
 
 
-# Questions que le secrétariat peut lire au téléphone, dans l’ordre de l’entretien.
+# Conditions d’entrée présentées sur la fiche avant le questionnaire téléphonique.
 PRIVATE_SECURITY_CHECKS = [
-    ("Autorisation d’entrée en formation", AUTHORIZATION_HELP),
-    ("Français", "Avant l’entrée, vous passez un test de compréhension des consignes, de lecture et de rédaction d’un compte rendu simple. Si vous êtes de nationalité étrangère, y compris européenne, préparez aussi un justificatif reconnu de français de niveau B1 minimum, par exemple un DELF B1."),
-    ("Enquête administrative", f"Le {SECURITY_AUTHORITY} examine la compatibilité des antécédents avec le métier. Il peut notamment consulter le bulletin n° 2 et le traitement des antécédents judiciaires (TAJ). Si vous avez un doute, le conseiller reprend la situation avec vous."),
-    ("Séjour et pièces étrangères", PERMIT_REQUIREMENT + " Selon votre situation, préparez aussi un extrait de casier judiciaire du pays d’origine ou de provenance datant de moins de trois mois, avec sa traduction en français."),
-    ("Pièce d’identité", "Préparez un document en cours de validité. Pour une carte d’identité ou un titre de séjour, il faut une copie lisible du recto et du verso. Pour un passeport, il faut la page avec votre photo et votre identité."),
-    ("Justificatif de domicile", "Préparez un justificatif de moins de trois mois, par exemple une facture d’électricité ou d’eau. Si vous êtes hébergé, il faut l’attestation signée de l’hébergeant, sa pièce d’identité et son justificatif de domicile de moins de trois mois."),
+    ("Accès à la formation", f"Carte professionnelle valide ou autorisation préalable ou provisoire du {SECURITY_AUTHORITY} dès le premier jour, y compris à distance."),
+    ("Français", "Réussite au test de compréhension et d’expression écrite du centre. Pour les ressortissants étrangers, justificatif reconnu de niveau B1 minimum."),
+    ("Enquête administrative", "Antécédents compatibles avec l’activité de sécurité privée. L’enquête porte notamment sur le bulletin n° 2 du casier judiciaire et le traitement des antécédents judiciaires."),
+    ("Séjour", "Pour les ressortissants hors UE/EEE, sauf situation particulière, titre autorisant le travail en France et justificatifs de séjour sous titre depuis au moins cinq ans consécutifs."),
+    ("Domicile", "Justificatif de moins de trois mois. En cas d’hébergement, attestation signée de l’hébergeant, copie de sa pièce d’identité et justificatif de domicile."),
+    ("Pièces d’identité", "Pièce valide (carte d’identité ou titre de séjour recto verso, ou page d’identité du passeport). Selon la situation, extrait de casier judiciaire étranger de moins de trois mois traduit en français."),
 ]
 BTS_CHECKS = [
-    ("Diplôme", "Quel baccalauréat préparez-vous ou avez-vous obtenu ? Un titre de niveau équivalent permet aussi de candidater."),
-    ("Admission", "Le service BTS étudie le dossier et le projet professionnel. La candidature se dépose sur le portail des admissions de l’école."),
-    ("Entreprise", "Avez-vous déjà un employeur pour l’alternance ? Le contrat d’apprentissage permet de suivre les cours tout en exerçant en entreprise."),
+    ("Diplôme", "Baccalauréat ou titre de niveau équivalent."),
+    ("Admission", "Étude du dossier et du projet professionnel par le service BTS."),
+    ("Alternance", "Contrat d’apprentissage avec une entreprise pour suivre le BTS en alternance."),
 ]
-FIRST_AID_CHECK = ("Secourisme", "Quel diplôme de premiers secours avez-vous, et de quand date-t-il ? Il faut un PSC ou PSC1 de moins de deux ans, ou un certificat SST ou PSE 1 en cours de validité.")
+FIRST_AID_CHECK = ("Secourisme", "PSC ou PSC1 de moins de deux ans, ou SST ou PSE 1 en cours de validité.")
 
 DESK_ADMISSION = {
-    "A3P": [*PRIVATE_SECURITY_CHECKS, ("Activité et pratique", "L’autorisation demandée doit couvrir la protection physique des personnes. Pouvez-vous participer aux exercices pratiques ? Signalez au conseiller tout besoin d’aménagement avant l’entrée.")],
+    "A3P": [*PRIVATE_SECURITY_CHECKS, ("Protection rapprochée", "L’autorisation préalable demandée doit couvrir la protection physique des personnes. La formation comprend des exercices pratiques avec aménagements étudiés selon les besoins.")],
     "APS": PRIVATE_SECURITY_CHECKS,
-    "SSIAP": [FIRST_AID_CHECK, ("Aptitude physique", "Un médecin doit remplir le certificat médical réglementaire moins de trois mois avant l’entrée en formation."),
-              ("Expression écrite", "Le candidat doit comprendre les consignes et pouvoir décrire par écrit un incident dans le registre du poste de sécurité, appelé main courante.")],
-    "SSIAP3": [("Voie diplôme", "Êtes-vous titulaire d’un diplôme de niveau 4, soit le niveau du baccalauréat, ou d’un niveau supérieur ?"),
-               ("Autre voie d’accès", "À défaut, il faut un SSIAP 2 ou l’ancien diplôme ERP 2 ou IGH 2, avec trois ans d’exercice comme chef d’équipe. Préparez le diplôme et les justificatifs d’emploi."), FIRST_AID_CHECK],
-    "DESP_INIT": [("Projet", "Souhaitez-vous créer, reprendre ou diriger une entreprise de sécurité privée ? Il faut être majeur et maîtriser le français oral et écrit."),
-                  ("Admission", "Avez-vous le niveau bac ou équivalent, ou avez-vous déjà exercé des responsabilités professionnelles ? Si votre parcours est différent, votre candidature peut être étudiée lors de l’entretien d’admission."),
-                  ("Après le titre", f"Pour diriger l’entreprise, une demande distincte d’agrément est à déposer auprès du {SECURITY_AUTHORITY}.")],
-    "DESP_VAE": [("Expérience", "Quelles responsabilités avez-vous déjà exercées en sécurité privée ? Par exemple, gérer une équipe, un budget, des contrats ou l’exploitation d’une agence."),
-                 ("Justificatifs", "Prévoyez des preuves de ces activités, comme une fiche de poste, une attestation d’employeur ou des réalisations professionnelles."),
-                 ("Recevabilité", "Le certificateur examine d’abord le dossier de faisabilité. Si la demande est recevable, le candidat prépare son dossier de validation puis le présente au jury.")],
-    "VTC": [("Permis", "Depuis quand avez-vous le permis B ? Il faut trois ans de permis, ou deux ans après la conduite accompagnée."),
-            ("Aptitude médicale", "Pour exercer, il faut un avis favorable d’un médecin agréé par la préfecture pour la conduite professionnelle."),
-            ("Accès au métier", "L’examen comprend la théorie puis la pratique. Après la réussite, le candidat demande sa carte professionnelle de chauffeur VTC à la préfecture.")],
-    "PARCOURS_SECURITE_ALTERNANCE": [("Profil", "Ce parcours de l’école s’adresse aux moins de 26 ans. Avez-vous le permis B et pouvez-vous vous déplacer entre le centre et l’entreprise ?"),
-                                     ("Apprentissage", "Vérifiez le droit de travailler en France et la disponibilité pendant un an. Le parcours alterne cours au centre et périodes chez l’employeur."),
-                                     ("Accès aux modules", f"Pour la sécurité privée, il faut le titre d’accès du {SECURITY_AUTHORITY}. Le module incendie comporte aussi des conditions de secourisme et d’aptitude médicale.")],
-    "BTS_MOS": [*BTS_CHECKS, ("Sécurité privée", f"Pour le parcours MOS de l’école en sécurité privée, la carte professionnelle du {SECURITY_AUTHORITY} doit être valide à l’entrée. Si vous débutez, demandez également des renseignements sur la formation APS.")],
+    "SSIAP": [
+        FIRST_AID_CHECK,
+        ("Aptitude physique", "Certificat médical réglementaire de moins de trois mois à l’entrée en formation."),
+        ("Expression écrite", "Compréhension des consignes et capacité à décrire un incident dans une main courante."),
+    ],
+    "SSIAP2": SSIAP2_ADMISSION,
+    "SSIAP3": [
+        ("Diplôme ou expérience", "Diplôme de niveau 4 minimum, ou SSIAP 2, ERP 2 ou IGH 2 avec trois ans d’exercice comme chef d’équipe."),
+        FIRST_AID_CHECK,
+    ],
+    "DESP_INIT": [
+        ("Âge et langue", "Être majeur et maîtriser le français à l’oral et à l’écrit."),
+        ("Admission", "Niveau bac ou équivalent, expérience professionnelle à responsabilités ou avis favorable à l’entretien d’admission."),
+    ],
+    "DESP_VAE": [
+        ("Expérience", "Expérience de responsabilités en lien direct avec le titre de dirigeant d’entreprise de sécurité privée."),
+        ("Recevabilité", "Dossier de faisabilité accompagné de justificatifs d’activité, étudié par le certificateur."),
+    ],
+    "VTC": [
+        ("Permis", "Permis B depuis trois ans minimum, ou deux ans après la conduite accompagnée."),
+        ("Aptitude à la conduite", "Avis favorable d’un médecin agréé par la préfecture pour exercer le métier."),
+    ],
+    "PARCOURS_SECURITE_ALTERNANCE": [
+        ("Profil", "Moins de 26 ans, permis B et possibilité de se déplacer entre le centre et l’entreprise."),
+        ("Apprentissage", "Droit de travailler en France et disponibilité pour un an en alternance."),
+        ("Accès aux modules", f"Titre d’accès du {SECURITY_AUTHORITY} pour les modules de sécurité privée. Secourisme et aptitude médicale requis pour le SSIAP 1."),
+    ],
+    "BTS_MOS": [*BTS_CHECKS, ("Sécurité privée", f"Carte professionnelle du {SECURITY_AUTHORITY} valide à l’entrée dans le parcours MOS de l’école.")],
 }
 
 DESK_INTRODUCTIONS = {
     "A3P": "Vous voulez travailler comme garde du corps ? Cette formation vous prépare à protéger un client au quotidien, à organiser ses déplacements et à réagir si sa sécurité est menacée. Le métier s’appelle aussi agent de protection rapprochée (APR).",
     "APS": "Vous pouvez débuter en sécurité privée sans expérience dans le métier. Cette formation prépare aux missions d’un agent de sécurité. Sur un site, vous contrôlez les accès, effectuez des rondes et intervenez en cas d’incident. Après réussite à l’examen, vous pouvez demander la carte professionnelle nécessaire pour exercer.",
     "SSIAP": "Le SSIAP 1 prépare au métier d’agent de sécurité incendie. Dans un hôpital, un centre commercial ou un immeuble de grande hauteur, vous surveillez les installations, donnez l’alerte et aidez le public à évacuer.",
+    "SSIAP2": "Le SSIAP 2 prépare les agents de sécurité incendie à encadrer une équipe, former leurs collègues et coordonner le poste de sécurité en cas d’alerte.",
     "SSIAP3": "Le SSIAP 3 prépare à diriger un service de sécurité incendie. Vous encadrez les équipes, conseillez la direction du bâtiment et préparez les visites de la commission de sécurité.",
     "DESP_INIT": "Ce parcours prépare à créer, reprendre ou diriger une entreprise de sécurité privée. Vous apprenez à chiffrer une prestation, organiser les équipes et respecter les obligations du dirigeant.",
     "DESP_VAE": "Si vous avez déjà exercé des responsabilités en sécurité privée, la validation des acquis de l’expérience (VAE) vous permet de présenter ce que vous savez faire à un jury pour obtenir le titre de dirigeant.",

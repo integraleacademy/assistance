@@ -3,17 +3,21 @@
   const input = document.getElementById('agendaDay');
   const toggle = document.getElementById('agendaToggle'), body = document.getElementById('agendaPanel');
   const compact = window.matchMedia?.('(max-width: 800px)');
+  let chosenState;
   function setExpanded(value) {
     toggle.setAttribute('aria-expanded', String(value));
+    toggle.title = value ? 'Replier l’agenda téléphonique' : 'Ouvrir l’agenda téléphonique';
+    toggle.setAttribute('aria-label', toggle.title);
     body.hidden = !value;
   }
   setExpanded(!compact?.matches);
   toggle.onclick = () => {
-    setExpanded(body.hidden);
+    chosenState = body.hidden;
+    setExpanded(chosenState);
     if (input && !body.hidden) refreshVisible();
   };
   compact?.addEventListener('change', event => {
-    setExpanded(!event.matches);
+    setExpanded(chosenState ?? !event.matches);
     if (input && !body.hidden) refreshVisible();
   });
   if (!input) return;

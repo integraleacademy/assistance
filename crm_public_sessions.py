@@ -29,6 +29,35 @@ def display_session(row):
     return row
 
 
+def desk_session(row):
+    row = display_session(row)
+    badge = str(row.get("badge") or "").strip()
+    if not badge:
+        return row
+    # Older CRM entries only store the availability as a free-text badge.
+    places = re.search(r"\b(\d+)\s+places?\b", badge, re.I)
+    if row.get("full") or re.match(r"complet(?:e|\b)", badge, re.I):
+        tone = "full"
+    elif places:
+        count = int(places[1])
+        capacity = row.get("capacity")
+        if type(capacity) is not int or capacity <= 0:
+            capacity = 12
+        if count == 0:
+            tone = "full"
+        elif count <= 3:
+            tone = "critical"
+        elif count >= 0.75 * capacity:
+            tone = "available"
+        elif count >= 0.5 * capacity:
+            tone = "moderate"
+        else:
+            tone = "low"
+    else:
+        tone = "unknown"
+    return {**row, "badge_tone": tone}
+
+
 def _french_date(day):
     number = "1er" if day.day == 1 else str(day.day)
     return f"{number} {_MONTHS[day.month - 1]} {day.year}"
@@ -85,6 +114,7 @@ class PublishedSession:
     periods: dict[str, str]
     badge: str
     public_id: str = ""
+    capacity: int | None = None
 
     @property
     def label(self):
@@ -116,7 +146,8 @@ def _public_calendar(rows):
             badge = "Complet"
         elif row.get("showSeatsLeft") and type(seats) is int and seats > 0:
             badge = f"{seats} place disponible" if seats == 1 else f"{seats} places disponibles"
-        session = PublishedSession(start, end, _iso_day(row.get("examDate")), _sst_variant(row.get("title")), _delivery_periods(row), badge, str(row.get("id") or ""))
+        session = PublishedSession(start, end, _iso_day(row.get("examDate")), _sst_variant(row.get("title")),
+                                   _delivery_periods(row), badge, str(row.get("id") or ""), row.get("seatsTotal"))
         result.setdefault((centre, code), []).append(session)
     return result
 
@@ -217,6 +248,8 @@ def desk_calendar(local, *, today, date_range, use_public):
                 match["date_examen"] = session.exam.isoformat()
             if not match.get("badge") and session.badge:
                 match["badge"] = session.badge
+            if not match.get("capacity") and session.capacity:
+                match["capacity"] = session.capacity
             if session.variant and not _sst_variant(match["label"]):
                 match["label"] += f" ({session.variant})"
             if details := _desk_periods(match, code, session.periods):

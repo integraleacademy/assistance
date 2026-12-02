@@ -82,6 +82,109 @@ def test_external_desk_login_and_exact_coordinate_completion(desk):
     assert operator.post(url, json={"telephone": NUMBER}).status_code == 403
 
 
+def test_missing_information_email_after_completed_call(desk, monkeypatch):
+    client, data = desk
+    key = "a" * 32
+    payload = {"call_key": key, "type": "formation", "formation": "APS", "nom": "Camille Test",
+               "telephone": "0600000042", "email": "caller@example.test", "notes": "Notes privées du candidat"}
+    deliveries = []
+    results = iter([False, True])
+
+    def send_mail(*args):
+        deliveries.append(args)
+        return next(results)
+
+    monkeypatch.setattr(app, "send_email_html", send_mail)
+    completed = client.post("/api/secretariat/demandes", json=payload)
+    assert completed.status_code == 201 and not deliveries
+    url = "/api/secretariat/demandes/" + completed.json["demande"]["id"] + "/information-manquante"
+    message = {"message": "Où stationner pendant le <stage> ?", "call_key": key}
+    assert client.post(url, json=message).status_code == 401
+    headers = signin(client)
+    assert client.post(url, json=message).status_code == 403
+    assert client.post(url, json={**message, "call_key": "b" * 32}, headers=headers).status_code == 404
+    for invalid in ("   ", "a" * 2001):
+        assert client.post(url, json={**message, "message": invalid}, headers=headers).status_code == 400
+    assert not deliveries
+    assert client.post(url, json=message, headers=headers).status_code == 503
+    assert data["secretariat_demandes"][0]["missing_information"]["status"] == "failed"
+    message["message"] += " Le week-end ?"
+    for _ in range(2):
+        assert client.post(url, json=message, headers=headers).json == {"status": "sent"}
+    assert client.post(url, json={**message, "message": "Autre texte"}, headers=headers).status_code == 409
+    assert len(deliveries) == 2
+    recipient, subject, plain, html = deliveries[-1]
+    assert recipient == "clement@integraleacademy.com" and "Information manquante" in subject
+    assert message["message"] in plain and "&lt;stage&gt;" in html and "<stage>" not in html
+    assert "APS" in plain and "Clément" in plain
+    assert payload["email"] not in plain and payload["notes"] not in html
+
+
+def test_external_desk_can_report_without_repeating_an_uncertain_delivery(desk, monkeypatch):
+    admin, data = desk
+    headers = signin(admin)
+    account = {"name": "Accueil test", "email": "accueil@example.test", "password": "Test-password-7820", "desk_access": True}
+    assert admin.post("/api/crm/external-accounts", json=account, headers=headers).status_code == 201
+    operator = app.app.test_client()
+    operator.post("/login?next=/secretariat/gestion", data={"email": account["email"], "password": account["password"]})
+    assert b'id="deskFeedback"' in operator.get("/secretariat/gestion").data
+    assert b'id="deskFeedback"' not in app.app.test_client().get("/secretariat/gestion").data
+    with operator.session_transaction() as session:
+        headers = {"X-CSRF-Token": session["external_access_csrf"]}
+    msg = {"call_key": "b" * 32, "message": "Comment obtenir le plan d’accès ?"}
+    data["secretariat_demandes"] = [{"id": "request", "call_key_hash": app._secretariat_call_key(msg),
+                                    "date": "02/12/2026 10:30", "desk_completed": True, "type": "autre"}]
+    url = "/api/secretariat/demandes/request/information-manquante"
+    calls = []
+
+    def lost_receipt(*args):
+        calls.append(args)
+        raise app.hebergement_reminders.DeliveryUncertain()
+
+    monkeypatch.setattr(app, "send_email_html", lost_receipt)
+    for _ in range(2):
+        assert operator.post(url, json=msg, headers=headers).json == {"status": "unknown"}
+    assert len(calls) == 1
+    report = data["secretariat_demandes"][0]["missing_information"]
+    assert report["message"] == msg["message"]
+    for state in ("unknown", "sending", "sent"):
+        report["status"] = state
+        conflict = operator.post(url, json={**msg, "message": "Une autre question."}, headers=headers)
+        assert conflict.status_code == 409 and "nouveau texte n’a pas été envoyé" in conflict.json["error"]
+        assert report["message"] == msg["message"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("kind", ["formation", "autre"])
+def test_stale_saves_preserve_feedback_delivery_on_disk(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(app, "DATA_FILE", str(tmp_path / "feedback.json"))
+    client = app.app.test_client()
+    headers = signin(client)
+    message = {"message": "Où stationner ?", "call_key": "c" * 32}
+    url = "/api/secretariat/demandes/completed/information-manquante"
+    before_call = app.load_data()
+    entry = {"id": "completed", "type": kind, "date": "02/12/2026 10:30", "desk_completed": True,
+             "call_key_hash": app._secretariat_call_key(message)}
+    app.save_data({**before_call, "secretariat_demandes": [entry]})
+    before_report = app.load_data()
+    in_flight = []
+
+    def send_mail(*_args):
+        in_flight.append(app.load_data())
+        assert in_flight[-1]["secretariat_demandes"][0]["missing_information"]["status"] == "sending"
+        app.save_data(deepcopy(before_report))
+        assert app.load_data()["secretariat_demandes"][0]["missing_information"]["status"] == "sending"
+        return True
+
+    monkeypatch.setattr(app, "send_email_html", send_mail)
+    assert client.post(url, json=message, headers=headers).json == {"status": "sent"}
+    for outdated in (before_call, before_report, *in_flight):
+        app.save_data(outdated)
+        row, = app.load_data()["secretariat_demandes"]
+        assert row["desk_completed"] and row["missing_information"]["status"] == "sent"
+        assert client.post(url, json=message, headers=headers).json == {"status": "sent"}
+    assert len(in_flight) == 1
+
+
 @pytest.fixture
 def calendar(monkeypatch):
     start = (datetime.now(timezone.utc) + timedelta(days=2)).replace(minute=15, second=0, microsecond=0)
@@ -164,10 +267,15 @@ def test_location_compatibility_and_uncertain_booking_are_not_replayed(desk, cal
 
 
 @pytest.mark.parametrize("booking_mode", ["calendly", "sms", "return_to_calendly"])
-def test_formation_first_browser_flow(desk, calendar, booking_mode):
+def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch):
     browser_api = pytest.importorskip("playwright.sync_api")
     client, _ = desk
     calls, _, event = calendar
+    if booking_mode == "sms":
+        def fake_delivery(_data, entry, _contact, only=None):
+            entry["email_summary_status"] = "sent" if only == "email" else "failed"
+            return {"email": entry["email_summary_status"]}
+        monkeypatch.setattr(app, "_send_secretariat_information_messages", fake_delivery)
     headers = signin(client)
     if booking_mode == "calendly":
         account = {"name": "Accueil Calendly", "email": "accueil@example.test", "password": "Test-password-7820", "desk_access": True}
@@ -205,10 +313,17 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode):
                     return req.fulfill(json=app._secretariat_booking_schema(event["scheduling_url"], [event]))
                 response = client.open(url.path + ("?" + url.query if url.query else ""), method=req.request.method,
                                        data=req.request.post_data, headers={k:v for k,v in req.request.headers.items() if k in {"content-type", "x-csrf-token"}})
+                if booking_mode == "return_to_calendly" and url.path == "/api/secretariat/demandes" and requested_paths.count(url.path) == 1:
+                    assert response.status_code == 201
+                    return req.abort()
                 req.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
             page.route("**/*", route)
             page.goto("https://desk.test/secretariat/gestion")
             assert page.locator('[data-step="3"]').is_visible()
+            assert page.locator("#trainingAiPanel").count() == 0
+            width_with_agenda = page.locator(".card").bounding_box()["width"]
+            page.get_by_role("button", name="Replier l’agenda téléphonique").click()
+            assert page.locator(".card").bounding_box()["width"] > width_with_agenda + 150
             for term in ["A3P", "garde du corps", "APR", "bodyguard"]:
                 page.fill("#formationSearch", term)
                 assert page.locator("[data-formation-code]:visible").first.get_attribute("data-formation-code") == "A3P"
@@ -228,12 +343,30 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode):
             page.click("#callerSubmit")
             assert page.locator("#qualificationForm").evaluate("f => getComputedStyle(f.firstElementChild).gridTemplateColumns.split(' ').length") == 1
             page.get_by_label("Aide sur l’Identité Numérique La Poste", exact=True).click()
-            assert page.get_by_text("Avant le rendez-vous, ouvrez l’application", exact=False).is_visible()
+            assert page.get_by_text("faire vérifier votre identité en ligne ou en bureau de poste", exact=False).is_visible()
             questions = page.locator('#qualificationForm [id$="-question"]').all_text_contents()
             assert questions.index("Êtes-vous inscrit à France Travail ?") < questions.index("Souhaitez-vous demander un financement à France Travail ?")
             for key in ["cpf_consulte", "inscrit_ft", "france_travail", "financement_perso", "identite_numerique", "cnaps_ok", "devis"]:
                 page.check(f'[name="{key}"][value="OUI" i]' if key == "cnaps_ok" else f'[name="{key}"][value="NON"]')
             page.click("#nextQualification")
+            assert page.locator(".desk-agenda").bounding_box()["width"] <= 55
+            page.set_viewport_size({"width": 390, "height": 780})
+            assert page.locator("#agendaPanel").is_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            if booking_mode == "sms":
+                page.click('[data-go-step="2"]')
+                page.fill("#email", "")
+                page.click('[data-go-step="6"]')
+                assert page.locator('[data-step="2"]').is_visible()
+                assert page.locator("#email").evaluate("field => field.validity.valueMissing")
+                page.fill("#email", MAIL)
+                page.click('[data-go-step="6"]')
+                assert page.locator('[data-step="6"]').is_visible()
+            page.set_viewport_size({"width": 1024, "height": 800})
+            assert page.locator(".desk-agenda").bounding_box()["width"] <= 55
+            page.get_by_role("button", name="Ouvrir l’agenda téléphonique").click()
+            assert page.locator(".desk-agenda").bounding_box()["width"] >= 250
+            page.set_viewport_size({"width": 1280, "height": 900})
             assert page.locator("#calendlyInline iframe").count() == 0
             if booking_mode == "calendly":
                 page.get_by_label("Oui, prendre un RDV", exact=True).check()
@@ -284,6 +417,36 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode):
             page.click("#resumeCall")
             page.click("#reviewRequest")
             assert page.locator('[data-step="7"]').is_visible()
+            overview = page.locator("#reviewOverview")
+            assert MAIL in overview.inner_text() and "Carte professionnelle" in overview.inner_text()
+            page.fill("#precision", "Souhaite connaître les modalités d’inscription.")
+            page.click('[data-go-step="2"]')
+            assert page.input_value("#email") == MAIL and not page.locator("#email").is_editable()
+            page.click('[data-go-step="3"]')
+            assert page.locator('[data-formation-code="APS"]').is_disabled()
+            page.click('[data-go-step="4"]')
+            page.check('[name="inscrit_ft"][value="OUI"]')
+            page.click('[data-go-step="7"]')
+            assert overview.locator("dt", has_text="Inscription à France Travail").locator("..").locator("dd").inner_text() == "Oui"
+            assert page.input_value("#precision") == "Souhaite connaître les modalités d’inscription."
+            page.click("#finish")
+            if booking_mode == "return_to_calendly":
+                page.locator("#error").wait_for()
+                page.fill("#precision", "Texte modifié après la perte de la réponse.")
+                page.click("#finish")
+            page.locator('[data-step="8"]').wait_for()
+            if booking_mode == "return_to_calendly":
+                assert "premier envoi" in page.locator("#doneSummary").inner_text()
+            saved = page.locator("#savedOverview").inner_text()
+            assert MAIL in saved and "Souhaite connaître les modalités d’inscription." in saved
+            assert "Carte professionnelle" in saved and "Dates à définir" in saved
+            if booking_mode == "sms":
+                retry = page.locator("#callReceipt .retry-form")
+                retry.locator("input").fill("corrected@example.test")
+                retry.get_by_role("button", name="Renvoyer l’e-mail").click()
+                page.locator("#savedOverview").get_by_text("corrected@example.test", exact=True).wait_for()
+            assert requested_paths.count("/api/secretariat/demandes") == (2 if booking_mode == "return_to_calendly" else 1)
+            assert len(calls) == (1 if booking_mode == "sms" else 0)
             assert errors == []
         finally:
             browser.close()
@@ -320,19 +483,31 @@ def test_desk_registration_reaches_the_crm_independently_of_funding(desk, known,
 def test_aps_prerequisites_and_residence_example_for_the_paris_date(desk):
     from datetime import date
     from html import unescape
-    from secretariat_catalogue import DESK_ADMISSION, authority_wording, residence_permit_help
+    import re
+    from secretariat_catalogue import BTS_CHECKS, DESK_ADMISSION, authority_wording, residence_permit_cutoff
 
     client, _ = desk
     page = unescape(client.get("/secretariat/gestion").get_data(as_text=True))
     guide = " ".join(detail for _, detail in DESK_ADMISSION["APS"])
-    for point in ("le centre de formation prépare et dépose", "test de compréhension", "B1", "bulletin n° 2",
-                  "cinq ans", "recto et du verso", "attestation signée de l’hébergeant"):
+    for point in ("autorisation préalable", "test de compréhension", "B1", "bulletin n° 2",
+                  "cinq ans", "recto verso", "attestation signée de l’hébergeant"):
         assert point in guide
+    catalogue = app._secretariat_catalogue({})
+    assert all(course["admission_checks"] for course in catalogue)
+    ssiap2 = next(course for course in catalogue if course["code"] == "SSIAP2")
+    assert "1 607 heures" in ssiap2["prerequisites"] and "24 derniers mois" in ssiap2["prerequisites"]
+    assert "<h3>Prérequis</h3>" in page
+    assert all("?" not in detail for checks in [*DESK_ADMISSION.values(), BTS_CHECKS] for _, detail in checks)
     assert "Êtes-vous inscrit à France Travail ?" in page
-    assert app.FUNDING_REQUEST_HELP in page
-    assert residence_permit_help(datetime.now(app.secretariat_calls.PARIS).date()) in page
-    assert "25/11/2021 au plus tard" in residence_permit_help(date(2026, 11, 25))
-    assert "28/02/2023 au plus tard" in residence_permit_help(date(2028, 2, 29))
+    help_texts = re.findall(r'<details class="question-help">.*?<p>(.*?)</p></details>', page)
+    assert len(help_texts) == 10
+    assert all(0 < len(text.split()) <= 35 for text in help_texts)
+    assert any("en bureau de poste" in text and "sur votre téléphone" in text for text in help_texts)
+    assert any("le centre prépare et dépose votre demande" in text for text in help_texts)
+    cutoff = residence_permit_cutoff(datetime.now(app.secretariat_calls.PARIS).date())
+    assert any(f"{cutoff:%d/%m/%Y} au plus tard" in text for text in help_texts)
+    assert residence_permit_cutoff(date(2026, 11, 25)) == date(2021, 11, 25)
+    assert residence_permit_cutoff(date(2028, 2, 29)) == date(2023, 2, 28)
     for name in ("CNAPS", "CNAPS (ministère de l’Intérieur)", "ministère de l’Intérieur (CNAPS)", app.SECURITY_AUTHORITY):
         assert authority_wording(f"Auprès du {name}.") == f"Auprès du {app.SECURITY_AUTHORITY}."
 

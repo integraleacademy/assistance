@@ -519,7 +519,7 @@ async function caller(t,type,mail='camille@example.com'){
     assert.ok(visible().some(b=>b.dataset.formationCode==='BTS_MOS'));
     t.fill('formationSearch','securite parcours'); assert.deepEqual(visible().map(b=>b.dataset.formationCode),[course]);
     t.fill('formationSearch','inconnu'); assert.equal(t.$('#formationEmpty').hidden,false);
-    t.click('#resetFormationFilters'); assert.equal(visible().length,14);
+    t.click('#resetFormationFilters'); assert.equal(visible().length,t.d.querySelectorAll('[data-formation-code]').length);
     assert.ok(visible().some(b=>b.dataset.formationCode==='SSIAP3'));
     t.click('[data-filter="transport"]'); assert.deepEqual(visible().map(b=>b.dataset.formationCode),['VTC']);
     t.click('[data-filter="security"]'); t.fill('formationSearch','apprentissage');
@@ -564,7 +564,7 @@ async function caller(t,type,mail='camille@example.com'){
     const codes=[...t.d.querySelectorAll('[data-formation-code]')].map(b=>b.dataset.formationCode);
     const profiles={
       PARCOURS_SECURITE_ALTERNANCE:'surveillance', A3P:'garde du corps', APS:'magasin',
-      SSIAP:'sécurité incendie', SSIAP3:'chef de service', DESP_INIT:'responsable d’exploitation', DESP_VAE:'faisabilité', VTC:'Chauffeur',
+      SSIAP:'sécurité incendie', SSIAP2:'chef d’équipe', SSIAP3:'chef de service', DESP_INIT:'responsable d’exploitation', DESP_VAE:'faisabilité', VTC:'Chauffeur',
       BTS_MOS:'chef d’équipe', BTS_MCO:'responsable de rayon', BTS_NDRC:'animateur de réseau',
       BTS_CI:'agent de transit', BTS_PI:'copropriété', BTS_CG:'cabinet'
     };

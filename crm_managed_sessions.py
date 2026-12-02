@@ -207,7 +207,7 @@ def options(catalogue, local, date_range, *, include_internal=False):
             base["label"] = f"Du {french(start)} au {french(end)}" + (f" ({form_name})" if form_name else "")
             base["date_examen"] = row.get("exam") or ""
             base["start_date"] = start
-        base.update(catalogue_id=row["id"], **availability(row), **details(row))
+        base.update(catalogue_id=row["id"], capacity=row.get("capacity") or 12, **availability(row), **details(row))
         periods = []
         for key, label in (("remote", "À distance"), ("onsite", "Au centre de formation")):
             lo, hi = row.get(key+"_start"), row.get(key+"_end")

@@ -258,12 +258,52 @@ async function postDeskData(path, payload) {
   return result;
 }
 
+// A retry after a lost response may return the receipt for an earlier submission.
+const callSubmissions = new Map();
 async function submitDeskCall(payload) {
+  if (formationFirst) {
+    payload.submission_id = newDeskCallKey();
+    callSubmissions.set(payload.submission_id, payload);
+  }
   const result = await postDeskData('/api/secretariat/demandes', payload);
+  if (formationFirst && !result.demande?.id) throw new Error('La confirmation de l’enregistrement est indisponible. Réessayez.');
   browsingCourses = false;
-  renderReceipt(result, payload);
+  if (deskFeedback && result.demande?.id) {
+    deskFeedback.dataset.requestId = result.demande.id;
+    deskFeedback.hidden = false;
+  }
+  const savedPayload = callSubmissions.get(result.demande?.submission_id) || payload;
+  renderReceipt(result, savedPayload);
+  if (savedPayload !== payload) doneSummary.textContent += ' Le premier envoi avait déjà été enregistré. Le récapitulatif reprend les informations de cet envoi.';
+  callSubmissions.clear();
   showStep(8);
 }
+
+const deskFeedback = document.getElementById('deskFeedback');
+deskFeedback?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const field = document.getElementById('deskFeedbackText');
+  const status = document.getElementById('deskFeedbackStatus');
+  const send = deskFeedback.querySelector('button[type="submit"]');
+  const message = field.value.trim();
+  if (send.disabled) return;
+  if (!message) {
+    field.value = '';
+    field.reportValidity();
+    return;
+  }
+  field.readOnly = send.disabled = true;
+  status.textContent = 'Envoi en cours…';
+  try {
+    const path = '/api/secretariat/demandes/' + encodeURIComponent(deskFeedback.dataset.requestId) + '/information-manquante';
+    const result = await postDeskData(path, {call_key: deskCallKey, message});
+    status.textContent = result.status === 'sent' ? 'Signalement envoyé à Clément.'
+      : 'Signalement enregistré. La messagerie n’a pas confirmé sa réception.';
+  } catch (exception) {
+    status.textContent = exception instanceof TypeError ? 'Connexion interrompue. Réessayez l’envoi.' : exception.message;
+    field.readOnly = send.disabled = false;
+  }
+});
 
 function receiptRow(label, value, status = '') {
   const row = document.createElement('div');
@@ -284,11 +324,54 @@ function receiptDeadline(iso) {
   return new Intl.DateTimeFormat('fr-FR', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Paris'}).format(date);
 }
 
+function renderCallOverview(container, payload, receipt) {
+  container.replaceChildren();
+  function section(title, rows) {
+    const group = document.createElement('section');
+    dossierGroup(group, rows);
+    if (!group.childElementCount) return;
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    group.prepend(heading);
+    container.append(group);
+  }
+  section('Appelant', [
+    ['Nom et prénom', payload.nom || 'Non renseignés'], ['Téléphone', payload.telephone],
+    ['E-mail', payload.email || 'Non renseigné'],
+  ]);
+  const course = formations.find(item => item.code === payload.formation);
+  const centre = course?.centres.find(item => item.code === payload.formation_centre);
+  if (course) {
+    section('Formation et dates', [
+      ['Formation', course.label], ['Centre', centre?.label || (payload.formation_centre && course.intake_centre === payload.formation_centre ? course.location : '')],
+      ['Session ou rentrée souhaitée', payload.formation_session_label || payload.rentree_souhaitee ||
+        payload.formation_date_souhaitee || (payload.formation_date_status ? 'Dates à définir' : 'Non précisée')],
+      ['Examen', payload.formation_date_examen?.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1')],
+    ]);
+  }
+  const answer = key => ({OUI: 'Oui', NON: 'Non', A_CONFIRMER: 'À confirmer'})[payload[key]];
+  section('Financement et devis', [
+    ['Compte CPF consulté', answer('cpf_consulte')], ['Solde CPF', payload.cpf_montant ? payload.cpf_montant + ' €' :
+      (payload.cpf_consulte === 'OUI' ? 'À préciser' : '')],
+    ['Inscription à France Travail', answer('inscrit_ft')], ['Financement France Travail souhaité', answer('france_travail')],
+    ['Financement personnel en cas de refus', answer('ft_refus_ok')], ['Financement personnel du reste à charge', answer('financement_perso')],
+    ['Identité Numérique La Poste créée', answer('identite_numerique')], ['Devis souhaité', answer('devis')],
+  ]);
+  section('Réponses réglementaires', [
+    ['Carte professionnelle en cours de validité', answer('cnaps_ok')],
+    ['Garde à vue ou prise d’empreintes déclarée', answer('garde_vue')], ['Titre de séjour', answer('titre_sejour')],
+  ]);
+  const time = [payload.rdv_date, payload.rdv_time].filter(Boolean).join(' à ');
+  if (!receipt) section('Rendez-vous téléphonique', [['Rendez-vous', time || payload.rdv]]);
+  else section('Compte rendu', [['Objet de l’appel et suite convenue', payload.notes]]);
+}
+
 function renderReceipt(result, payload) {
   const item = result.demande || {};
   receiptArea.replaceChildren();
+  if (formationFirst) renderCallOverview(document.getElementById('savedOverview'), payload, item);
   const training = (item.type || payload.type) === 'formation';
-  doneSummary.textContent = training ? (selectedFormation()?.label || 'Demande de formation') : 'Demande transmise à la file de rappel du CRM.';
+  doneSummary.textContent = training ? (formations.find(course => course.code === payload.formation)?.label || 'Demande de formation') : 'Demande transmise à la file de rappel du CRM.';
   if (training && item.callback_requested) {
     receiptRow('Demande de rappel', 'Ajoutée aux demandes à traiter', 'sent');
   }
@@ -296,13 +379,14 @@ function renderReceipt(result, payload) {
     receiptRow('À rappeler par', item.callback_recipient || payload.callback_recipient || 'Équipe');
     const due = receiptDeadline(item.callback_due_at);
     receiptRow('Échéance du rappel', due || 'Sans échéance convenue');
-    receiptRow('Objet', payload.notes);
+    if (!formationFirst) receiptRow('Objet', payload.notes);
   }
   const booked = item.rdv_status === 'scheduled' || /réservé via Calendly/i.test(item.rdv || payload.rdv || '');
-  if (training || booked) {
+  if (formationFirst || training || booked) {
     const time = [item.rdv_date, item.rdv_time].filter(Boolean).join(' à ');
-    receiptRow('Rendez-vous', booked ? (time || 'Réservation confirmée par Calendly') : 'Aucun rendez-vous réservé', booked ? 'sent' : '');
+    receiptRow('Rendez-vous', booked ? (time || 'Réservation confirmée par Calendly') : (payload.rdv === 'Non abordé' ? 'Non abordé' : 'Aucun rendez-vous réservé'), booked ? 'sent' : '');
   }
+  if (formationFirst && training && !item.callback_requested) receiptRow('Rappel', 'Aucun rappel demandé');
   if (training && item.devis === 'OUI') receiptRow('Devis', item.quote_created ? 'Devis créé' : 'Demandé · à vérifier', item.quote_created ? 'sent' : 'failed');
   if (item.financement_a_confirmer?.length) receiptRow('À confirmer avec le conseiller', item.financement_a_confirmer.join(', '));
   if (!training) return;
@@ -343,6 +427,7 @@ function addRetryForm(row, channel, label, id, recipient, payload) {
       const result = await postDeskData('/api/secretariat/demandes/' + encodeURIComponent(id) + '/renvoyer/' + channel,
         {call_key: deskCallKey, recipient: address.value.trim()});
       payload[channel === 'sms' ? 'telephone' : 'email'] = address.value.trim();
+      if (formationFirst) renderCallOverview(document.getElementById('savedOverview'), payload, result.demande);
       if (result.messages?.[channel] === 'sent') {
         row.dataset.status = 'sent';
         row.querySelector('span').textContent = 'Envoyé · ' + address.value.trim();
