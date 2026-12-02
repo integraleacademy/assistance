@@ -336,6 +336,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.goto("https://desk.test/secretariat/gestion")
             assert page.locator('[data-step="3"]').is_visible()
             assert page.locator("#trainingAiPanel").count() == 0
+            feedback_title = "NOTES INTERNES / Informations manquantes OPTILIB – Améliorations de la prise en charge"
+            assert page.get_by_role("button", name=feedback_title, exact=True).is_visible()
             if booking_mode == "sms":
                 page.click("#openDeskFeedback")
                 page.locator("#feedbackDialog #deskFeedbackText").fill("Où stationner pendant le stage ?")
@@ -398,11 +400,11 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.click("#nextQualification")
             assert page.locator(".desk-agenda").is_hidden()
             page.set_viewport_size({"width": 320, "height": 780})
-            brand, notes, agenda, feedback = [page.locator(selector).bounding_box() for selector in
-                                              (".masthead .brand", "#openCallNotes", "#agendaToggle", "#openDeskFeedback")]
-            assert brand["y"] < agenda["y"] and notes["y"] < feedback["y"]
-            assert brand["x"] + brand["width"] < notes["x"]
-            assert agenda["x"] + agenda["width"] < feedback["x"] and abs(agenda["y"] - feedback["y"]) <= 2
+            brand, notes, agenda = [page.locator(selector).bounding_box() for selector in
+                                    (".masthead .brand", "#openCallNotes", "#agendaToggle")]
+            assert brand["y"] < agenda["y"] and brand["x"] + brand["width"] < notes["x"]
+            assert page.locator(".masthead #openDeskFeedback").count() == 0
+            assert page.locator('.card > #openDeskFeedback').is_visible()
             page.set_viewport_size({"width": 390, "height": 780})
             assert page.locator("#agendaPanel").is_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -476,6 +478,9 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.click("#reviewRequest")
             assert page.locator('[data-step="7"]').is_visible()
             assert page.locator("#reviewFeedbackSlot #deskFeedbackHeading").is_visible()
+            assert page.locator("#deskFeedbackHeading").inner_text() == feedback_title
+            assert page.locator('#openDeskFeedback').is_hidden()
+            assert page.locator('.step:has(#reviewOverview) .field:has(#precision) ~ #reviewFeedbackSlot ~ .actions #finish').count() == 1
             if booking_mode == "sms":
                 assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
             overview = page.locator("#reviewOverview")
@@ -509,6 +514,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             if booking_mode == "return_to_calendly":
                 assert "premier envoi" in page.locator("#doneSummary").inner_text()
             assert page.locator("#savedFeedbackSlot #deskFeedbackHeading").is_visible()
+            assert page.locator('#callReceipt ~ #savedFeedbackSlot ~ #startNewDeskCall').count() == 1
+            assert page.locator('#openDeskFeedback').is_hidden()
             if booking_mode == "sms":
                 for attempt in range(2):
                     page.locator("#deskFeedbackStatus").get_by_text("Votre texte est conservé.", exact=False).wait_for()

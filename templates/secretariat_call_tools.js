@@ -349,12 +349,8 @@ window.addEventListener('focus', () => {
 });
 
 document.getElementById('openDeskFeedback')?.addEventListener('click', () => {
-  if (currentStep === 7 || currentStep === 8) {
-    deskFeedback.scrollIntoView({block: 'center'});
-  } else {
-    document.getElementById('feedbackDialogSlot').append(deskFeedback);
-    feedbackDialog.showModal();
-  }
+  document.getElementById('feedbackDialogSlot').append(deskFeedback);
+  feedbackDialog.showModal();
   feedbackField.focus({preventScroll: true});
 });
 document.getElementById('closeDeskFeedback')?.addEventListener('click', () => feedbackDialog.close());
