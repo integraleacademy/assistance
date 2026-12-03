@@ -153,6 +153,8 @@ function renderDeskSummary(summary) {
   const calls = summary.call_history || [];
   set('deskAppointmentsCount', String(appointments.length));
   set('deskCallHistoryCount', String(calls.length));
+  set('deskInternalNotesCount', String((summary.internal_notes || []).length));
+  document.getElementById('deskRebookNotice').hidden = !summary.rebook_after_missed_call;
   deskHistoryList('deskAppointmentHistory', appointments, 'Aucun rendez-vous téléphonique enregistré.', (row, item) => {
     const top = document.createElement('div'); top.className = 'desk-history-top';
     deskHistoryText(top, 'strong', item.when);
@@ -182,7 +184,7 @@ function showDossier(summary, focus = true) {
   const purpose = document.getElementById('dossierPurpose');
   purpose.textContent = summary.course_purpose || '';
   purpose.hidden = !summary.course_purpose;
-  document.getElementById('dossierWording').textContent = summary.phone_wording || 'Que souhaitez-vous que je vérifie avec votre conseiller ?';
+  if (!formationFirst) document.getElementById('dossierWording').textContent = summary.phone_wording || 'Que souhaitez-vous que je vérifie avec votre conseiller ?';
   dossierGroup(dossierFacts, [
     ['Situation mise à jour le', summary.statut_depuis],
     ['Raison de la clôture', summary.motif_disqualification], ['Reprise du suivi prévue le', summary.reactivation],
@@ -196,7 +198,7 @@ function showDossier(summary, focus = true) {
   ]);
   document.getElementById('dossierEssentials').hidden = !exchanges.childElementCount;
   renderDossierMessages(summary.messages || [], summary.phone_booking_url);
-  document.getElementById('messagePanel').open = Boolean(summary.messages?.some(message => message.status !== 'processed'));
+  if (!formationFirst) document.getElementById('messagePanel').open = Boolean(summary.messages?.some(message => message.status !== 'processed'));
   const original = document.getElementById('dossierOriginal');
   original.replaceChildren();
   dossierGroup(original, [
@@ -206,10 +208,6 @@ function showDossier(summary, focus = true) {
   cnapsFeedback.textContent = '';
   renderDeskCnaps(summary.cnaps);
   renderDeskSummary(summary);
-  if (formationFirst) {
-    cnapsDesk.open = Boolean(summary.cnaps);
-    document.getElementById('messagePanel').open = Boolean(summary.messages?.length);
-  }
   verifiedDossier.hidden = false;
   if (focus && currentStep === 2) {
     const heading = verifiedDossier.querySelector('h3');

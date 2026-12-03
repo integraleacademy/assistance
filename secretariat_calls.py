@@ -426,6 +426,25 @@ def desk_summary(contact, callbacks, appointment, *, staff=True):
     }
 
 
+def desk_rebook_after_missed_call(contact, appointments, next_appointment=None):
+    """Only prompt for a replacement booking if the current follow-up concerns a missed call."""
+    if folded(contact.get("statut")) != "a relancer" or contact.get("archived_at"):
+        return False
+    if next_appointment or any(row.get("state") == "upcoming" for row in appointments):
+        return False
+    latest = next((row for row in appointments if row.get("state") != "cancelled"), None)
+    if not latest or latest.get("state") != "no_answer":
+        return False
+    scheduled = [row for row in contact.get("relances") or [] if isinstance(row, dict)
+                 and row.get("status", "scheduled") == "scheduled"]
+    if scheduled:
+        return any(row.get("source") == "calendly_no_answer"
+                   or folded(row.get("motif")) == "suite absence au rendez vous" for row in scheduled)
+    # Older records may predate structured reminders; the most recent missed
+    # appointment and current follow-up status are the available evidence.
+    return True
+
+
 def desk_note_history(contact, callbacks, *, staff=False):
     """History for an already verified contact; retain the external desk's sharing boundary."""
     entries = [row for row in callbacks if isinstance(row, dict)

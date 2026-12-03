@@ -374,13 +374,22 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert page.input_value("#prenom") == "Chloé" and page.input_value("#email") == MAIL
             page.locator("#verifiedDossier").wait_for(state="visible")
             assert page.locator("#deskRawStatus").inner_text() == "Nouveaux"
+            assert page.locator("#deskAppointmentsPanel summary").is_visible()
+            assert page.locator("#deskCallHistoryPanel summary").is_visible()
+            assert page.locator("#deskAppointmentHistory").is_hidden()
+            assert page.locator("#deskCallHistory").is_hidden()
+            assert page.locator("#deskInternalNotes").is_hidden()
+            assert page.locator("#dossierWording").count() == 0
+            page.click("#deskAppointmentsPanel summary")
             assert page.locator("#deskAppointmentHistory").is_visible()
-            assert page.locator("#deskCallHistory").is_visible()
+            page.click("#deskAppointmentsPanel summary")
+            assert page.locator("#deskAppointmentHistory").is_hidden()
+            page.click("#deskInternalNotesPanel summary")
             if booking_mode == "calendly":
                 assert "confidentiel" not in page.locator("#deskInternalNotes").inner_text()
             else:
                 assert "confidentiel" in page.locator("#deskInternalNotes").inner_text()
-            page.click("#callerSubmit")
+            page.click('[data-forward="callerSubmit"]')
             assert page.locator("#qualificationForm").evaluate("f => getComputedStyle(f.firstElementChild).gridTemplateColumns.split(' ').length") == 1
             assert page.locator("#franceTravailField").is_hidden()
             page.check('[name="inscrit_ft"][value="OUI"]')
@@ -397,8 +406,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             if booking_mode == "sms":
                 page.set_viewport_size({"width": 390, "height": 844})
             helpers = page.locator("#qualificationForm .question-help-toggle:visible")
-            assert helpers.count() == 5
-            for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis"):
+            assert helpers.count() == 4
+            for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis", "ft_refus_ok"):
                 assert page.locator(f"#{key}-question").is_visible()
                 assert page.locator(f"#{key}-help").count() == 0
                 assert page.locator(f'[aria-controls="{key}-help"]').count() == 0
@@ -633,10 +642,10 @@ def test_aps_prerequisites_and_residence_example_for_the_paris_date(desk):
     assert all("?" not in detail for checks in [*DESK_ADMISSION.values(), BTS_CHECKS] for _, detail in checks)
     assert "Êtes-vous inscrit à France Travail ?" in page
     help_texts = re.findall(r'<p class="question-help-answer" id="[^"]+" hidden>(.*?)</p>', page)
-    assert len(help_texts) == 6
+    assert len(help_texts) == 5
     assert all(text.strip() for text in help_texts)
     assert any("dans un bureau de poste" in text and "sur votre téléphone" in text and "48 heures" in text for text in help_texts)
-    for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis"):
+    for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis", "ft_refus_ok"):
         assert f'id="{key}-question"' in page
         assert f'id="{key}-help"' not in page
         assert f'aria-controls="{key}-help"' not in page
@@ -704,3 +713,15 @@ def test_verified_desk_history_preserves_private_notes_and_call_outcomes(desk):
     assert len(external["appointment_history"]) == 3
     assert [row["text"] for row in external["call_history"]] == ["Précision partagée"]
     assert external["internal_notes"] == []
+
+
+def test_rebooking_prompt_after_missed_phone_call():
+    from secretariat_calls import desk_rebook_after_missed_call
+    contact = {"statut": "A relancer", "relances": [{"status": "scheduled", "source": "calendly_no_answer"}]}
+    missed = [{"state": "no_answer"}]
+    assert desk_rebook_after_missed_call(contact, missed)
+    assert not desk_rebook_after_missed_call(contact, [{"state": "upcoming"}, *missed])
+    assert not desk_rebook_after_missed_call(contact, missed, {"when": "Demain"})
+    assert not desk_rebook_after_missed_call(contact, [{"state": "answered"}, *missed])
+    assert not desk_rebook_after_missed_call({**contact, "statut": "Converti"}, missed)
+    assert not desk_rebook_after_missed_call({**contact, "relances": [{"status": "scheduled", "motif": "Suite refus FT"}]}, missed)

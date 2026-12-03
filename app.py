@@ -4559,6 +4559,8 @@ def api_secretariat_crm_contact():
         summary["cnaps"] = secretariat_calls.cnaps_overview(contact, desk_code, snapshot)
         summary["messages"] = _secretariat_message_history(data, contact, role)
         summary["appointment_history"] = _secretariat_desk_appointment_history(data, contact)
+        summary["rebook_after_missed_call"] = secretariat_calls.desk_rebook_after_missed_call(
+            contact, summary["appointment_history"], summary["next_appointment"])
         summary.update(secretariat_calls.desk_note_history(contact, data.get("secretariat_demandes", []),
                                                           staff=role == "internal"))
         result.update(contact_id=contact["id"], summary=summary)
