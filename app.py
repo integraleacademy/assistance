@@ -4243,6 +4243,23 @@ def _supprimer_brouillon_formulaire_soumis(data, form_data):
     data["formulaires_abandonnes"] = abandons_filtres
     return True
 
+def _upcoming_intakes(course, today):
+    current_month = today.strftime("%Y-%m")
+    return [intake for intake in course.get("intakes", []) if intake["start_month"] >= current_month]
+
+
+def _crm_contact_sessions(data_store, *, include_internal=False, today=None):
+    today = today or datetime.datetime.now(pytz.timezone("Europe/Paris")).date()
+    sessions = get_upcoming_formation_sessions(data_store, today=today, include_internal=include_internal)
+    # The apprenticeship uses brochure intake months when no dated session is configured.
+    code = "PARCOURS_SECURITE_ALTERNANCE"
+    course = SECRETARIAT_FORMATIONS[code]
+    centre = sessions.setdefault(course["intake_centre"], {})
+    if not centre.get(code):
+        centre[code] = [{"label": intake["label"]} for intake in _upcoming_intakes(course, today)]
+    return sessions
+
+
 def _secretariat_catalogue(data_store):
     formations = []
     today = datetime.datetime.now(pytz.timezone("Europe/Paris")).date()
@@ -4251,7 +4268,6 @@ def _secretariat_catalogue(data_store):
         use_public=app.config["CRM_USE_PUBLIC_CALENDAR"],
     )
     sessions = crm_managed_sessions.options(crm_managed_sessions.read(), sessions, _session_date_range)
-    current_month = today.strftime("%Y-%m")
     for code, details in SECRETARIAT_FORMATIONS.items():
         centres = []
         month_choices = []
@@ -4283,7 +4299,7 @@ def _secretariat_catalogue(data_store):
             "month_choices": list(dict.fromkeys(month_choices)),
             "session_fees": SESSION_FEES.get(code, {}),
             "sst_fees": SST_FEES if code == "SSIAP" else None,
-            "intakes": [intake for intake in details.get("intakes", []) if intake["start_month"] >= current_month],
+            "intakes": _upcoming_intakes(details, today),
         })
     return formations
 
@@ -9638,7 +9654,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261202-whatsapp-suivi-cnaps"
+CRM_ASSET_VERSION = "20261203-dates-fiche-contact"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -21420,7 +21436,7 @@ def crm_bootstrap():
     payload = {
         "contacts": contacts,
         **(_crm_cpf_folder_lists(data) if section == "pistes" else {}),
-        "formation_sessions": get_upcoming_formation_sessions(data, include_internal=True),
+        "formation_sessions": _crm_contact_sessions(data, include_internal=True),
         "withdrawn_session_filters": crm_managed_sessions.withdrawn_contact_filters(contacts, catalogue, _session_date_range),
         "notifications": _crm_notifications_payload(
             data, user_email,

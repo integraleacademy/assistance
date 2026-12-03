@@ -22,7 +22,7 @@ function contactCompletenessDetails(contact){
  require('mail','E-mail');
  require('formation','Formation souhaitée');
  require('lieu','Lieu',answered('lieu')||(hasValue(contact.lieu)&&normalize(contact.lieu)!=='a determiner'));
- require('dates_formation','Dates souhaitées');
+ require('dates_formation','Dates souhaitées',hasValue(contact.dates_formation)&&normalize(contact.dates_formation)!=='a determiner');
  require('origine','Origine');
  if(normalize(contact.formation)==='desp')require('desp_type','Parcours DESP',hasValue(contact.desp_type)||answered('desp_type'));
  require('cpf','Compte CPF');
@@ -294,9 +294,10 @@ function refreshContactCompleteness(contact){
   action.textContent=details.missing.length?`Compléter les éléments (${details.missing.length})`:'Dossier complet';
  }
 }
+const trainingCompletenessKeys=['formation','desp_type','lieu','dates_formation'];
 const completenessGroups=[
  {title:'Identité et contact',keys:['prenom','nom','telephone','mail']},
- {title:'Formation',keys:['formation','lieu','dates_formation','desp_type']},
+ {title:'Formation',keys:trainingCompletenessKeys},
  {title:'Financement',keys:['cpf','cpf_montant','cpf_palier','identite_creation','identite_ok','financement_ft','statut_demande_financement_ft','montant_accorde_ft','financement_perso_possible','refus_ft_perso','inscrit_ft','reste_a_charge_perso']},
  {title:'Suivi',keys:['origine']},
  {title:'Réglementaire',keys:['carte_pro','titre_sejour','titre_sejour_cnaps','garde_vue','antecedents','compte_cnaps','integration_dracar']},
@@ -304,16 +305,19 @@ const completenessGroups=[
 function openCompletenessModal(contact,ctx){
  const details=contactCompletenessDetails(contact),missing=details.requirements.filter(item=>!item.complete);
  if(!missing.length)return ctx.toast('Le dossier est déjà complet.');
+ const editTraining=missing.some(item=>trainingCompletenessKeys.includes(item.key));
+ const fields=details.requirements.filter(item=>!item.complete||(editTraining&&trainingCompletenessKeys.includes(item.key)));
+ if(editTraining&&!fields.some(item=>item.key==='desp_type'))fields.push({key:'desp_type',label:'Parcours DESP'});
  const sections=completenessGroups.map(group=>{
-  const rows=missing.filter(item=>group.keys.includes(item.key));
+  const rows=group.keys.map(key=>fields.find(item=>item.key===key)).filter(Boolean);
   return rows.length?`<section class="completeness-modal-group"><h3>${ctx.esc(group.title)}</h3>${rows.map(item=>`<div class="completeness-modal-field" data-completeness-key="${ctx.esc(item.key)}"><label>${ctx.esc(item.label)}</label><div class="completeness-control"></div></div>`).join('')}</section>`:'';
  }).join('');
  ctx.modal('Compléter les éléments',`<p class="completeness-modal-intro">Tous les éléments manquants du dossier sont regroupés ci-dessous.</p><form id="completenessForm" class="completeness-modal-form">${sections}</form>`,`<button class="btn" id="cancelCompleteness">Annuler</button><button class="btn blue" id="saveCompleteness">Enregistrer les modifications</button>`,'completeness-modal');
  const sourceForm=document.querySelector('#contactForm'),modalForm=document.querySelector('#completenessForm');
- missing.forEach(item=>{
+ fields.forEach(item=>{
   const target=modalForm.querySelector(`[data-completeness-key="${item.key}"] .completeness-control`);
   if(!target)return;
-  const controls=[...sourceForm.querySelectorAll(`[name="${item.key}"]`)];
+  const controls=[...sourceForm.elements].filter(control=>control.name===item.key);
   if(!controls.length){
    target.innerHTML='<small>Ce champ est disponible dans le formulaire principal.</small>';
    return;
@@ -327,9 +331,30 @@ function openCompletenessModal(contact,ctx){
    const clone=controls[0].cloneNode(true);
    clone.removeAttribute('id');
    clone.removeAttribute('hidden');
+   clone.removeAttribute('form');
+   clone.value=controls[0].value;
    target.appendChild(clone);
   }
  });
+ if(editTraining){
+  const help=document.createElement('small');
+  help.className='field-help';
+  help.dataset.sessionHelp='';
+  help.setAttribute('aria-live','polite');
+  modalForm.dates_formation.after(help);
+  const updateDespVisibility=()=>{
+   const desp=modalForm.desp_type;
+   desp.closest('[data-completeness-key]').hidden=modalForm.formation.value!=='DESP';
+   desp.disabled=modalForm.formation.value!=='DESP'||sourceForm.desp_type.disabled;
+  };
+  updateDespVisibility();
+  ctx.refreshContactSessionFields(modalForm,contact,modalForm.lieu.value,modalForm.dates_formation.value,true);
+  modalForm.addEventListener('change',event=>{
+   if(event.target.name==='formation')updateDespVisibility();
+   ctx.updateContactSessionFields(modalForm,contact,event.target.name);
+  });
+ }
+ const initialValues=Object.fromEntries(new FormData(modalForm));
  const close=()=>ctx.closeModal();
  document.querySelector('#cancelCompleteness').onclick=close;
  const dialog=document.querySelector('.completeness-modal');
@@ -337,11 +362,9 @@ function openCompletenessModal(contact,ctx){
  modalForm.querySelector('input,select,button')?.focus();
  document.querySelector('#saveCompleteness').onclick=async()=>{
   const values=Object.fromEntries(new FormData(modalForm)),payload={};
-  missing.forEach(item=>{
-   if(!(item.key in values))return;
-   const value=values[item.key];
-   if(hasValue(value)&&String(value)!==String(contact[item.key]??''))payload[item.key]=value;
-  });
+  for(const [key,value] of Object.entries(values)){
+   if(hasValue(value)&&value!==initialValues[key])payload[key]=value;
+  }
   if(!Object.keys(payload).length)return ctx.toast('Aucune nouvelle valeur à enregistrer.',true);
   const save=document.querySelector('#saveCompleteness'),cancel=document.querySelector('#cancelCompleteness');
   save.disabled=true;cancel.disabled=true;save.textContent='Enregistrement…';

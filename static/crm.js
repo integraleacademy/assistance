@@ -258,7 +258,7 @@ const workspaceContext=()=>({
  C,S,contacts,templates,notifications,settings:crmSettings,page,api,esc,fmt,toast,header,initials,displayName,
  appointments:()=>crmAppointments,setAppointments:rows=>{crmAppointments=rows},showContact,render,modal,closeModal,
  relaunchModal,noAnswerRelanceModal,callModal,appointmentResponseControl,bindAppointmentResponseControls,
- publicationCard,bindPublicationFeed,templatesPage,updateNotificationCount,
+ publicationCard,bindPublicationFeed,templatesPage,updateNotificationCount,refreshContactSessionFields,updateContactSessionFields,
  bulkReminderEmailModal:(selected,onSent)=>bulkMessageModal('email',{selected,reminder:true,onSent}),
  reloadContacts:async()=>{contacts=await api(`/api/crm/contacts?section=${encodeURIComponent(C.section)}`);return contacts},
  removeContact:id=>{contacts=contacts.filter(contact=>String(contact.id)!==String(id))},
@@ -589,7 +589,7 @@ const sessionFilterSeparator='\u001f';
 let withdrawnSessionFilters = new Set();
 function sessionFilterRows(){
  const centreLabels={paris:'Paris',cote_azur:'Côte d’Azur',auvergne:'Auvergne'};
- const formationLabels={SSIAP:'SSIAP 1',SSIAP2:'SSIAP 2',SSIAP3:'SSIAP 3',VTC:'Chauffeur VTC',DESP_INIT:'DESP',DESP_VAE:'DESP'};
+ const formationLabels={SSIAP:'SSIAP 1',SSIAP2:'SSIAP 2',SSIAP3:'SSIAP 3',VTC:'Chauffeur VTC',PARCOURS_SECURITE_ALTERNANCE:'Parcours sécurité en alternance',DESP_INIT:'DESP',DESP_VAE:'DESP'};
  const rows=new Map();
  contacts.filter(c=>c.formation&&c.dates_formation).forEach(c=>{
   const row={formation:c.formation,lieu:c.lieu||'',label:c.dates_formation},key=sessionFilterValue(row);
@@ -1352,7 +1352,7 @@ async function showContact(id,initialTab='contactInfoTab'){
 	  <div class="contact-subnav"><nav class="wedof-tabs" role="tablist" aria-label="Sections de la fiche"><button class="wedof-tab wedof-tab-active" id="contactInfoTab" role="tab" aria-selected="true" aria-controls="contactInfoPanel">Informations</button><button class="wedof-tab" id="contactActivityTab" role="tab" aria-selected="false" aria-controls="contactActivityPanel">Journal d’activités</button><button class="wedof-tab" id="contactWedofTab" role="tab" aria-selected="false" aria-controls="contactWedofPanel">Intégrale EDOF<span class="wedof-tab-count" hidden></span></button>${isDespVae(c)?'<button class="wedof-tab" id="contactVaeTab" role="tab" aria-selected="false" aria-controls="contactVaePanel">Suivi du dossier VAE</button>':''}<button class="wedof-tab" id="contactRelanceTab" role="tab" aria-selected="false" aria-controls="contactRelancePanel">Suivi des relances<span class="relance-tab-count">${plannedRelances(c).length}</span></button></nav><div class="funding-badges" id="fundingBadges" aria-live="polite" hidden></div></div><div class="wedof-panel" id="contactInfoPanel" role="tabpanel" aria-labelledby="contactInfoTab">
   <section class="card candidate-ai-card" id="candidateAiCard" aria-live="polite"><div class="ai-generating"><span class="sync-spinner"></span><b>Chargement de l’analyse…</b><small>Lecture de la dernière analyse enregistrée.</small></div></section>
 	  <form class="detail-grid" id="contactForm"><div class="contact-main-column"><section class="card form-card"><div class="card-head form-main-head"><h2>Informations de la fiche</h2><span class="save-state" id="saveState">✓ Enregistré</span></div><div class="fields">
-  <div class="form-section section-book"><h3>${crmIcon('book')}<span>Formation</span></h3><div class="section-fields"><div class="field"><label>Formation souhaitée</label><select name="formation"><option value="">— À définir —</option>${contactFormationOptions.map(x=>`<option ${c.formation===x?'selected':''}>${x}</option>`).join('')}</select></div><div class="field"><label>Lieu</label><select name="lieu"></select></div><div class="field full"><label>Dates souhaitées</label><select name="dates_formation"></select><small class="field-help" id="sessionHelp"></small></div><div class="field conditional" data-show="desp"><label>Parcours DESP</label><select name="desp_type"><option value="">${esc(metaFieldPlaceholder(c,'desp_type'))}</option><option ${c.desp_type==='INITIAL'?'selected':''}>INITIAL</option><option ${c.desp_type==='VAE'?'selected':''}>VAE</option></select></div></div></div>
+  <div class="form-section section-book"><h3>${crmIcon('book')}<span>Formation</span></h3><div class="section-fields"><div class="field"><label>Formation souhaitée</label><select name="formation"><option value="">— À définir —</option>${contactFormationOptions.map(x=>`<option ${c.formation===x?'selected':''}>${x}</option>`).join('')}</select></div><div class="field"><label>Lieu</label><select name="lieu"></select></div><div class="field full"><label>Dates souhaitées</label><select name="dates_formation"></select><small class="field-help" id="sessionHelp" data-session-help aria-live="polite"></small></div><div class="field conditional" data-show="desp"><label>Parcours DESP</label><select name="desp_type"><option value="">${esc(metaFieldPlaceholder(c,'desp_type'))}</option><option ${c.desp_type==='INITIAL'?'selected':''}>INITIAL</option><option ${c.desp_type==='VAE'?'selected':''}>VAE</option></select></div></div></div>
 	  <details class="form-section section-shield regulatory-section" data-show="reglementaire"><summary><h3>${crmIcon('shield')}<span>Réglementaire</span></h3><small class="section-ai-summary">${regulatorySummary(c)}</small></summary><div class="regulatory-workspace">
 	    <section class="regulatory-card regulatory-card-eligibility"><div class="regulatory-card-head"><span class="regulatory-step" aria-hidden="true">01</span><div><h4>Situation réglementaire</h4><p>Carte professionnelle et éléments à vérifier avant la demande.</p></div></div><div class="section-fields regulatory-card-fields"><div class="field full">${selectHtml('carte_pro','La personne a-t-elle la carte professionnelle ?',c)}</div><div class="field full conditional cnaps-nub-field" data-show="with-card"><label for="cnapsNub">NUB</label><div class="cnaps-nub-control"><input id="cnapsNub" name="cnaps_nub" type="text" inputmode="numeric" pattern="[0-9]{7}" maxlength="7" value="${esc(c.cnaps_nub||'')}" placeholder="7 chiffres" autocomplete="off"><button type="button" class="btn blue" id="verifyCnapsCard">Vérifier la validité</button></div><div class="cnaps-card-validity-result" id="cnapsCardValidityResult" aria-live="polite" hidden></div><small class="field-help">La vérification interroge l’annuaire officiel CNAPS avec le nom de la personne et son NUB à 7 chiffres.</small></div>${cnapsFormAction(c)}<div class="field full conditional" data-show="without-card">${selectHtml('titre_sejour','Titulaire d’un titre de séjour ?',c)}</div><div class="field full conditional" data-show="residence-permit-holder"><label>Situation du titre de séjour au regard des conditions CNAPS</label><select name="titre_sejour_cnaps"><option value=""></option>${[['NON_CONCERNE','Non concerné'],['CONFORME','Conforme'],['A_VERIFIER','À vérifier'],['NON_CONFORME','Condition non remplie']].map(([v,l])=>`<option value="${v}" ${c.titre_sejour_cnaps===v?'selected':''}>${l}</option>`).join('')}</select><small class="field-help">À renseigner uniquement pour apprécier l’avancement administratif du dossier. La décision appartient au CNAPS.</small></div><div class="field conditional" data-show="without-card">${selectHtml('garde_vue','Garde à vue ou prise d’empreintes ?',c)}</div><div class="field conditional" data-show="without-card">${selectHtml('antecedents','Antécédents judiciaires ?',c)}</div></div></section>
 	    <section class="regulatory-card regulatory-card-account conditional" data-show="without-card"><div class="regulatory-card-head"><span class="regulatory-step" aria-hidden="true">02</span><div><h4>Compte et accès CNAPS</h4><p>Créer les accès puis préparer l’intégration administrative.</p></div></div><div class="section-fields regulatory-card-fields"><div class="field full">${selectHtml('compte_cnaps','Compte CNAPS créé ?',c)}</div><div class="field conditional" data-show="cnaps-account"><label>Nom d’utilisateur</label><input name="cnaps_username" type="text" value="${esc(c.cnaps_username)}" autocomplete="off"></div><div class="field conditional" data-show="cnaps-account"><label>Mot de passe</label><input id="cnapsPassword" name="cnaps_password" type="password" value="${esc(c.cnaps_password)}" autocomplete="off"><button type="button" class="btn" id="cnapsPasswordToggle" aria-controls="cnapsPassword" aria-pressed="false">Afficher</button></div><div class="field full conditional" data-show="cnaps-account">${selectHtml('integration_dracar','Intégration DRACAR ?',c)}</div></div></section>
@@ -1639,6 +1639,53 @@ function bindCandidateAiActions(c,state){
  const button=document.querySelector('#generateCandidateAi');if(button)button.onclick=async()=>{if(button.disabled)return;button.disabled=true;const card=document.querySelector('#candidateAiCard'),old=card.innerHTML;card.classList.add('generating');card.innerHTML='<div class="ai-generating"><span class="sync-spinner"></span><b>Analyse en cours…</b><small>Aucune donnée de la piste ne sera modifiée.</small></div>';try{const fresh=await api(`/api/crm/contacts/${c.id}/ai-analysis`,{method:'POST',body:JSON.stringify({force:false}),timeout:30000});renderCandidateAi(c,fresh);if(!fresh.cached){const updated=await api(`/api/crm/contacts/${c.id}`);Object.assign(c,updated);document.querySelector('#activityFilters')?.dispatchEvent(new Event('crm:refresh'))}toast(fresh.cached?'Analyse déjà à jour':'Analyse IA actualisée')}catch(e){card.innerHTML=old;bindCandidateAiActions(c,state);toast(e.message,true)}finally{card.classList.remove('generating')}};
 }
 async function loadCandidateAi(c){if(C.external_meta)return;try{const state=await api(`/api/crm/contacts/${c.id}/ai-analysis`);renderCandidateAi(c,state)}catch(e){renderCandidateAi(c,{enabled:false,status:'unavailable',result:null,message:e.message})}}
+function refreshContactSessionFields(form, contact, selectedLocation, selectedSession, keepStoredDate=false){
+ const training=form.formation.value;
+ const courseCodes={'APS':'APS','A3P':'A3P','SSIAP 1':'SSIAP','SSIAP 2':'SSIAP2','SSIAP 3':'SSIAP3','Chauffeur VTC':'VTC','Parcours sécurité en alternance':'PARCOURS_SECURITE_ALTERNANCE'};
+ const course=training==='DESP'?(form.desp_type.value==='VAE'?'DESP_VAE':'DESP_INIT'):courseCodes[training];
+ const centreLabels={paris:'Paris',cote_azur:'Côte d’Azur',auvergne:'Auvergne'};
+ const available=Object.entries(formationSessions).filter(([,courses])=>courses[course]?.length);
+ const availableLocations=available.map(([key])=>centreLabels[key]||key);
+ const storedLocation=selectedLocation&&selectedLocation!=='À déterminer'&&!availableLocations.includes(selectedLocation)
+  ? `<option value="${esc(selectedLocation)}">${esc(selectedLocation)} — valeur enregistrée</option>`:'';
+ const metaLocation=metaFieldPlaceholder(contact,'lieu',training),emptyLocation=metaLocation?'':'À déterminer';
+ form.lieu.innerHTML=`<option value="${emptyLocation}">${esc(metaLocation||'À déterminer')}</option>${storedLocation}`
+  +availableLocations.map(location=>`<option value="${esc(location)}">${esc(location)}</option>`).join('');
+ form.lieu.value=selectedLocation&&[...form.lieu.options].some(option=>option.value===selectedLocation)?selectedLocation:emptyLocation;
+ form.desp_type.options[0].textContent=metaFieldPlaceholder(contact,'desp_type',training);
+ const centre=available.find(([key])=>(centreLabels[key]||key)===form.lieu.value);
+ const rows=centre?centre[1][course]:[];
+ const chooseByDate=!form.lieu.value||form.lieu.value==='À déterminer';
+ const offered=rows.some(row=>row.label===selectedSession);
+ const storedOption=keepStoredDate&&selectedSession&&selectedSession!=='À déterminer'&&!offered
+  ? `<option value="${esc(selectedSession)}" disabled>${esc(selectedSession)} — date enregistrée, non proposée</option>`:'';
+ const optionsFor=sessions=>sessions.map(row=>`<option value="${esc(row.label)}">${[row.session_name,row.label,row.venue,row.badge].filter(Boolean).map(esc).join(' — ')}</option>`).join('');
+ const options=chooseByDate?available.map(([key,courses])=>
+  `<optgroup label="${esc(centreLabels[key]||key)}">${optionsFor(courses[course])}</optgroup>`
+ ).join(''):optionsFor(rows);
+ form.dates_formation.innerHTML=`<option value="À déterminer">À déterminer</option>${storedOption}${options}`;
+ form.dates_formation.value=offered||storedOption?selectedSession:'À déterminer';
+ const help=form.querySelector('[data-session-help]');
+ if(!help)return;
+ if(rows.length)help.textContent=course==='PARCOURS_SECURITE_ALTERNANCE'?'Choisissez la rentrée souhaitée.':'Choisissez la session souhaitée.';
+ else if(!training)help.textContent='Choisissez d’abord la formation souhaitée.';
+ else if(!available.length)help.textContent='Aucune session à venir pour cette formation.';
+ else if(chooseByDate)help.textContent='Les dates sont classées par centre. Choisir une session renseignera aussi le lieu.';
+ else {
+  const hint=availableLocations.length===1
+   ? `Choisissez « ${availableLocations[0]} » dans le champ Lieu pour voir les dates.`
+   : `Choisissez un centre dans le champ Lieu (${availableLocations.join(', ')}).`;
+  help.textContent=`Aucune date proposée pour le lieu « ${selectedLocation} ». ${hint}`;
+ }
+}
+function updateContactSessionFields(form,contact,field){
+ if(field==='dates_formation'){
+  const group=form.dates_formation.selectedOptions[0]?.closest('optgroup');
+  if(!group)return;
+  form.lieu.value=group.label;
+ }else if(!['formation','desp_type','lieu'].includes(field))return;
+ refreshContactSessionFields(form,contact,form.lieu.value,form.dates_formation.value);
+}
 function bindContact(c,initialTab='contactInfoTab'){
 		  let reglementaireLoaded=false;
 		  const loadReglementaireOnce=()=>{if(reglementaireLoaded||(!needsCnapsTracking(c)&&!isDespVae(c)))return;reglementaireLoaded=true;loadReglementaire(c)};
@@ -1693,19 +1740,7 @@ function bindContact(c,initialTab='contactInfoTab'){
   const cnapsFormButton=form.querySelector('#sendCnapsForm'),cnapsFormStatus=form.querySelector('#cnapsFormStatus');
   const renderCnapsFormState=()=>{if(!cnapsFormButton)return;const sentOn=cnapsFormDate(c.cnaps_form_sent_at);cnapsFormButton.classList.toggle('is-sent',Boolean(sentOn));cnapsFormButton.textContent='Envoyer formulaire';cnapsFormButton.disabled=false;if(cnapsFormStatus)cnapsFormStatus.textContent=sentOn?`Formulaire envoyé le ${sentOn}`:''};
   if(cnapsFormButton){renderCnapsFormState();cnapsFormButton.onclick=async()=>{if(cnapsFormButton.disabled)return;cnapsFormButton.disabled=true;cnapsFormButton.textContent='Envoi…';try{const cnapsPayload=contactFormPayload(form);if(cnapsPayload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete cnapsPayload.statut_demande_financement_ft;clearTimeout(timer);const saved=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(cnapsPayload)});Object.assign(c,saved);mergeContactInStore(c.id,saved);const updated=await api(`/api/crm/contacts/${c.id}/cnaps-form`,{method:'POST'});Object.assign(c,updated);mergeContactInStore(c.id,updated);renderActivityFeed();toast('Formulaire CNAPS envoyé')}catch(e){toast(e.message,true)}finally{renderCnapsFormState()}}}
-  const refreshSessions=()=>{
-   const centreLabels={paris:'Paris',cote_azur:'Côte d’Azur',auvergne:'Auvergne'},centreKeys={'Paris':'paris','Côte d’Azur':'cote_azur','Auvergne':'auvergne'},formation={'APS':'APS','A3P':'A3P','SSIAP 1':'SSIAP','SSIAP 2':'SSIAP2','SSIAP 3':'SSIAP3','Chauffeur VTC':'VTC'}[form.formation.value]||(form.formation.value==='DESP'?(form.desp_type.value==='VAE'?'DESP_VAE':'DESP_INIT'):'');
-   const selectedLocation=String(form.lieu.value||c.lieu||'').trim(),selectedSession=String(form.dates_formation.value||c.dates_formation||'').trim(),available=Object.entries(formationSessions).filter(([,value])=>(value[formation]||[]).length),availableLocations=available.map(([key])=>centreLabels[key]||key);
-   const storedLocation=selectedLocation&&selectedLocation!=='À déterminer'&&!availableLocations.includes(selectedLocation)?`<option value="${esc(selectedLocation)}">${esc(selectedLocation)} — valeur enregistrée</option>`:'';
-   const metaLocation=metaFieldPlaceholder(c,'lieu',form.formation.value),emptyLocation=metaLocation?'':'À déterminer';
-   form.lieu.innerHTML=`<option value="${emptyLocation}">${esc(metaLocation||'À déterminer')}</option>${storedLocation}`+availableLocations.map(location=>`<option value="${esc(location)}">${esc(location)}</option>`).join('');
-   form.desp_type.options[0].textContent=metaFieldPlaceholder(c,'desp_type',form.formation.value);
-   form.lieu.value=[...form.lieu.options].some(option=>option.value===selectedLocation)?selectedLocation:emptyLocation;
-   const centre=centreKeys[form.lieu.value],rows=formationSessions[centre]?.[formation]||[],storedOption=selectedSession&&selectedSession!=='À déterminer'&&!rows.some(row=>row.label===selectedSession)?`<option value="${esc(selectedSession)}" disabled>${esc(selectedSession)} — date enregistrée, non proposée</option>`:'';
-   form.dates_formation.innerHTML=`<option value="À déterminer">À déterminer</option>${storedOption}`+rows.map(row=>`<option value="${esc(row.label)}">${[row.session_name,row.label,row.venue,row.badge].filter(Boolean).map(esc).join(' — ')}</option>`).join('');
-   form.dates_formation.value=[...form.dates_formation.options].some(option=>option.value===selectedSession)?selectedSession:'À déterminer';
-   sessionHelp.textContent=rows.length?'Sessions configurées dans l’administration.':'Aucune session disponible pour cette formation et ce lieu.';
-  };
+
 	  const conditional=()=>{
 	   const yes=name=>form.querySelector(`[name=${name}]:checked`)?.value==='OUI',hasCpfValue=Boolean(String(form.elements.cpf_montant?.value||form.elements.cpf_palier?.value||c.cpf_montant||c.cpf_palier||'').trim()),cpfRoute=yes('cpf')||hasCpfValue,ftStatus=String(form.elements.statut_demande_financement_ft?.value||''),ftRelevant=yes('financement_ft'),ftAccepted=ftRelevant&&ftStatus==='acceptee';
 	   document.querySelectorAll('[data-show=cpf-yes]').forEach(x=>x.classList.toggle('hidden',!cpfRoute));document.querySelectorAll('[data-show=cpf-route]').forEach(x=>x.classList.toggle('hidden',!cpfRoute));document.querySelectorAll('[data-show=identity-created]').forEach(x=>x.classList.toggle('hidden',!yes('identite_creation')));document.querySelectorAll('[data-show=ft-yes]').forEach(x=>x.classList.toggle('hidden',!ftRelevant));document.querySelectorAll('[data-show=ft-relevant]').forEach(x=>x.classList.toggle('hidden',!ftRelevant));document.querySelectorAll('[data-show=ft-accepted]').forEach(x=>x.classList.toggle('hidden',!ftAccepted));document.querySelectorAll('[data-show=ft-file-send]').forEach(x=>x.classList.toggle('hidden',!ftRelevant||!isFranceTravailFundingFileEligible(form.formation.value,form.desp_type?.value)));
@@ -1717,7 +1752,7 @@ function bindContact(c,initialTab='contactInfoTab'){
 	  };
 	  conditional();
 	  const regulatorySection=document.querySelector('[data-show=reglementaire]');if(regulatorySection)regulatorySection.addEventListener('toggle',()=>{if(regulatorySection.open)loadReglementaireOnce()});
-  refreshSessions();
+  refreshContactSessionFields(form,c,String(c.lieu||'').trim(),String(c.dates_formation||'').trim(),true);
   if(C.external_meta)window.CRMExternalMeta.captureForm(form);
   const autofillCnapsUsername=()=>{if(form.compte_cnaps?.value==='OUI'&&cnapsUsername&&!cnapsUsername.value.trim()&&form.mail.value.trim()){cnapsUsername.value=form.mail.value.trim();cnapsUsername.dispatchEvent(new Event('input',{bubbles:true}))}};
   const headerContactEditor=document.querySelector('.contact-header-editor');
@@ -1725,7 +1760,14 @@ function bindContact(c,initialTab='contactInfoTab'){
   if(headerPhoneInput)headerPhoneInput.addEventListener('blur',()=>{headerPhoneInput.value=formatContactPhone(headerPhoneInput.value)});
   form.addEventListener('input',autofillCnapsUsername);
   headerContactEditor?.addEventListener('input',autofillCnapsUsername);
-  const handleContactInput=e=>{if(e.target.matches('[data-whatsapp-contact]'))return;const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}if(['formation','desp_type'].includes(e.target.name)){c.formation=form.formation.value;c.desp_type=form.desp_type.value;const defaultPrice=crmSalePriceFor(c.formation,c.desp_type);if(defaultPrice!==null&&form.prix_vente)form.prix_vente.value=String(defaultPrice);refreshSessions()}if(e.target.name==='lieu'){c.lieu=form.lieu.value;refreshSessions()}saveState.textContent='Enregistrement…';clearTimeout(timer);timer=setTimeout(async()=>{try{const previousSecondary=c.statut_secondaire||'',payload=contactFormPayload(form);if(payload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete payload.statut_demande_financement_ft;const updated=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(payload)});if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;Object.assign(c,updated);mergeContactInStore(c.id,updated);renderSavedCnapsCardValidity();renderActivityFeed();if((c.statut_secondaire||'')!==previousSecondary){showContact(c.id);toast('Deuxième timeline mise à jour automatiquement');return}form.prenom.value=c.prenom;form.nom.value=c.nom;form.telephone.value=formatContactPhone(c.telephone);form.mail.value=c.mail;document.querySelector('.contact-head>.avatar').textContent=initials(c);document.querySelector('.contact-header-title').textContent=`Fiche de ${displayName(c)}`;const journeyLabel=document.querySelector('.contact-journey-label');journeyLabel.textContent=contactJourney(c);journeyLabel.className=`contact-journey-label ${contactFormationTone(c)}`;window.CRMDocumentTitle.applyContact(c,C.section,C.page_label);saveState.textContent='✓ Enregistré';renderIntegrationScore(c);const savedRemainder=form.querySelector('[name=reste_a_charge_perso]:checked');if(!c.reste_a_charge_perso&&savedRemainder)savedRemainder.checked=false;conditional();if(['cpf','financement_ft','statut_demande_financement_ft'].includes(e.target.name))refreshFundingBadges(c);if(['mail','telephone'].includes(e.target.name))scheduleContactIntegrations(c)}catch(e){if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;saveState.textContent='Erreur';toast(e.message,true)}},550)};
+  const handleContactInput=e=>{if(e.target.matches('[data-whatsapp-contact]'))return;const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}if(['formation','desp_type'].includes(e.target.name)){
+   c.formation=form.formation.value;c.desp_type=form.desp_type.value;
+   const defaultPrice=crmSalePriceFor(c.formation,c.desp_type);
+   if(defaultPrice!==null&&form.prix_vente)form.prix_vente.value=String(defaultPrice);
+  }
+  updateContactSessionFields(form,c,e.target.name);
+  if(['lieu','dates_formation'].includes(e.target.name))c.lieu=form.lieu.value;
+  saveState.textContent='Enregistrement…';clearTimeout(timer);timer=setTimeout(async()=>{try{const previousSecondary=c.statut_secondaire||'',payload=contactFormPayload(form);if(payload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete payload.statut_demande_financement_ft;const updated=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(payload)});if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;Object.assign(c,updated);mergeContactInStore(c.id,updated);renderSavedCnapsCardValidity();renderActivityFeed();if((c.statut_secondaire||'')!==previousSecondary){showContact(c.id);toast('Deuxième timeline mise à jour automatiquement');return}form.prenom.value=c.prenom;form.nom.value=c.nom;form.telephone.value=formatContactPhone(c.telephone);form.mail.value=c.mail;document.querySelector('.contact-head>.avatar').textContent=initials(c);document.querySelector('.contact-header-title').textContent=`Fiche de ${displayName(c)}`;const journeyLabel=document.querySelector('.contact-journey-label');journeyLabel.textContent=contactJourney(c);journeyLabel.className=`contact-journey-label ${contactFormationTone(c)}`;window.CRMDocumentTitle.applyContact(c,C.section,C.page_label);saveState.textContent='✓ Enregistré';renderIntegrationScore(c);const savedRemainder=form.querySelector('[name=reste_a_charge_perso]:checked');if(!c.reste_a_charge_perso&&savedRemainder)savedRemainder.checked=false;conditional();if(['cpf','financement_ft','statut_demande_financement_ft'].includes(e.target.name))refreshFundingBadges(c);if(['mail','telephone'].includes(e.target.name))scheduleContactIntegrations(c)}catch(e){if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;saveState.textContent='Erreur';toast(e.message,true)}},550)};
   form.oninput=handleContactInput;
   if(headerContactEditor)headerContactEditor.oninput=handleContactInput;
   autofillCnapsUsername();

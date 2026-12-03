@@ -403,7 +403,7 @@ def install(legacy):
                     for contact in data.get("crm_contacts", []) if is_new_meta(contact)]
         contacts.sort(key=lambda contact: str(contact.get("created_at") or ""), reverse=True)
         return jsonify({"contacts": contacts, "statuses": treatment_statuses(legacy, data),
-                        "formation_sessions": legacy.get_upcoming_formation_sessions(data)})
+                        "formation_sessions": legacy._crm_contact_sessions(data)})
 
     @app.route("/api/crm/external-meta/<contact_id>", methods=["GET", "PATCH"])
     def external_meta_contact(contact_id):
