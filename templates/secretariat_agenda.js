@@ -39,7 +39,7 @@
   const search = document.getElementById('agendaSearch');
   const todayButton = document.getElementById('agendaToday');
   const label = new Intl.DateTimeFormat('fr-FR', {weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC'});
-  const states = {a_venir: 'Prévu', sans_resultat: 'Résultat non renseigné', repondu: 'A répondu', sans_reponse: 'Sans réponse'};
+  const states = {a_venir: 'Prévu', sans_resultat: 'Résultat non renseigné', repondu: 'A répondu', sans_reponse: 'N’a pas répondu'};
   const lastRead = new Intl.DateTimeFormat('fr-FR', {hour:'2-digit', minute:'2-digit', timeZone:'Europe/Paris'});
   let today = panel.dataset.today, followToday = true, meetings = [], loadedDate = '', revision = 0, controller;
   const sending = new Set(), confirmed = new Map();

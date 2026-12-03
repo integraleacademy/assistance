@@ -359,6 +359,11 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert "garde du corps" in page.locator("#trainingPurpose").inner_text()
             assert app.SECURITY_AUTHORITY in page.locator("#trainingChecks").inner_text()
             page.click("#nextDates")
+            assert page.locator('[data-step="5"]').is_visible()
+            assert page.locator("#sessionError").is_visible()
+            choice = page.locator('#sessionOptions input:visible:not(:disabled)').first
+            choice.check()
+            page.click("#nextDates")
             assert page.locator("#callerFields input").evaluate_all("(fields) => fields.map(f => f.id)") == ["nom","prenom","email","telephone"]
             page.fill("#nom", "Dup")
             page.locator("#callerCandidates button").first.wait_for()
@@ -367,14 +372,32 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             page.fill("#telephone", "0639980042")
             page.locator("#callerCandidates button", has_text="Chloé").click()
             assert page.input_value("#prenom") == "Chloé" and page.input_value("#email") == MAIL
+            page.locator("#verifiedDossier").wait_for(state="visible")
+            assert page.locator("#deskRawStatus").inner_text() == "Nouveaux"
+            assert page.locator("#deskAppointmentHistory").is_visible()
+            assert page.locator("#deskCallHistory").is_visible()
+            if booking_mode == "calendly":
+                assert "confidentiel" not in page.locator("#deskInternalNotes").inner_text()
+            else:
+                assert "confidentiel" in page.locator("#deskInternalNotes").inner_text()
             page.click("#callerSubmit")
             assert page.locator("#qualificationForm").evaluate("f => getComputedStyle(f.firstElementChild).gridTemplateColumns.split(' ').length") == 1
+            assert page.locator("#franceTravailField").is_hidden()
+            page.check('[name="inscrit_ft"][value="OUI"]')
+            assert page.locator("#franceTravailField").is_visible()
+            page.check('[name="financement_perso"][value="OUI"]')
             page.check('[name="france_travail"][value="OUI"]')
+            assert page.locator("#financementPersoField").is_hidden()
+            assert page.locator('[name="financement_perso"][value="OUI"]').is_disabled()
+            assert not page.locator('[name="financement_perso"][value="OUI"]').is_checked()
             page.check('[name="cnaps_ok"][value="NON"]')
+            assert page.locator("#identite_numerique-warning").is_hidden()
+            page.check('[name="identite_numerique"][value="NON"]')
+            assert page.locator("#identite_numerique-warning").is_visible()
             if booking_mode == "sms":
                 page.set_viewport_size({"width": 390, "height": 844})
-            helpers = page.locator("#qualificationForm .question-help-toggle")
-            assert helpers.count() == 6
+            helpers = page.locator("#qualificationForm .question-help-toggle:visible")
+            assert helpers.count() == 5
             for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis"):
                 assert page.locator(f"#{key}-question").is_visible()
                 assert page.locator(f"#{key}-help").count() == 0
@@ -404,7 +427,12 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 page.set_viewport_size({"width": 1280, "height": 900})
             questions = page.locator('#qualificationForm [id$="-question"]').all_text_contents()
             assert questions.index("Êtes-vous inscrit à France Travail ?") < questions.index("Souhaitez-vous demander un financement à France Travail ?")
-            for key in ["cpf_consulte", "inscrit_ft", "france_travail", "financement_perso", "identite_numerique", "cnaps_ok", "devis"]:
+            page.check('[name="identite_numerique"][value="OUI"]')
+            assert warning.is_hidden()
+            page.check('[name="inscrit_ft"][value="NON"]')
+            assert page.locator("#franceTravailField").is_hidden()
+            assert page.locator("#financementPersoField").is_visible()
+            for key in ["cpf_consulte", "financement_perso", "identite_numerique", "cnaps_ok", "devis"]:
                 page.check(f'[name="{key}"][value="OUI" i]' if key == "cnaps_ok" else f'[name="{key}"][value="NON"]')
             page.click("#nextQualification")
             assert page.locator(".desk-agenda").is_hidden()
@@ -440,6 +468,11 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             if booking_mode == "calendly":
                 page.get_by_label("Oui, prendre un RDV", exact=True).check()
                 page.locator("#calendlyInline iframe").wait_for(state="visible")
+                page.click("#toggleBookingExpanded")
+                assert page.locator("#bookingLayout").evaluate("el => getComputedStyle(el).position") == "fixed"
+                page.click("#toggleBookingExpanded")
+                assert not page.locator("#bookingLayout").evaluate("el => el.classList.contains('is-expanded')")
+                assert page.locator("#calendlyInline iframe").is_visible()
                 assert page.locator("#deskReminderChoice").is_hidden()
                 assert page.locator("#reviewRequest").is_disabled()
             else:
@@ -501,6 +534,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert page.locator('[data-formation-code="APS"]').is_disabled()
             page.click('[data-go-step="4"]')
             page.check('[name="inscrit_ft"][value="OUI"]')
+            page.check('[name="france_travail"][value="NON"]')
             page.click('[data-go-step="7"]')
             assert overview.locator("dt", has_text="Inscription à France Travail").locator("..").locator("dd").inner_text() == "Oui"
             assert page.input_value("#precision") == "Souhaite connaître les modalités d’inscription."
@@ -538,7 +572,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 assert not feedback_deliveries
             saved = page.locator("#savedOverview").inner_text()
             assert MAIL in saved and "Souhaite connaître les modalités d’inscription." in saved
-            assert "Carte professionnelle" in saved and "Dates à définir" in saved
+            assert "Carte professionnelle" in saved and "Session ou rentrée souhaitée" in saved
             if booking_mode == "sms":
                 retry = page.locator("#callReceipt .retry-form")
                 retry.locator("input").fill("corrected@example.test")
@@ -637,3 +671,36 @@ def test_desk_calendar_accepts_local_aps_periods_and_preserves_older_records(des
     assert session["date_examen"] == "2099-03-12"
     assert client.post("/admin/formation-sessions", data={**form, "inPersonEndDate": "2099-01-31"}).status_code == 400
     assert data["formation_sessions"]["cote_azur"]["APS"][0]["inPersonEndDate"] == "2099-03-11"
+
+
+def test_verified_desk_history_preserves_private_notes_and_call_outcomes(desk):
+    client, data = desk
+    contact = data["crm_contacts"][0]
+    contact["dates_formation"] = "A3P janvier 2027"
+    now = datetime.now(timezone.utc)
+    data["crm_calendly_appointments"] = [
+        {"contact_id": "one", "name": "RDV téléphonique", "start_time": (now + timedelta(days=1)).isoformat()},
+        {"contact_id": "one", "name": "RDV téléphonique", "start_time": (now - timedelta(days=1)).isoformat(), "response_status": "no_answer"},
+        {"contact_id": "one", "name": "RDV téléphonique", "start_time": (now - timedelta(days=2)).isoformat(), "response_status": "answered"},
+        {"contact_id": "two", "name": "RDV téléphonique", "start_time": now.isoformat()},
+    ]
+    data["secretariat_demandes"] = [
+        {"crm_contact_id": "one", "created_at": now.isoformat(), "notes": "Précision partagée", "desk_shared_note": True},
+        {"crm_contact_id": "one", "created_at": now.isoformat(), "notes": "Précision privée"},
+        {"crm_contact_id": "two", "created_at": now.isoformat(), "notes": "Autre dossier", "desk_shared_note": True},
+    ]
+    headers = signin(client)
+    payload = {"confirmed_contact_id": "one", "telephone": NUMBER, "prenom": "Chloé", "nom": "Du-Pré", "email": MAIL, "verify_identity": True}
+    summary = client.post("/api/secretariat/crm-contact", json=payload).json["summary"]
+    assert summary["session"] == "A3P janvier 2027"
+    assert [row["status_label"] for row in summary["appointment_history"]] == ["Prévu", "N’a pas répondu", "A répondu"]
+    assert {row["text"] for row in summary["call_history"]} == {"Précision partagée", "Précision privée"}
+    assert summary["internal_notes"][0]["text"] == "confidentiel"
+    account = {"name": "Accueil historique", "email": "historique@example.test", "password": "Test-password-7820", "desk_access": True}
+    assert client.post("/api/crm/external-accounts", json=account, headers=headers).status_code == 201
+    operator = app.app.test_client()
+    operator.post("/login?next=/secretariat/gestion", data={"email": account["email"], "password": account["password"]})
+    external = operator.post("/api/secretariat/crm-contact", json=payload).json["summary"]
+    assert len(external["appointment_history"]) == 3
+    assert [row["text"] for row in external["call_history"]] == ["Précision partagée"]
+    assert external["internal_notes"] == []

@@ -4469,21 +4469,57 @@ def _secretariat_dossier_contact(data, payload, role):
     return chosen
 
 
-def _secretariat_desk_appointment(data, contact):
+def _secretariat_contact_phone_appointments(data, contact):
     email, phone = _crm_normalize_email(contact.get("mail")), _crm_normalize_phone(contact.get("telephone"))
-
-    def belongs_to_caller(meeting):
+    for meeting in data.get("crm_calendly_appointments", []):
+        if not isinstance(meeting, dict) or meeting.get("identity_conflict") or not secretariat_calls.is_phone_appointment(meeting):
+            continue
+        if not _crm_calendly_display_owner(meeting, contact):
+            continue
         if meeting.get("contact_id"):
-            return meeting["contact_id"] == contact["id"]
+            if meeting["contact_id"] == contact["id"]:
+                yield meeting
+            continue
         guest = {"email": meeting.get("invitee_email"), "telephone": meeting.get("invitee_phone")}
         if not ((email and email == _crm_normalize_email(guest["email"])) or
                 (phone and phone == _crm_normalize_phone(guest["telephone"]))):
-            return False
-        # A family phone number or a conflicting email cannot identify an unlinked calendar slot.
-        return _secretariat_existing_crm_contact(data, guest) is contact
+            continue
+        # Preserve the unique-identity rule for unlinked events.
+        if _secretariat_existing_crm_contact(data, guest) is contact:
+            yield meeting
 
-    appointments = (item for item in data.get("crm_calendly_appointments", [])
-                    if item.get("response_status") not in {"answered", "no_answer"} and belongs_to_caller(item))
+
+def _secretariat_desk_appointment_history(data, contact):
+    now = datetime.datetime.now(secretariat_calls.PARIS)
+    rows = []
+    for meeting in _secretariat_contact_phone_appointments(data, contact):
+        # Cancelled meetings are excluded from the live agenda, but remain part of a caller's history.
+        start = _crm_calendar_start({**meeting, "status": "active"})
+        if start is None:
+            continue
+        response = str(meeting.get("response_status") or "").lower()
+        if str(meeting.get("status") or "").lower() in {"canceled", "cancelled"}:
+            state, label = "cancelled", "Annulé"
+        elif response == "answered":
+            state, label = "answered", "A répondu"
+        elif response == "no_answer":
+            state, label = "no_answer", "N’a pas répondu"
+        elif start >= now:
+            state, label = "upcoming", "Prévu"
+        else:
+            state, label = "unknown", "Résultat non renseigné"
+        host = secretariat_messages.meeting_host(meeting, USERS)
+        rows.append((start, {"when": secretariat_calls.date_label(start.isoformat()), "state": state,
+                            "status_label": label, "subject": meeting.get("name") or "Rendez-vous téléphonique",
+                            "host": host["name"] if host else meeting.get("host_name") or ""}))
+    rows.sort(key=lambda item: (item[1]["state"] != "upcoming",
+                                item[0].timestamp() if item[1]["state"] == "upcoming" else -item[0].timestamp()))
+    return [row for _, row in rows]
+
+
+def _secretariat_desk_appointment(data, contact):
+    appointments = (item for item in _secretariat_contact_phone_appointments(data, contact)
+                    if item.get("response_status") not in {"answered", "no_answer"})
     now = datetime.datetime.now(secretariat_calls.PARIS)
     booked = _crm_next_phone_appointment(data, {}, contact, now=now, appointments=appointments, include_current=True)
     if not booked:
@@ -4522,6 +4558,9 @@ def api_secretariat_crm_contact():
         snapshot = data.get("crm_cnaps_scoring_snapshots", {}).get(str(contact["id"]))
         summary["cnaps"] = secretariat_calls.cnaps_overview(contact, desk_code, snapshot)
         summary["messages"] = _secretariat_message_history(data, contact, role)
+        summary["appointment_history"] = _secretariat_desk_appointment_history(data, contact)
+        summary.update(secretariat_calls.desk_note_history(contact, data.get("secretariat_demandes", []),
+                                                          staff=role == "internal"))
         result.update(contact_id=contact["id"], summary=summary)
     elif role == "external" and payload.get("verify_identity"):
         return _secretariat_private(jsonify(error="Le nom, le prénom et les coordonnées doivent correspondre à un dossier unique."), 404)

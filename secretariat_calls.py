@@ -426,6 +426,29 @@ def desk_summary(contact, callbacks, appointment, *, staff=True):
     }
 
 
+def desk_note_history(contact, callbacks, *, staff=False):
+    """History for an already verified contact; retain the external desk's sharing boundary."""
+    entries = [row for row in callbacks if isinstance(row, dict)
+               and contact.get("id") and row.get("crm_contact_id") == contact["id"]
+               and (staff or row.get("desk_shared_note") is True)
+               and isinstance(row.get("notes"), str) and row["notes"].strip()]
+    entries.sort(key=lambda row: str(row.get("created_at") or row.get("date") or ""), reverse=True)
+    calls = [{"when": date_label(row.get("created_at") or row.get("date")),
+              "author": "Secrétariat", "text": row["notes"][:8000]} for row in entries]
+    notes = []
+    if staff:
+        raw = contact.get("notes")
+        if isinstance(raw, str) and raw.strip():
+            notes.append({"when": "", "author": "Note CRM", "text": raw[:8000]})
+        publications = [row for row in contact.get("publications") or [] if isinstance(row, dict)
+                        and not row.get("source_secretariat_id")
+                        and isinstance(row.get("texte"), str) and row["texte"].strip()]
+        publications.sort(key=lambda row: str(row.get("date") or ""), reverse=True)
+        notes.extend({"when": date_label(row.get("date")), "author": str(row.get("author") or "Équipe"),
+                      "text": row["texte"][:8000]} for row in publications)
+    return {"call_history": calls, "internal_notes": notes, "notes_scope": "internal" if staff else "shared"}
+
+
 def delivery_state(entry, channel):
     if entry.get(f"{channel}_summary_status") == "already_sent":
         return "already_sent"

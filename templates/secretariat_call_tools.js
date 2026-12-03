@@ -59,6 +59,10 @@ function dossierGroup(parent, facts) {
 
 function renderDeskCnaps(facts) {
   cnapsDesk.hidden = !facts;
+  if (formationFirst) {
+    document.getElementById('deskCnapsStatus').textContent = facts?.status || 'Non renseigné / non concerné';
+    document.getElementById('deskCnapsDetail').textContent = facts?.checked ? 'Dernier contrôle : ' + facts.checked : '';
+  }
   cnapsResult.replaceChildren();
   const original = document.getElementById('cnapsOriginal');
   original.replaceChildren();
@@ -111,7 +115,61 @@ function showNextCall(appointment, preview = false) {
   else delete portrait.dataset.advisor;
 }
 
-function showDossier(summary) {
+function deskHistoryList(id, entries, empty, render) {
+  const list = document.getElementById(id);
+  if (!list) return;
+  list.replaceChildren();
+  if (!entries.length) {
+    const message = document.createElement('p');
+    message.className = 'desk-history-empty';
+    message.textContent = empty;
+    list.append(message);
+    return;
+  }
+  for (const entry of entries) {
+    const row = document.createElement('article');
+    row.className = 'desk-history-item';
+    render(row, entry);
+    list.append(row);
+  }
+}
+function deskHistoryText(parent, tag, value, className = '') {
+  if (!value) return;
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = value;
+  parent.append(element);
+}
+function renderDeskSummary(summary) {
+  if (!formationFirst) return;
+  const set = (id, value) => { document.getElementById(id).textContent = value || ''; };
+  set('deskRawStatus', summary.archive ? 'Archivé' : summary.statut || 'Non renseigné');
+  set('deskStatusDetail', [summary.statut_secondaire, summary.statut_depuis].filter(Boolean).join(' · '));
+  set('deskSession', summary.session || 'Session non renseignée');
+  set('deskSessionCentre', [summary.formation, summary.centre].filter(Boolean).join(' · '));
+  set('deskCnapsStatus', summary.cnaps?.status || 'Non renseigné / non concerné');
+  set('deskCnapsDetail', summary.cnaps?.checked ? 'Dernier contrôle : ' + summary.cnaps.checked : '');
+  const appointments = summary.appointment_history || [];
+  const calls = summary.call_history || [];
+  set('deskAppointmentsCount', String(appointments.length));
+  set('deskCallHistoryCount', String(calls.length));
+  deskHistoryList('deskAppointmentHistory', appointments, 'Aucun rendez-vous téléphonique enregistré.', (row, item) => {
+    const top = document.createElement('div'); top.className = 'desk-history-top';
+    deskHistoryText(top, 'strong', item.when);
+    const status = document.createElement('span'); status.className = 'desk-history-status'; status.dataset.tone = item.state; status.textContent = item.status_label; top.append(status);
+    row.append(top);
+    deskHistoryText(row, 'span', item.subject);
+    deskHistoryText(row, 'small', item.host ? 'Avec ' + item.host : '');
+  });
+  const notesRow = (row, item) => {
+    deskHistoryText(row, 'strong', [item.when, item.author].filter(Boolean).join(' · ') || 'Note enregistrée');
+    deskHistoryText(row, 'p', item.text || 'Aucune précision partagée.', 'desk-history-note');
+  };
+  deskHistoryList('deskCallHistory', calls, 'Aucune précision enregistrée ou partagée.', notesRow);
+  set('deskNotesScope', summary.notes_scope === 'internal' ? 'Notes et publications de la fiche CRM' : 'Uniquement les informations autorisées pour le secrétariat');
+  deskHistoryList('deskInternalNotes', summary.internal_notes || [], 'Aucune note accessible.', notesRow);
+}
+function showDossier(summary, focus = true) {
   dossierFacts.replaceChildren();
   const exchanges = document.getElementById('dossierExchanges');
   exchanges.replaceChildren();
@@ -147,8 +205,13 @@ function showDossier(summary) {
   document.getElementById('dossierReferences').hidden = !original.childElementCount && !summary.cnaps;
   cnapsFeedback.textContent = '';
   renderDeskCnaps(summary.cnaps);
+  renderDeskSummary(summary);
+  if (formationFirst) {
+    cnapsDesk.open = Boolean(summary.cnaps);
+    document.getElementById('messagePanel').open = Boolean(summary.messages?.length);
+  }
   verifiedDossier.hidden = false;
-  if (currentStep === 2) {
+  if (focus && currentStep === 2) {
     const heading = verifiedDossier.querySelector('h3');
     heading.tabIndex = -1;
     heading.focus({preventScroll: true});
