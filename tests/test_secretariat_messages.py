@@ -206,13 +206,20 @@ def test_secretary_and_adviser_complete_the_same_call_in_their_own_screens(desk,
             reception.click("#agendaToggle")
             reception.fill("#agendaDay", day)
             reception.locator('#agendaList .meeting-host [data-advisor="cassandre"]').wait_for()
-            row = reception.locator("#agendaList .meeting-owner").first
-            face, button = (row.locator(s).bounding_box() for s in (".team-portrait", ".waiting-action"))
-            assert abs((face["y"] + face["height"]/2) - (button["y"] + button["height"]/2)) <= 1
-            reception.get_by_role("button", name="Signaler l’attente de Camille", exact=False).click()
-            reception.wait_for_selector(".waiting-sent")
-            assert "Cassandre MENARD" in reception.locator(".waiting-sent").inner_text()
-            assert reception.locator("#agendaList .waiting-action").count() == 0
+            assert reception.locator("#agendaList .waiting-action, #agendaList .waiting-sent").count() == 0
+            # Existing waiting reports remain actionable by the adviser even
+            # though the reception agenda no longer offers the report button.
+            report = next(item["waiting"] for item in operator.get("/api/secretariat/agenda", query_string={"date": day}).json["appointments"]
+                          if item.get("waiting", {}).get("state") == "ready")
+            with operator.session_transaction() as session:
+                csrf = session.get("external_access_csrf", "")
+            response = operator.post("/api/secretariat/agenda/attente",
+                                     json={"key": report["key"], "day": day},
+                                     headers={"X-CSRF-Token": csrf})
+            assert response.status_code in (200, 201)
+            reception.click("#agendaRefresh")
+            reception.locator('#agendaList .meeting-host [data-advisor="cassandre"]').wait_for()
+            assert reception.locator("#agendaList .waiting-action, #agendaList .waiting-sent").count() == 0
             assert reception.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
             reception.click("#agendaToggle")
 

@@ -42,74 +42,6 @@
   const states = {a_venir: 'Prévu', sans_resultat: 'Résultat non renseigné', repondu: 'A répondu', sans_reponse: 'N’a pas répondu'};
   const lastRead = new Intl.DateTimeFormat('fr-FR', {hour:'2-digit', minute:'2-digit', timeZone:'Europe/Paris'});
   let today = panel.dataset.today, followToday = true, meetings = [], loadedDate = '', revision = 0, controller;
-  const sending = new Set(), confirmed = new Map();
-  const actionFeedback = document.getElementById('agendaActionFeedback');
-
-  function waitingControl(meeting, ownerRow, item) {
-    const action = meeting.waiting;
-    if (!action) return;
-    const sent = action.state === 'sent' ? action : confirmed.get(action.key);
-    if (sent) {
-      const note = document.getElementById('agendaSentTemplate').content.firstElementChild.cloneNode(true);
-      note.querySelector('span').textContent = 'Attente signalée à ' + sent.recipient +
-        (sent.when ? ' le ' + sent.when : '') + (sent.progress ? ' · ' + sent.progress : '');
-      item.append(note);
-      return;
-    }
-    let picker;
-    if (!action.recipient) {
-      picker = document.createElement('select');
-      picker.setAttribute('aria-label', 'Conseiller à prévenir pour ' + meeting.person);
-      picker.append(new Option('Choisir le conseiller à prévenir', ''));
-      for (const option of document.getElementById('callbackRecipient').options) {
-        if (option.value) picker.append(new Option(option.text, option.value));
-      }
-      ownerRow.before(picker);
-    }
-    const button = document.getElementById('agendaWaitingTemplate').content.firstElementChild.cloneNode(true);
-    button.title = 'Prévenir ' + (action.recipient || 'le conseiller choisi') + ' que la personne attend son appel';
-    button.setAttribute('aria-label', 'Signaler l’attente de ' + meeting.person + (action.recipient ? ' à ' + action.recipient : ''));
-    button.disabled = sending.has(action.key);
-    button.querySelector('span').textContent = button.disabled ? 'Envoi en cours…' : 'Signaler l’attente';
-    button.onclick = async () => {
-      const day = input.value;
-      actionFeedback.classList.remove('sr-only');
-      if (picker && !picker.value) {
-        actionFeedback.textContent = 'Choisissez le conseiller à prévenir pour ce rendez-vous.';
-        picker.focus();
-        return;
-      }
-      if (sending.has(action.key)) return;
-      sending.add(action.key);
-      button.disabled = true;
-      button.querySelector('span').textContent = 'Envoi en cours…';
-      if (picker) picker.disabled = true;
-      actionFeedback.textContent = 'Transmission du signalement…';
-      try {
-        const result = await postDeskData('/api/secretariat/agenda/attente', {key: action.key, day, recipient: picker?.value || ''});
-        confirmed.set(action.key, result);
-        if (input.value === day) {
-          actionFeedback.classList.add('sr-only');
-          actionFeedback.textContent = 'Notification transmise à ' + result.recipient + ' pour ' + meeting.person + ' à ' + meeting.time + '.';
-        }
-      } catch (error) {
-        if (input.value === day) actionFeedback.textContent = error.message;
-      } finally {
-        sending.delete(action.key);
-        if (input.value === day) {
-          if (confirmed.has(action.key) || !button.isConnected) {
-            render();
-          } else {
-            button.disabled = false;
-            button.querySelector('span').textContent = 'Signaler l’attente';
-            if (picker) picker.disabled = false;
-          }
-        }
-      }
-    };
-    ownerRow.append(button);
-  }
-
   function displayDay() {
     const day = new Date(input.value + 'T12:00:00Z');
     document.getElementById('agendaCaption').textContent = (input.value === today ? 'Aujourd’hui · ' : '') + label.format(day);
@@ -145,7 +77,6 @@
       details.className = 'meeting-copy';
       details.append(heading, subject);
       item.append(time, details, ownerRow);
-      waitingControl(meeting, ownerRow, item);
       list.append(item);
     }
     status.textContent = !meetings.length ? 'Aucun rendez-vous ce jour-là.'
@@ -161,7 +92,6 @@
     const pending = controller, timeout = setTimeout(() => pending.abort(), 15000);
     displayDay();
     if (loadedDate !== date) {
-      actionFeedback.textContent = '';
       meetings = [];
       loadedDate = '';
       list.replaceChildren();

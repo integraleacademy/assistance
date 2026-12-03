@@ -470,9 +470,8 @@ def test_busy_day_matches_the_rendered_crm_and_scrolls_inside_the_agenda(desk):
                 "avatars => avatars.map(el => el.dataset.advisor)"
             )) == {"aurelie", "cassandre", "clement"}
             assert page.locator("#agendaList .meeting-host:has-text('Conseiller test') [data-advisor]").count() == 0
-            row = page.locator("#agendaList .meeting-owner:has(.waiting-action)").first
-            face, button = (row.locator(s).bounding_box() for s in (".team-portrait", ".waiting-action"))
-            assert abs((face["y"] + face["height"]/2) - (button["y"] + button["height"]/2)) <= 1
+            assert page.locator("#agendaList .waiting-action, #agendaList .waiting-sent").count() == 0
+            assert page.locator("#agendaList .meeting-owner").count() == 22
             assert page.locator('#deskAgenda a[href^="/crm"]').count() == 0
             crm = context.new_page()
             crm.goto(f"https://desk.test/crm/calendrier?date={day}")
