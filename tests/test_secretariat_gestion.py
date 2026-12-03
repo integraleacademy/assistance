@@ -374,7 +374,15 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             if booking_mode == "sms":
                 page.set_viewport_size({"width": 390, "height": 844})
             helpers = page.locator("#qualificationForm .question-help-toggle")
-            assert helpers.count() == 10
+            assert helpers.count() == 6
+            for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis"):
+                assert page.locator(f"#{key}-question").is_visible()
+                assert page.locator(f"#{key}-help").count() == 0
+                assert page.locator(f'[aria-controls="{key}-help"]').count() == 0
+            warning = page.locator("#identite_numerique-warning")
+            assert warning.is_visible()
+            assert "48 heures" in warning.inner_text()
+            assert "finance intégralement" in warning.inner_text()
             for button in helpers.all():
                 assert button.is_visible() and "Que dire ?" in button.inner_text()
                 assert button.bounding_box()["height"] >= 44
@@ -388,9 +396,10 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             identity_help = page.get_by_role("button", name="Que dire ? — l’Identité Numérique La Poste")
             identity_help.press("Enter")
             assert page.locator("#identite_numerique-help").is_visible()
-            assert "votre téléphone ou faites-vous accompagner en bureau de poste" in page.locator("#identite_numerique-help").inner_text()
+            assert "sur votre téléphone ou directement dans un bureau de poste" in page.locator("#identite_numerique-help").inner_text()
             page.get_by_role("button", name="Masquer l’aide — l’Identité Numérique La Poste").click()
             assert page.locator("#identite_numerique-help").is_hidden()
+            assert warning.is_visible()
             if booking_mode == "sms":
                 page.set_viewport_size({"width": 1280, "height": 900})
             questions = page.locator('#qualificationForm [id$="-question"]').all_text_contents()
@@ -590,12 +599,23 @@ def test_aps_prerequisites_and_residence_example_for_the_paris_date(desk):
     assert all("?" not in detail for checks in [*DESK_ADMISSION.values(), BTS_CHECKS] for _, detail in checks)
     assert "Êtes-vous inscrit à France Travail ?" in page
     help_texts = re.findall(r'<p class="question-help-answer" id="[^"]+" hidden>(.*?)</p>', page)
-    assert len(help_texts) == 10
-    assert all(0 < len(text.split()) <= 35 for text in help_texts)
-    assert any("en bureau de poste" in text and "sur votre téléphone" in text for text in help_texts)
-    assert any("le centre prépare et dépose votre demande" in text for text in help_texts)
+    assert len(help_texts) == 6
+    assert all(text.strip() for text in help_texts)
+    assert any("dans un bureau de poste" in text and "sur votre téléphone" in text and "48 heures" in text for text in help_texts)
+    for key in ("cpf_consulte", "inscrit_ft", "cnaps_ok", "devis"):
+        assert f'id="{key}-question"' in page
+        assert f'id="{key}-help"' not in page
+        assert f'aria-controls="{key}-help"' not in page
+    assert "Avez-vous une carte professionnelle CNAPS (Ministère de l’Intérieur) en cours de validité ?" in page
+    assert 'id="identite_numerique-warning"' in page
+    assert "Important – Identité Numérique La Poste" in page
+    assert "délai supplémentaire de 48 heures" in page
+    assert "finance intégralement sa formation à titre personnel" in page
+    assert any("nous pourrons faire ensemble la demande de financement auprès de France Travail" in text for text in help_texts)
+    assert any("ne couvre pas la totalité du montant de la formation" in text and "demande de financement est refusée" in text for text in help_texts)
+    assert any("lors de votre RDV téléphonique" in text and "Une garde à vue" in text for text in help_texts)
     cutoff = residence_permit_cutoff(datetime.now(app.secretariat_calls.PARIS).date())
-    assert any(f"depuis le {cutoff:%d/%m/%Y}" in text for text in help_texts)
+    assert any(f"depuis au moins le {cutoff:%d/%m/%Y}" in text for text in help_texts)
     assert residence_permit_cutoff(date(2026, 11, 25)) == date(2021, 11, 25)
     assert residence_permit_cutoff(date(2028, 2, 29)) == date(2023, 2, 28)
     for name in ("CNAPS", "CNAPS (ministère de l’Intérieur)", "ministère de l’Intérieur (CNAPS)", app.SECURITY_AUTHORITY):
