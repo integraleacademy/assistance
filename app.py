@@ -4557,6 +4557,13 @@ def api_secretariat_crm_contact():
             summary["formation"] = SECRETARIAT_FORMATIONS[code]["short"]
         snapshot = data.get("crm_cnaps_scoring_snapshots", {}).get(str(contact["id"]))
         summary["cnaps"] = secretariat_calls.cnaps_overview(contact, desk_code, snapshot)
+        if contact.get("statut_demande_financement_ft_source") != CRM_MANUAL_STATUS_SOURCE and not excludes_france_travail(contact):
+            try:
+                status = _wedof_funding_statuses_by_contact(data).get(str(contact["id"]))
+                if status is not None:
+                    summary["france_travail_funding"] = secretariat_calls.desk_france_travail_funding(contact, status)
+            except Exception as exc:
+                app.logger.warning("Lecture du financement FT au secrétariat indisponible (%s)", type(exc).__name__)
         summary["messages"] = _secretariat_message_history(data, contact, role)
         summary["appointment_history"] = _secretariat_desk_appointment_history(data, contact)
         summary["rebook_after_missed_call"] = secretariat_calls.desk_rebook_after_missed_call(
@@ -4868,6 +4875,8 @@ def api_secretariat_demandes():
         "created_at": now.isoformat(),
         "date": now.strftime("%d/%m/%Y %H:%M"),
     }
+    if isinstance(payload.get("appel_whatsapp"), bool) and _secretariat_role():
+        entry["appel_whatsapp"] = payload["appel_whatsapp"]
     if entry["type"] == "formation" and entry["formation"] == "SSIAP3":
         centre, _ = _secretariat_session_details(entry)
         if centre and "SSIAP3" not in INFORMATION_FORM_CENTRES.get(centre, {}).get("formations", ()):
@@ -4945,6 +4954,7 @@ def api_secretariat_demandes():
     # existe déjà, la demande est seulement liée et consignée dans son journal.
     if entry["type"] == "autre":
         _secretariat_record_callback(data_store, entry, now)
+        _secretariat_apply_whatsapp_preference(_crm_contact(data_store, entry.get("crm_contact_id")), entry)
         if call_key:
             entry["desk_completed"] = True
         save_data(data_store)
@@ -4988,6 +4998,7 @@ def api_secretariat_demandes():
             f"Notes : {entry['notes']}" if entry["notes"] else "",
             secretariat_calls.funding_note(entry),
             f"Rendez-vous : {entry['rdv']}" if entry["rdv"] else "",
+            "Appel demandé sur WhatsApp" if entry.get("appel_whatsapp") is True else "",
             f"Devis demandé : {entry['devis']}" if entry["devis"] else "",
         ])),
     }
@@ -4999,6 +5010,7 @@ def api_secretariat_demandes():
     if entry.get("callback_requested"):
         _crm_prepare_callback_request(data_store, entry)
     if crm_contact:
+        _secretariat_apply_whatsapp_preference(crm_contact, entry)
         _crm_ensure_secretariat_publication(crm_contact, entry)
     creates_new_lead = len(data_store.get("crm_contacts", [])) > contact_count_before
     message_results = {}
@@ -13869,6 +13881,19 @@ def _crm_restore_secretariat_answers_once():
             len(report["conflicts"]), len(report["skipped"]),
         )
         return report
+
+
+def _secretariat_apply_whatsapp_preference(contact, entry):
+    # Missing/unchecked on an old client is not consent to clear an existing preference.
+    value = entry.get("appel_whatsapp")
+    if (not contact or not isinstance(value, bool)
+            or not _crm_secretariat_answers_match_contact(contact, entry)):
+        return
+    if (contact.get("appel_whatsapp") is True) != value:
+        contact["appel_whatsapp"] = value
+        _crm_activity(contact, "inbound_request", "Préférence d’appel actualisée par le secrétariat",
+                      "Appel sur WhatsApp demandé" if value else "Appel sur WhatsApp non demandé")
+        contact["updated_at"] = _crm_now()
 
 
 def _crm_create_contact_from_secretariat(

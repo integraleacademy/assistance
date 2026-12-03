@@ -374,6 +374,9 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert page.input_value("#prenom") == "Chloé" and page.input_value("#email") == MAIL
             page.locator("#verifiedDossier").wait_for(state="visible")
             assert page.locator("#deskRawStatus").inner_text() == "Nouveaux"
+            assert page.locator("#deskFundingStatus").is_visible()
+            assert page.locator("#deskWhatsapp").is_visible()
+            page.check("#deskWhatsapp")
             assert page.locator("#deskAppointmentsPanel summary").is_visible()
             assert page.locator("#deskCallHistoryPanel summary").is_visible()
             assert page.locator("#deskAppointmentHistory").is_hidden()
@@ -582,6 +585,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             saved = page.locator("#savedOverview").inner_text()
             assert MAIL in saved and "Souhaite connaître les modalités d’inscription." in saved
             assert "Carte professionnelle" in saved and "Session ou rentrée souhaitée" in saved
+            assert "WhatsApp" in saved
             if booking_mode == "sms":
                 retry = page.locator("#callReceipt .retry-form")
                 retry.locator("input").fill("corrected@example.test")
@@ -725,3 +729,47 @@ def test_rebooking_prompt_after_missed_phone_call():
     assert not desk_rebook_after_missed_call(contact, [{"state": "answered"}, *missed])
     assert not desk_rebook_after_missed_call({**contact, "statut": "Converti"}, missed)
     assert not desk_rebook_after_missed_call({**contact, "relances": [{"status": "scheduled", "motif": "Suite refus FT"}]}, missed)
+
+
+@pytest.mark.parametrize("decision,label,tone", [
+    ("en_cours_instruction", "Demande en cours d’instruction", "pending"),
+    ("acceptee", "Demande acceptée", "success"),
+    ("refusee", "Demande refusée", "refused"),
+    ("annulee", "Demande annulée", "neutral"),
+    ("", "Financement souhaité", "neutral"),
+])
+def test_desk_funding_status_and_manual_precedence(desk, monkeypatch, decision, label, tone):
+    client, data = desk
+    contact = data["crm_contacts"][0]
+    contact.update(financement_ft="OUI", statut_demande_financement_ft=decision,
+                   statut_demande_financement_ft_source="manual")
+    signin(client)
+    monkeypatch.setattr(app, "_wedof_funding_statuses_by_contact", lambda *_: {"one": "refusee"})
+    identity = {"confirmed_contact_id": "one", "telephone": NUMBER, "prenom": "Chloé",
+                "nom": "Du-Pré", "email": MAIL, "verify_identity": True}
+    summary = client.post("/api/secretariat/crm-contact", json=identity).json["summary"]
+    assert summary["france_travail_funding"]["label"] == label
+    assert summary["france_travail_funding"]["tone"] == tone
+    contact.pop("statut_demande_financement_ft_source")
+    summary = client.post("/api/secretariat/crm-contact", json=identity).json["summary"]
+    assert summary["france_travail_funding"]["label"] == "Demande refusée"
+
+
+def test_whatsapp_preference_from_secretariat_with_or_without_rdv(desk):
+    client, data = desk
+    headers = signin(client)
+    payload = {"type": "formation", "formation": "APS", "nom": "Léa Durand",
+               "prenom": "Léa", "nom_famille": "Durand", "email": "lea@example.test",
+               "telephone": "0601020304", "notes": "Renseignements", "rdv": "Non souhaité",
+               "appel_whatsapp": True}
+    response = client.post("/api/secretariat/demandes", headers=headers, json=payload)
+    assert response.status_code == 201
+    contact = next(row for row in data["crm_contacts"] if row["mail"] == payload["email"])
+    assert contact["statut"] == "Nouveaux"
+    assert contact["appel_whatsapp"] is True
+    payload.pop("appel_whatsapp")
+    assert client.post("/api/secretariat/demandes", headers=headers, json=payload).status_code == 201
+    assert contact["appel_whatsapp"] is True
+    payload["appel_whatsapp"] = False
+    assert client.post("/api/secretariat/demandes", headers=headers, json=payload).status_code == 201
+    assert contact["appel_whatsapp"] is False

@@ -149,6 +149,12 @@ function renderDeskSummary(summary) {
   set('deskSessionCentre', [summary.formation, summary.centre].filter(Boolean).join(' · '));
   set('deskCnapsStatus', summary.cnaps?.status || 'Non renseigné / non concerné');
   set('deskCnapsDetail', summary.cnaps?.checked ? 'Dernier contrôle : ' + summary.cnaps.checked : '');
+  const funding = summary.france_travail_funding || {};
+  set('deskFundingStatus', funding.label || 'Non renseigné');
+  set('deskFundingDetail', funding.detail || '');
+  document.getElementById('deskFundingSummary').dataset.tone = funding.tone || 'neutral';
+  const whatsapp = document.getElementById('deskWhatsapp');
+  if (whatsapp && !deskWhatsappTouched) whatsapp.checked = summary.appel_whatsapp === true;
   const appointments = summary.appointment_history || [];
   const calls = summary.call_history || [];
   set('deskAppointmentsCount', String(appointments.length));
@@ -506,6 +512,7 @@ function renderCallOverview(container, payload, receipt) {
   section('Appelant', [
     ['Nom et prénom', payload.nom || 'Non renseignés'], ['Téléphone', payload.telephone],
     ['E-mail', payload.email || 'Non renseigné'],
+    ['Mode d’appel', payload.appel_whatsapp === true ? 'WhatsApp' : ''],
   ]);
   const course = formations.find(item => item.code === payload.formation);
   const centre = course?.centres.find(item => item.code === payload.formation_centre);

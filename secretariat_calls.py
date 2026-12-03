@@ -367,6 +367,32 @@ def date_label(value):
         return str(value)
 
 
+def desk_france_travail_funding(contact, effective_status=None):
+    """Distinguish a funding preference from an actual decision on a request."""
+    from crm_funding_safety import excludes_france_travail
+    if excludes_france_travail(contact):
+        return {"label": "Non souhaité" if contact.get("financement_ft") == "NON" else "Non concerné",
+                "tone": "neutral", "detail": ""}
+    status = effective_status if effective_status is not None else contact.get("statut_demande_financement_ft")
+    states = {
+        "en_cours_instruction": ("Demande en cours d’instruction", "pending"),
+        "acceptee": ("Demande acceptée", "success"),
+        "refusee": ("Demande refusée", "refused"),
+        "annulee": ("Demande annulée", "neutral"),
+    }
+    label, tone = states.get(str(status or "").strip(), ("", "neutral"))
+    detail = ""
+    if not label:
+        if contact.get("financement_ft") == "OUI":
+            label, detail = "Financement souhaité", "Statut de la demande non renseigné."
+        else:
+            label = "Non renseigné"
+    amount = str(contact.get("montant_accorde_ft") or "").strip()
+    if tone == "success" and amount:
+        detail = "Montant accordé : " + amount + (" €" if "€" not in amount else "")
+    return {"label": label, "tone": tone, "detail": detail}
+
+
 def desk_summary(contact, callbacks, appointment, *, staff=True):
     entries = [c for c in callbacks if isinstance(c, dict) and contact.get("id")
                and c.get("crm_contact_id") == contact["id"]]
@@ -417,6 +443,8 @@ def desk_summary(contact, callbacks, appointment, *, staff=True):
         "reactivation": date_label(contact.get("reactivation_date")) if contact.get("statut") == "Disqualifié" else "",
         "centre": contact.get("lieu") or "", "session": contact.get("dates_formation") or "",
         "financement": " · ".join(financing),
+        "appel_whatsapp": contact.get("appel_whatsapp") is True,
+        "france_travail_funding": desk_france_travail_funding(contact),
         "prochaine_action": contact.get("prochaine_action_manuelle") if staff else "",
         "dernier_echange": " · ".join(filter(None, [date_label(last.get("date")), last.get("title")])),
         "next_appointment": appointment,
