@@ -17,7 +17,8 @@ const dossierFeed = (() => {
   function composer() {
     const options = C.team.filter(person => person.email !== C.user_email)
       .map(person => `<option value="${esc(person.email)}">${esc(person.name)}</option>`).join('');
-    return `<form class="card dossier-compose" data-compose>
+    return `<button class="btn blue dossier-message-toggle" type="button" aria-controls="dossierComposer" aria-expanded="false">Message</button>
+    <form class="card dossier-compose" id="dossierComposer" data-compose hidden>
       <h2>Écrire à un collègue</h2>
       <label>Destinataire<select name="recipient" required>
         <option value="">Choisir un destinataire</option>${options}</select></label>
@@ -109,6 +110,7 @@ const dossierFeed = (() => {
       setBadge(next);
       form.reset();
       delete form.dataset.messageId;
+      if (!replying && !form.hidden) view.setComposerOpen(false);
       if (view === activeView && view.root.isConnected) await refresh(view);
       toast(replying ? 'Réponse envoyée.' : 'Message envoyé.');
     } catch (error) {
@@ -127,6 +129,16 @@ const dossierFeed = (() => {
     root.innerHTML = `${contactId ? composer() : ''}<div class="dossier-list"></div>
       <p class="dossier-notice" role="status">Chargement des échanges…</p>`;
     const view = {root, contactId, list: root.querySelector('.dossier-list'), notice: root.querySelector('.dossier-notice')};
+    if (contactId) {
+      const form = root.querySelector('[data-compose]');
+      const toggle = root.querySelector('.dossier-message-toggle');
+      view.setComposerOpen = expanded => {
+        form.hidden = !expanded;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        (expanded ? form.elements.recipient : toggle).focus();
+      };
+      toggle.onclick = () => view.setComposerOpen(form.hidden);
+    }
     activeView = view;
     root.onsubmit = event => submit(event, view);
     refresh(view);

@@ -85,3 +85,58 @@ def test_recipient_and_message_required_and_internal(people):
         assert sender.post(SEND, json={**question(), **invalid}).status_code == 400
     assert sender.post(SEND.replace("one", "missing"), json=question()).status_code == 404
     assert recipient.get(INBOX).json["threads"] == []
+
+
+def test_contact_opens_message_composer_on_demand(people):
+    from urllib.parse import urlsplit
+    pw = pytest.importorskip("playwright.sync_api")
+    expect = pw.expect
+
+    sender, _, _ = people
+    previous = question()
+    sender.post(SEND, json=previous)
+
+    def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != "crm.test":
+            return route.abort()
+        if (url.path.startswith("/static/") or url.path in {
+                "/crm/contacts", "/api/crm/bootstrap", "/api/crm/contacts/one", INBOX, SEND}):
+            response = sender.open(url.path, query_string=url.query, method=req.method,
+                                   data=req.post_data, content_type=req.headers.get("content-type"))
+            return route.fulfill(status=response.status_code, content_type=response.content_type,
+                                 body=response.get_data())
+        return route.fulfill(json={})
+
+    with pw.sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch()
+        except pw.Error as exc:
+            pytest.skip(f"Chromium indisponible : {exc}")
+        page = browser.new_page()
+        page.route("**/*", serve)
+        page.goto("https://crm.test/crm/contacts?fiche=one")
+        page.locator("#contactRelanceTab + #contactDossierTab").click()
+        message = page.get_by_role("button", name="Message", exact=True)
+        heading = page.get_by_role("heading", name="Écrire à un collègue")
+        expect(message).to_have_attribute("aria-expanded", "false")
+        expect(heading).to_be_hidden()
+        expect(page.get_by_text(previous["text"], exact=True)).to_be_visible()
+
+        message.click()
+        expect(heading).to_be_visible()
+        recipient = page.get_by_label("Destinataire")
+        expect(recipient).to_be_focused()
+        recipient.select_option(RECIPIENT)
+        draft = page.get_by_label("Question ou commentaire")
+        draft.fill("Avez-vous reçu le justificatif ?")
+        message.click()
+        expect(heading).to_be_hidden()
+        message.click()
+        expect(draft).to_have_value("Avez-vous reçu le justificatif ?")
+        page.get_by_role("button", name="Envoyer", exact=True).click()
+        expect(page.get_by_text("Avez-vous reçu le justificatif ?", exact=True)).to_be_visible()
+        expect(heading).to_be_hidden()
+        expect(message).to_have_attribute("aria-expanded", "false")
+        browser.close()

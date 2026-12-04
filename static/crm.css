@@ -1249,6 +1249,8 @@ img,svg,video,canvas,iframe{max-width:100%}
 .dossier-panel {max-width: 860px}
 .dossier-list, .dossier-compose, .dossier-thread form {display: grid; gap: 12px}
 .dossier-compose, .dossier-thread {padding: 20px; margin-bottom: 12px}
+.dossier-message-toggle {margin-bottom: 12px}
+.dossier-compose[hidden] {display: none}
 .dossier-compose h2, .dossier-thread p {margin: 0}
 .dossier-panel label {display: grid; gap: 6px; font-weight: 650}
 .dossier-panel textarea, .dossier-panel select {width: 100%; padding: 9px 11px; border: 1px solid #cbd6e4; border-radius: 8px; font: inherit; color: inherit; background: white}
