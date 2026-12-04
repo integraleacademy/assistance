@@ -20500,17 +20500,17 @@ def crm_dossier_feed():
 
 
 @app.post("/api/crm/contacts/<contact_id>/fil-dossiers")
-@app.post("/api/crm/contacts/<contact_id>/fil-dossiers/<thread_id>/reponse")
+@app.post("/api/crm/contacts/<contact_id>/fil-dossiers/<thread_id>/reponse", defaults={"action": "reponse"})
+@app.post("/api/crm/contacts/<contact_id>/fil-dossiers/<thread_id>/vu", defaults={"action": "vu"})
+@app.post("/api/crm/contacts/<contact_id>/fil-dossiers/<thread_id>/jaime", defaults={"action": "jaime"})
 @login_required
-def crm_dossier_message(contact_id, thread_id=None):
+def crm_dossier_message(contact_id, thread_id=None, action=None):
     email = (current_user() or {}).get("email")
     if email not in USERS:
         abort(403)
     payload = request.get_json(silent=True)
-    text = payload.get("text") if isinstance(payload, dict) else None
-    if not isinstance(text, str) or not text.strip() or len(text.strip()) > 4000:
-        return jsonify(error="Rédigez un message de 1 à 4 000 caractères."), 400
-    text = text.strip()
+    if not isinstance(payload, dict):
+        return jsonify(error="Requête invalide."), 400
 
     def receipt(snapshot):
         return _secretariat_private(jsonify(dossier_threads.user_state(snapshot, email)))
@@ -20520,31 +20520,31 @@ def crm_dossier_message(contact_id, thread_id=None):
         if not _crm_contact(data, contact_id):
             return jsonify(error="Fiche prospect introuvable."), 404
         threads = data.get(dossier_threads.KEY, {})
-        if thread_id:
-            thread = threads.get(thread_id)
-            if not thread or thread["contact_id"] != contact_id or thread["recipient_email"] != email:
-                return jsonify(error="Demande introuvable."), 404
-            if thread.get("reply"):
-                if thread["reply"]["text"] != text:
-                    return jsonify(error="Vous avez déjà répondu à cette demande."), 409
-                return receipt(data)
-            thread = {**thread, "reply": {"text": text, "date": _crm_now()}}
-        else:
-            recipient = payload.get("recipient_email")
-            if not isinstance(recipient, str) or recipient not in USERS or recipient == email:
-                return jsonify(error="Choisissez un autre membre de l’équipe comme destinataire."), 400
-            try:
-                thread_id = str(uuid.UUID(str(payload.get("id"))))
-            except ValueError:
-                return jsonify(error="Identifiant de message invalide."), 400
-            thread = {"id": thread_id, "contact_id": contact_id, "author_email": email,
-                      "recipient_email": recipient, "text": text}
-            previous = threads.get(thread_id)
-            if previous:
-                if any(previous[key] != value for key, value in thread.items()):
-                    return jsonify(error="Cet identifiant de message est déjà utilisé."), 409
-                return receipt(data)
-            thread["date"] = _crm_now()
+        try:
+            if thread_id:
+                previous = threads.get(thread_id)
+                if (not previous or previous["contact_id"] != contact_id
+                        or email not in (previous["author_email"], previous["recipient_email"])):
+                    return jsonify(error="Échange introuvable."), 404
+                thread = dossier_threads.update_thread(previous, email, action, payload, _crm_now)
+                if thread is previous:
+                    return receipt(data)
+                thread["version"] = previous.get("version", 0) + 1
+            else:
+                recipient = payload.get("recipient_email")
+                if not isinstance(recipient, str) or recipient not in USERS or recipient == email:
+                    return jsonify(error="Choisissez un autre membre de l’équipe comme destinataire."), 400
+                thread_id = dossier_threads.message_id(payload.get("id"))
+                thread = {"id": thread_id, "contact_id": contact_id, "author_email": email,
+                          "recipient_email": recipient, "text": dossier_threads.message_text(payload)}
+                previous = threads.get(thread_id)
+                if previous:
+                    if any(previous[key] != value for key, value in thread.items()):
+                        return jsonify(error="Cet identifiant de message est déjà utilisé."), 409
+                    return receipt(data)
+                thread["date"] = _crm_now()
+        except dossier_threads.ThreadError as exc:
+            return jsonify(error=str(exc)), exc.status
         updated = {**data, dossier_threads.KEY: {**threads, thread_id: thread}}
         _save_data_unlocked(updated)
     return receipt(updated)

@@ -65,6 +65,59 @@ def test_only_the_recipient_reply_clears_its_notification(people):
     assert first["text"] not in other.get("/api/crm/contacts/one").get_data(as_text=True)
 
 
+def test_seen_likes_and_followups_on_a_legacy_reply(people):
+    sender, recipient, other = people
+    # This is the exact storage shape used before read receipts and follow-ups.
+    legacy = {**question(), "contact_id": "one", "author_email": SENDER, "date": "2026-01-01T10:00:00",
+              "reply": {"date": "2026-01-01T10:01:00", "text": "Justificatif reçu."}}
+    data = crm.load_data()
+    data[crm.dossier_threads.KEY] = {legacy["id"]: legacy}
+    crm._save_data_unlocked(data)
+
+    url = f'{SEND}/{legacy["id"]}'
+    feed = sender.get(INBOX).json
+    assert feed["state"]["pending"] == 1
+    assert recipient.get(POLL).json["dossiers"]["pending"] == 0
+    assert sender.get(POLL).json["dossiers"]["pending"] == 1
+    first, answer = feed["threads"][0]["messages"]
+    assert first["seen"] and not answer["seen"]
+    like = {"message_id": answer["id"], "liked": True}
+    for action, payload in (("jaime", like), ("vu", {"through": 2}),
+                            ("reponse", {"id": str(uuid.uuid4()), "text": "Suite", "through": 2})):
+        assert other.post(f"{url}/{action}", json=payload).status_code == 404
+        assert sender.post(f"{url.replace('/one/', '/two/')}/{action}", json=payload).status_code == 404
+    assert recipient.post(url + "/jaime", json=like).status_code == 404
+    for _ in range(2):
+        result = sender.post(url + "/jaime", json=like).json
+        assert result["pending"] == 1 and result["revision"] != feed["state"]["revision"]
+    assert recipient.get(INBOX).json["threads"][0]["messages"][1]["liked"]
+    assert sender.post(url + "/jaime", json={**like, "liked": False}).status_code == 200
+    assert not recipient.get(INBOX).json["threads"][0]["messages"][1]["liked"]
+
+    reply = {"id": str(uuid.uuid4()), "text": "Deuxième précision", "through": 2}
+    assert recipient.post(url + "/reponse", json=reply).status_code == 200
+    assert sender.get(POLL).json["dossiers"]["pending"] == 2
+    # A click from an older tab must leave the later message unread.
+    assert sender.post(url + "/vu", json={"through": 2}).json["pending"] == 1
+    assert sender.post(url + "/vu", json={"through": 6}).status_code == 400
+    assert sender.post(url + "/vu", json={"through": 3}).json["pending"] == 0
+    assert sender.post(url + "/vu", json={"through": 2}).json["pending"] == 0
+    assert all(msg["seen"] for msg in recipient.get(INBOX).json["threads"][0]["messages"])
+
+    stale = crm.load_data()
+    followup = {"id": str(uuid.uuid4()), "text": "Merci pour la précision.", "through": 3}
+    for _ in range(2):
+        assert sender.post(url + "/reponse", json=followup).json["pending"] == 0
+    assert sender.post(url + "/reponse", json={**followup, "text": "Autre texte"}).status_code == 409
+    crm.save_data(stale)
+    assert recipient.get(POLL).json["dossiers"]["pending"] == 1
+    items = recipient.get(INBOX).json["threads"][0]["messages"]
+    assert [m["text"] for m in items] == [legacy["text"], answer["text"], reply["text"], followup["text"]]
+    recipient.post(url + "/reponse", json={**reply, "id": str(uuid.uuid4()), "through": 4})
+    assert sender.get(POLL).json["dossiers"]["pending"] == 1
+    assert recipient.get(POLL).json["dossiers"]["pending"] == 0
+
+
 def test_merge_keeps_exchange_and_deletion_clears_badge(people):
     sender, recipient, _ = people
     sender.post(SEND, json=question())
@@ -87,9 +140,27 @@ def test_recipient_and_message_required_and_internal(people):
     assert recipient.get(INBOX).json["threads"] == []
 
 
+def route_crm(page, client):
+    from urllib.parse import urlsplit
+
+    def serve(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != "crm.test":
+            return route.abort()
+        if (url.path.startswith("/static/") or url.path.startswith(SEND + "/") or url.path in {
+                "/crm/fil-dossiers", "/crm/contacts", "/api/crm/bootstrap", "/api/crm/contacts/one", INBOX, SEND}):
+            response = client.open(url.path, query_string=url.query, method=req.method,
+                                   data=req.post_data, content_type=req.headers.get("content-type"))
+            return route.fulfill(status=response.status_code, content_type=response.content_type,
+                                 body=response.get_data())
+        return route.fulfill(json={})
+
+    page.route("**/*", serve)
+
+
 @pytest.mark.parametrize("width", [390, 1024])
 def test_contact_opens_message_composer_on_demand(people, width):
-    from urllib.parse import urlsplit
     pw = pytest.importorskip("playwright.sync_api")
     expect = pw.expect
 
@@ -97,26 +168,13 @@ def test_contact_opens_message_composer_on_demand(people, width):
     previous = question()
     sender.post(SEND, json=previous)
 
-    def serve(route):
-        req = route.request
-        url = urlsplit(req.url)
-        if url.hostname != "crm.test":
-            return route.abort()
-        if (url.path.startswith("/static/") or url.path in {
-                "/crm/contacts", "/api/crm/bootstrap", "/api/crm/contacts/one", INBOX, SEND}):
-            response = sender.open(url.path, query_string=url.query, method=req.method,
-                                   data=req.post_data, content_type=req.headers.get("content-type"))
-            return route.fulfill(status=response.status_code, content_type=response.content_type,
-                                 body=response.get_data())
-        return route.fulfill(json={})
-
     with pw.sync_playwright() as driver:
         try:
             browser = driver.chromium.launch()
         except pw.Error as exc:
             pytest.skip(f"Chromium indisponible : {exc}")
         page = browser.new_page(viewport={"width": width, "height": 810})
-        page.route("**/*", serve)
+        route_crm(page, sender)
         page.goto("https://crm.test/crm/contacts?fiche=one")
         expect(page.locator("#dossierTabCount")).to_have_text("1")
         page.locator("#contactRelanceTab + #contactDossierTab").click()
@@ -156,4 +214,45 @@ def test_contact_opens_message_composer_on_demand(people, width):
         expect(page.get_by_text("Avez-vous reçu le justificatif ?", exact=True)).to_be_visible()
         expect(page.locator("#dossierTabCount")).to_have_text("2")
         expect(page.locator("#dossierCount")).to_be_hidden()
+        browser.close()
+
+
+def test_sidebar_and_conversation_controls_in_browser(people):
+    pw = pytest.importorskip("playwright.sync_api")
+    sender, recipient, _ = people
+    first = question()
+    sender.post(SEND, json=first)
+    url = f'{SEND}/{first["id"]}/reponse'
+    recipient.post(url, json={"text": "Le document est arrivé."})
+
+    with pw.sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch()
+        except pw.Error as exc:
+            pytest.skip(f"Chromium indisponible : {exc}")
+        page = browser.new_page(viewport={"width": 1376, "height": 1032}, has_touch=True)
+        route_crm(page, sender)
+        page.goto("https://crm.test/crm/fil-dossiers")
+        expect = pw.expect
+        badge = page.locator("#dossierCount")
+        expect(badge).to_be_visible()
+        expect(badge).to_have_text("1")
+        like = page.get_by_role("button", name="J’aime")
+        like.click()
+        expect(like).to_have_attribute("aria-pressed", "true")
+        expect(badge).to_be_visible()
+
+        page.get_by_text("Répondre", exact=True).click()
+        draft = page.get_by_label("Votre réponse")
+        draft.fill("Merci pour votre retour.")
+        page.get_by_role("button", name="Marquer comme vu").click()
+        expect(badge).to_be_hidden()
+        expect(draft).to_have_value("Merci pour votre retour.")
+        expect(page.get_by_text("Vu par Clément VAILLANT", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Envoyer la réponse").click()
+        expect(page.get_by_text("Merci pour votre retour.", exact=True)).to_be_visible()
+        assert recipient.get(POLL).json["dossiers"]["pending"] == 1
+        page.reload()
+        expect(badge).to_be_hidden()
+        expect(like).to_have_attribute("aria-pressed", "true")
         browser.close()

@@ -21,7 +21,7 @@ const dossierFeed = (() => {
     badge.textContent = String(next.pending);
     badge.hidden = !next.pending;
     badge.parentElement.setAttribute('aria-label', next.pending
-      ? `Fil dossiers, ${next.pending} demande${next.pending > 1 ? 's' : ''} en attente de votre réponse`
+      ? `Fil dossiers, ${next.pending} message${next.pending > 1 ? 's' : ''} non lu${next.pending > 1 ? 's' : ''}`
       : 'Fil dossiers');
   }
 
@@ -50,22 +50,59 @@ const dossierFeed = (() => {
     </dialog>`;
   }
 
-  function threadCard(row, onContact) {
-    const isRecipient = row.recipient_email === C.user_email;
-    const status = row.reply ? 'Répondu' : isRecipient ? 'À vous de répondre' : 'En attente de réponse';
+  function threadContent(row, onContact) {
     const title = onContact ? '' : `<a class="dossier-contact" href="${esc(contactSheetUrl(row.contact_id, 'contacts'))}">${esc(row.contact_name)}</a>`;
-    const reply = row.reply ? `<div class="dossier-answer"><strong>${esc(row.recipient_name)}</strong>
-      <time>${esc(fmt(row.reply.date))}</time><p>${esc(row.reply.text)}</p></div>` : '';
-    const replyForm = !row.reply && isRecipient ? `<form data-reply-to="${esc(row.id)}" data-contact="${esc(row.contact_id)}">
-      <label>Votre réponse<textarea name="text" rows="2" maxlength="4000" required></textarea></label>
-      <button class="btn blue" type="submit">Répondre</button></form>` : '';
+    const status = row.unread ? `<span class="dossier-status pending">${row.unread === 1 ? '1 message non lu' : row.unread + ' messages non lus'}</span>` : '';
+    const messages = row.messages.map((msg, index) => {
+      const own = msg.author_email === C.user_email;
+      const fromAuthor = msg.author_email === row.author_email;
+      const sender = fromAuthor ? row.author_name : row.recipient_name;
+      const recipient = fromAuthor ? row.recipient_name : row.author_name;
+      const receipt = msg.seen ? `<span class="dossier-receipt">Vu par ${esc(recipient)}</span>` : '';
+      const like = own
+        ? (msg.liked ? `<span class="dossier-receipt">♥ ${esc(recipient)} aime ce message</span>` : '')
+        : `<button type="button" class="dossier-like" data-like="${esc(msg.id)}" aria-pressed="${msg.liked}"><span aria-hidden="true">${msg.liked ? '♥' : '♡'}</span> J’aime</button>`;
+      return `<div class="${index ? 'dossier-answer' : 'dossier-original'}">
+        <div class="dossier-byline"><strong>${esc(sender)}</strong>${index ? '' : ' à ' + esc(recipient)} · <time>${esc(fmt(msg.date))}</time></div>
+        <p>${esc(msg.text)}</p><div class="dossier-feedback">${like}${receipt}</div></div>`;
+    }).join('');
+    const seen = row.unread ? `<button type="button" class="btn dossier-seen" data-seen="${row.messages.length}">Marquer comme vu</button>` : '';
+    return `<div class="dossier-heading">${title}${status}</div>${messages}${seen}`;
+  }
+
+  function threadCard(row) {
     const card = document.createElement('article');
     card.className = 'card dossier-thread';
     card.dataset.id = row.id;
-    card.innerHTML = `<div class="dossier-heading">${title}<span class="dossier-status ${!row.reply && isRecipient ? 'pending' : ''}">${status}</span></div>
-      <div class="dossier-byline"><strong>${esc(row.author_name)}</strong> à ${esc(row.recipient_name)} · <time>${esc(fmt(row.date))}</time></div>
-      <p>${esc(row.text)}</p>${reply}${replyForm}`;
+    card.dataset.contact = row.contact_id;
+    card.innerHTML = `<div class="dossier-content"></div>
+      <details class="dossier-respond"><summary class="btn">Répondre</summary>
+      <form data-reply-to="${esc(row.id)}" data-contact="${esc(row.contact_id)}">
+        <label>Votre réponse<textarea name="text" rows="2" maxlength="4000" required></textarea></label>
+        <button class="btn blue" type="submit">Envoyer la réponse</button>
+      </form></details>`;
     return card;
+  }
+
+  async function applyAction(event, view) {
+    const button = event.target.closest('button[data-seen], button[data-like]');
+    if (!button || button.disabled) return;
+    const card = button.closest('.dossier-thread');
+    const seen = button.hasAttribute('data-seen');
+    const payload = seen ? {through: Number(button.dataset.seen)}
+      : {message_id: button.dataset.like, liked: button.getAttribute('aria-pressed') !== 'true'};
+    const url = `/api/crm/contacts/${encodeURIComponent(card.dataset.contact)}/fil-dossiers/${encodeURIComponent(card.dataset.id)}/${seen ? 'vu' : 'jaime'}`;
+    button.disabled = true;
+    try {
+      const next = await api(url, {method: 'POST', body: JSON.stringify(payload)});
+      ++mutationNumber;
+      setBadge(next);
+      if (view === activeView && view.root.isConnected) await refresh(view);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function refresh(view) {
@@ -82,11 +119,12 @@ const dossierFeed = (() => {
         let card = remaining.get(row.id);
         remaining.delete(row.id);
         const signature = JSON.stringify(row);
-        if (!card || card.dataset.signature !== signature) {
-          const updated = threadCard(row, !!view.contactId);
-          updated.dataset.signature = signature;
-          if (card) card.replaceWith(updated);
-          card = updated;
+        if (!card) card = threadCard(row);
+        if (card.dataset.signature !== signature) {
+          card.querySelector('.dossier-content').innerHTML = threadContent(row, !!view.contactId);
+          const form = card.querySelector('[data-reply-to]');
+          if (!form.elements.text.value.trim()) form.dataset.through = row.messages.length;
+          card.dataset.signature = signature;
         }
         if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
       });
@@ -122,18 +160,18 @@ const dossierFeed = (() => {
     const replying = !!form.dataset.replyTo;
     const contactId = replying ? form.dataset.contact : view.contactId;
     let url = `/api/crm/contacts/${encodeURIComponent(contactId)}/fil-dossiers`;
-    const payload = {text};
+    form.dataset.messageId ||= crypto.randomUUID();
+    const payload = {text, id: form.dataset.messageId};
     if (replying) {
       url += `/${encodeURIComponent(form.dataset.replyTo)}/reponse`;
+      payload.through = Number(form.dataset.through);
     } else {
-      form.dataset.messageId ||= crypto.randomUUID();
-      payload.id = form.dataset.messageId;
       payload.recipient_email = form.elements.recipient.value;
     }
     button.disabled = true;
+    form.elements.text.readOnly = true;
     if (dialog) {
       form.elements.recipient.disabled = true;
-      form.elements.text.readOnly = true;
       button.textContent = 'Envoi…';
     }
     try {
@@ -143,6 +181,7 @@ const dossierFeed = (() => {
       form.reset();
       delete form.dataset.messageId;
       if (dialog?.open) dialog.close();
+      if (replying) form.closest('details').open = false;
       if (view === activeView && view.root.isConnected) await refresh(view);
       toast(replying ? 'Réponse envoyée.' : 'Message envoyé.');
     } catch (error) {
@@ -151,9 +190,9 @@ const dossierFeed = (() => {
       if (error.status === 409 && replying) await refresh(view);
     } finally {
       button.disabled = false;
+      form.elements.text.readOnly = false;
       if (dialog) {
         form.elements.recipient.disabled = false;
-        form.elements.text.readOnly = false;
         button.textContent = 'Envoyer';
       }
     }
@@ -176,6 +215,7 @@ const dossierFeed = (() => {
       dialog.onclose = () => { if (toggle.isConnected && !dialog.open) toggle.focus({preventScroll: true}); };
     }
     activeView = view;
+    view.list.onclick = event => applyAction(event, view);
     root.onsubmit = event => submit(event, view);
     refresh(view);
   }
