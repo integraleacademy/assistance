@@ -26,9 +26,12 @@ def _personal_threads(data, email):
 def _state(threads, email):
     pending = sum(row["recipient_email"] == email and not row.get("reply") for row in threads)
     revision = hashlib.sha256()
+    by_contact = {}
     for row in threads:
+        contact_id = row["contact_id"]
+        by_contact[contact_id] = by_contact.get(contact_id, 0) + 1
         revision.update(f'{row["id"]}/{row["contact_id"]}/{bool(row.get("reply"))}\n'.encode())
-    return {"pending": pending, "revision": revision.hexdigest()[:20]}
+    return {"pending": pending, "by_contact": by_contact, "revision": revision.hexdigest()[:20]}
 
 
 def user_state(data, email):

@@ -4,7 +4,18 @@ const dossierFeed = (() => {
   let requestNumber = 0;
   let mutationNumber = 0;
 
+  let counts = window.CRM_CONFIG.dossier_counts || {};
+
+  function contactCount(id) {
+    return Number(counts[id]) || 0;
+  }
+
   function setBadge(next) {
+    if (next.by_contact) {
+      counts = next.by_contact;
+      const tabBadge = document.getElementById('dossierTabCount');
+      if (tabBadge) tabBadge.textContent = contactCount(tabBadge.dataset.contact);
+    }
     const badge = document.getElementById('dossierCount');
     if (!badge) return;
     badge.textContent = String(next.pending);
@@ -176,5 +187,5 @@ const dossierFeed = (() => {
       refresh(activeView);
   }
 
-  return {open, poll, mutationNumber: () => mutationNumber};
+  return {open, poll, contactCount, mutationNumber: () => mutationNumber};
 })();
