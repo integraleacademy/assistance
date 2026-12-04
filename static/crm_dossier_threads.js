@@ -14,17 +14,29 @@ const dossierFeed = (() => {
       : 'Fil dossiers');
   }
 
-  function composer() {
+  function composer(contactName) {
     const options = C.team.filter(person => person.email !== C.user_email)
       .map(person => `<option value="${esc(person.email)}">${esc(person.name)}</option>`).join('');
-    return `<button class="btn blue dossier-message-toggle" type="button" aria-controls="dossierComposer" aria-expanded="false">Message</button>
-    <form class="card dossier-compose" id="dossierComposer" data-compose hidden>
-      <h2>Écrire à un collègue</h2>
-      <label>Destinataire<select name="recipient" required>
-        <option value="">Choisir un destinataire</option>${options}</select></label>
-      <label>Question ou commentaire<textarea name="text" rows="3" maxlength="4000" required></textarea></label>
-      <button class="btn blue" type="submit">Envoyer</button>
-    </form>`;
+    return `<button class="btn blue dossier-message-toggle" type="button" aria-haspopup="dialog" aria-controls="dossierComposer">Message</button>
+    <dialog class="dossier-dialog" id="dossierComposer" aria-labelledby="dossierComposerTitle" aria-describedby="dossierComposerContact">
+      <form class="dossier-compose">
+        <div class="dossier-compose-head">
+          <span class="dossier-compose-icon">${crmIcon('message')}</span>
+          <div><h2 id="dossierComposerTitle">Écrire à un collègue</h2>
+            <p id="dossierComposerContact">${esc(contactName ? 'Dossier de ' + contactName : 'Fiche prospect')}</p></div>
+          <button type="button" class="dossier-compose-close" aria-label="Fermer">×</button>
+        </div>
+        <div class="dossier-compose-fields">
+          <label for="dossierRecipient">Destinataire</label>
+          <select id="dossierRecipient" name="recipient" required autofocus>
+            <option value="">Choisir un destinataire</option>${options}</select>
+          <label for="dossierMessage">Question ou commentaire</label>
+          <textarea id="dossierMessage" name="text" rows="4" maxlength="4000" required></textarea>
+          <p class="dossier-compose-error" role="alert"></p>
+        </div>
+        <div class="dossier-compose-foot"><button class="btn blue" type="submit">Envoyer</button></div>
+      </form>
+    </dialog>`;
   }
 
   function threadCard(row, onContact) {
@@ -86,10 +98,14 @@ const dossierFeed = (() => {
     const form = event.target;
     const button = form.querySelector('button[type="submit"]');
     if (button.disabled) return;
+    const dialog = form.closest('dialog');
+    const errorBox = dialog?.querySelector('[role="alert"]');
+    if (errorBox) errorBox.textContent = '';
     const text = form.elements.text.value.trim();
     if (!text) {
       form.elements.text.focus();
-      toast('Rédigez votre message avant de l’envoyer.', true);
+      if (errorBox) errorBox.textContent = 'Rédigez votre message avant de l’envoyer.';
+      else toast('Rédigez votre message avant de l’envoyer.', true);
       return;
     }
     const replying = !!form.dataset.replyTo;
@@ -104,40 +120,49 @@ const dossierFeed = (() => {
       payload.recipient_email = form.elements.recipient.value;
     }
     button.disabled = true;
+    if (dialog) {
+      form.elements.recipient.disabled = true;
+      form.elements.text.readOnly = true;
+      button.textContent = 'Envoi…';
+    }
     try {
       const next = await api(url, {method: 'POST', body: JSON.stringify(payload)});
       ++mutationNumber;
       setBadge(next);
       form.reset();
       delete form.dataset.messageId;
-      if (!replying && !form.hidden) view.setComposerOpen(false);
+      if (dialog?.open) dialog.close();
       if (view === activeView && view.root.isConnected) await refresh(view);
       toast(replying ? 'Réponse envoyée.' : 'Message envoyé.');
     } catch (error) {
-      toast(error.message, true);
+      if (dialog?.open) errorBox.textContent = error.message;
+      else toast(error.message, true);
       if (error.status === 409 && replying) await refresh(view);
     } finally {
       button.disabled = false;
+      if (dialog) {
+        form.elements.recipient.disabled = false;
+        form.elements.text.readOnly = false;
+        button.textContent = 'Envoyer';
+      }
     }
   }
 
-  function open(root, contactId = '') {
+  function open(root, contactId = '', contactName = '') {
     if (activeView?.root === root && activeView.contactId === contactId) {
       refresh(activeView);
       return;
     }
-    root.innerHTML = `${contactId ? composer() : ''}<div class="dossier-list"></div>
+    root.innerHTML = `${contactId ? composer(contactName) : ''}<div class="dossier-list"></div>
       <p class="dossier-notice" role="status">Chargement des échanges…</p>`;
     const view = {root, contactId, list: root.querySelector('.dossier-list'), notice: root.querySelector('.dossier-notice')};
     if (contactId) {
-      const form = root.querySelector('[data-compose]');
+      const dialog = root.querySelector('dialog');
       const toggle = root.querySelector('.dossier-message-toggle');
-      view.setComposerOpen = expanded => {
-        form.hidden = !expanded;
-        toggle.setAttribute('aria-expanded', String(expanded));
-        (expanded ? form.elements.recipient : toggle).focus();
-      };
-      toggle.onclick = () => view.setComposerOpen(form.hidden);
+      toggle.onclick = () => dialog.showModal();
+      dialog.querySelector('.dossier-compose-close').onclick = () => dialog.close();
+      dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+      dialog.onclose = () => { if (toggle.isConnected && !dialog.open) toggle.focus({preventScroll: true}); };
     }
     activeView = view;
     root.onsubmit = event => submit(event, view);

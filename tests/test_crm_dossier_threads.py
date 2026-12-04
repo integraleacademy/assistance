@@ -87,7 +87,8 @@ def test_recipient_and_message_required_and_internal(people):
     assert recipient.get(INBOX).json["threads"] == []
 
 
-def test_contact_opens_message_composer_on_demand(people):
+@pytest.mark.parametrize("width", [390, 1024])
+def test_contact_opens_message_composer_on_demand(people, width):
     from urllib.parse import urlsplit
     pw = pytest.importorskip("playwright.sync_api")
     expect = pw.expect
@@ -114,29 +115,42 @@ def test_contact_opens_message_composer_on_demand(people):
             browser = driver.chromium.launch()
         except pw.Error as exc:
             pytest.skip(f"Chromium indisponible : {exc}")
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": width, "height": 810})
         page.route("**/*", serve)
         page.goto("https://crm.test/crm/contacts?fiche=one")
         page.locator("#contactRelanceTab + #contactDossierTab").click()
         message = page.get_by_role("button", name="Message", exact=True)
-        heading = page.get_by_role("heading", name="Écrire à un collègue")
-        expect(message).to_have_attribute("aria-expanded", "false")
-        expect(heading).to_be_hidden()
+        dialog = page.get_by_role("dialog", name="Écrire à un collègue")
+        expect(dialog).to_be_hidden()
         expect(page.get_by_text(previous["text"], exact=True)).to_be_visible()
 
         message.click()
-        expect(heading).to_be_visible()
-        recipient = page.get_by_label("Destinataire")
+        expect(dialog).to_be_visible()
+        assert dialog.evaluate("node => node.matches(':modal')")
+        box = dialog.bounding_box()
+        assert abs(box["x"] + box["width"] / 2 - width / 2) < 3
+        assert abs(box["y"] + box["height"] / 2 - 405) < 3
+        expect(dialog.get_by_text("Dossier de Camille ONE")).to_be_visible()
+        recipient = dialog.get_by_label("Destinataire")
         expect(recipient).to_be_focused()
         recipient.select_option(RECIPIENT)
-        draft = page.get_by_label("Question ou commentaire")
+        draft = dialog.get_by_label("Question ou commentaire")
         draft.fill("Avez-vous reçu le justificatif ?")
-        message.click()
-        expect(heading).to_be_hidden()
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(message).to_be_focused()
         message.click()
         expect(draft).to_have_value("Avez-vous reçu le justificatif ?")
-        page.get_by_role("button", name="Envoyer", exact=True).click()
+        dialog.get_by_role("button", name="Fermer").click()
+        expect(dialog).to_be_hidden()
+        message.click()
+
+        page.route("**" + SEND, lambda route: route.fulfill(status=503, json={"error": "Envoi indisponible"}), times=1)
+        send = dialog.get_by_role("button", name="Envoyer")
+        send.click()
+        expect(dialog.get_by_role("alert")).to_have_text("Envoi indisponible")
+        expect(draft).to_have_value("Avez-vous reçu le justificatif ?")
+        send.click()
+        expect(dialog).to_be_hidden()
         expect(page.get_by_text("Avez-vous reçu le justificatif ?", exact=True)).to_be_visible()
-        expect(heading).to_be_hidden()
-        expect(message).to_have_attribute("aria-expanded", "false")
         browser.close()

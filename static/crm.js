@@ -1693,7 +1693,7 @@ function bindContact(c,initialTab='contactInfoTab'){
 		  let reglementaireLoaded=false;
 		  const loadReglementaireOnce=()=>{if(reglementaireLoaded||(!needsCnapsTracking(c)&&!isDespVae(c)))return;reglementaireLoaded=true;loadReglementaire(c)};
 		  const tabs=[contactInfoTab,contactActivityTab,contactWedofTab,document.querySelector('#contactVaeTab'),document.querySelector('#contactRelanceTab'),document.querySelector('#contactDossierTab')].filter(Boolean);
-		  const selectContactTab=selected=>{if(selected.id!=='contactActivityTab')stopActiveVoiceDictation();tabs.forEach(tab=>{const active=tab===selected;tab.classList.toggle('wedof-tab-active',active);tab.setAttribute('aria-selected',String(active));document.querySelector(`#${tab.getAttribute('aria-controls')}`).hidden=!active});if(selected.id==='contactDossierTab')dossierFeed.open(document.getElementById('contactDossierPanel'),c.id);if(selected.id==='contactVaeTab')loadReglementaireOnce()};
+		  const selectContactTab=selected=>{if(selected.id!=='contactActivityTab')stopActiveVoiceDictation();tabs.forEach(tab=>{const active=tab===selected;tab.classList.toggle('wedof-tab-active',active);tab.setAttribute('aria-selected',String(active));document.querySelector(`#${tab.getAttribute('aria-controls')}`).hidden=!active});if(selected.id==='contactDossierTab')dossierFeed.open(document.getElementById('contactDossierPanel'),c.id,displayName(c));if(selected.id==='contactVaeTab')loadReglementaireOnce()};
 	  tabs.forEach(tab=>tab.onclick=()=>selectContactTab(tab));
 	  bindRelanceTracking(c);
 	  const preferredTab=tabs.find(tab=>tab.id===initialTab);if(preferredTab)selectContactTab(preferredTab);
