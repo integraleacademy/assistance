@@ -105,6 +105,34 @@ const dossierFeed = (() => {
     }
   }
 
+  const filters = {
+    unread: {label: 'Non lus', empty: 'Aucun échange non lu.'},
+    seen: {label: 'Vus', empty: 'Aucun échange vu pour le moment.'},
+    all: {label: 'Tous', empty: 'Aucun échange pour le moment.'},
+  };
+
+  function threadFilter(row) {
+    if (row.unread) return 'unread';
+    // A sent-only thread enters Vus once the colleague acknowledges the latest message.
+    const received = row.messages.some(message => message.author_email !== C.user_email);
+    return received || row.messages[row.messages.length - 1].seen ? 'seen' : 'sent';
+  }
+
+  function applyFilter(view) {
+    const totals = {unread: 0, seen: 0, all: view.list.childElementCount};
+    for (const card of view.list.children) {
+      const bucket = card.dataset.filter;
+      if (bucket in totals) totals[bucket]++;
+      card.hidden = view.filter !== 'all' && view.filter !== bucket;
+    }
+    for (const button of view.filters.querySelectorAll('button')) {
+      const key = button.dataset.filter;
+      button.setAttribute('aria-pressed', String(key === view.filter));
+      if (view.revision) button.querySelector('span').textContent = totals[key];
+    }
+    view.empty.textContent = view.revision && !totals[view.filter] ? filters[view.filter].empty : '';
+  }
+
   async function refresh(view) {
     const current = ++requestNumber;
     try {
@@ -121,6 +149,7 @@ const dossierFeed = (() => {
         const signature = JSON.stringify(row);
         if (!card) card = threadCard(row);
         if (card.dataset.signature !== signature) {
+          card.dataset.filter = threadFilter(row);
           card.querySelector('.dossier-content').innerHTML = threadContent(row, !!view.contactId);
           const form = card.querySelector('[data-reply-to]');
           if (!form.elements.text.value.trim()) form.dataset.through = row.messages.length;
@@ -129,7 +158,8 @@ const dossierFeed = (() => {
         if (list.children[index] !== card) list.insertBefore(card, list.children[index] || null);
       });
       remaining.forEach(card => card.remove());
-      view.notice.textContent = result.threads.length ? '' : 'Aucun échange pour le moment.';
+      view.notice.textContent = '';
+      applyFilter(view);
     } catch (error) {
       if (current !== requestNumber || !view.root.isConnected) return;
       view.notice.textContent = error.message + ' ';
@@ -203,9 +233,23 @@ const dossierFeed = (() => {
       refresh(activeView);
       return;
     }
-    root.innerHTML = `${contactId ? composer(contactName) : ''}<div class="dossier-list"></div>
-      <p class="dossier-notice" role="status">Chargement des échanges…</p>`;
-    const view = {root, contactId, list: root.querySelector('.dossier-list'), notice: root.querySelector('.dossier-notice')};
+    const filter = contactId ? 'all' : 'unread';
+    const buttons = Object.entries(filters).map(([key, {label}]) =>
+      `<button type="button" data-filter="${key}" aria-pressed="${key === filter}">${label}<span aria-hidden="true"></span></button>`
+    ).join('');
+    root.innerHTML = `${contactId ? composer(contactName) : ''}
+      <div class="dossier-filters" role="group" aria-label="Filtrer les échanges">${buttons}</div>
+      <div class="dossier-list"></div><p class="dossier-notice dossier-empty" role="status"></p>
+      <p class="dossier-notice dossier-load" role="status">Chargement des échanges…</p>`;
+    const view = {root, contactId, filter, filters: root.querySelector('.dossier-filters'),
+      list: root.querySelector('.dossier-list'), empty: root.querySelector('.dossier-empty'),
+      notice: root.querySelector('.dossier-load')};
+    view.filters.onclick = event => {
+      const button = event.target.closest('button[data-filter]');
+      if (!button) return;
+      view.filter = button.dataset.filter;
+      applyFilter(view);
+    };
     if (contactId) {
       const dialog = root.querySelector('dialog');
       const toggle = root.querySelector('.dossier-message-toggle');

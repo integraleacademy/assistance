@@ -1250,6 +1250,12 @@ img,svg,video,canvas,iframe{max-width:100%}
 .dossier-list, .dossier-thread form {display: grid; gap: 12px}
 .dossier-thread {padding: 20px; margin-bottom: 12px}
 .dossier-message-toggle {margin-bottom: 12px}
+.dossier-filters {display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px}
+.dossier-filters button {display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border: 1px solid #cbd6e4; border-radius: 9px; background: white; color: #43566c; font: inherit; font-size: 14px; cursor: pointer}
+.dossier-filters button[aria-pressed="true"] {background: var(--navy); color: white; border-color: var(--navy)}
+.dossier-filters button:focus-visible {outline: 2px solid var(--blue); outline-offset: 2px}
+.dossier-filters span:not(:empty) {padding: 1px 5px; border-radius: 6px; background: #eaf0f6; color: #43566c; font-size: 12px}
+.dossier-thread[hidden], .dossier-notice:empty {display: none}
 .dossier-compose h2, .dossier-thread p {margin: 0}
 .dossier-panel label {display: grid; gap: 6px; font-weight: 650}
 .dossier-panel textarea, .dossier-panel select {width: 100%; padding: 9px 11px; border: 1px solid #cbd6e4; border-radius: 8px; font: inherit; color: inherit; background: white}

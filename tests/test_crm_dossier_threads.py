@@ -149,7 +149,8 @@ def route_crm(page, client):
         if url.hostname != "crm.test":
             return route.abort()
         if (url.path.startswith("/static/") or url.path.startswith(SEND + "/") or url.path in {
-                "/crm/fil-dossiers", "/crm/contacts", "/api/crm/bootstrap", "/api/crm/contacts/one", INBOX, SEND}):
+                "/crm/fil-dossiers", "/crm/contacts", "/api/crm/bootstrap", "/api/crm/notifications",
+                "/api/crm/contacts/one", INBOX, SEND}):
             response = client.open(url.path, query_string=url.query, method=req.method,
                                    data=req.post_data, content_type=req.headers.get("content-type"))
             return route.fulfill(status=response.status_code, content_type=response.content_type,
@@ -181,6 +182,7 @@ def test_contact_opens_message_composer_on_demand(people, width):
         message = page.get_by_role("button", name="Message", exact=True)
         dialog = page.get_by_role("dialog", name="Écrire à un collègue")
         expect(dialog).to_be_hidden()
+        expect(page.get_by_role("button", name="Tous", exact=True)).to_have_attribute("aria-pressed", "true")
         expect(page.get_by_text(previous["text"], exact=True)).to_be_visible()
 
         message.click()
@@ -224,6 +226,8 @@ def test_sidebar_and_conversation_controls_in_browser(people):
     sender.post(SEND, json=first)
     url = f'{SEND}/{first["id"]}/reponse'
     recipient.post(url, json={"text": "Le document est arrivé."})
+    sent_only = {**question(), "text": "Une autre question en attente."}
+    sender.post(SEND, json=sent_only)
 
     with pw.sync_playwright() as driver:
         try:
@@ -237,22 +241,56 @@ def test_sidebar_and_conversation_controls_in_browser(people):
         badge = page.locator("#dossierCount")
         expect(badge).to_be_visible()
         expect(badge).to_have_text("1")
+        unread = page.get_by_role("button", name="Non lus", exact=True)
+        seen = page.get_by_role("button", name="Vus", exact=True)
+        all_threads = page.get_by_role("button", name="Tous", exact=True)
+        sent_text = page.get_by_text(sent_only["text"], exact=True)
+        expect(unread).to_have_attribute("aria-pressed", "true")
+        expect(unread.locator("span")).to_have_text("1")
+        expect(seen.locator("span")).to_have_text("0")
+        expect(all_threads.locator("span")).to_have_text("2")
+        expect(sent_text).to_be_hidden()
+        all_threads.click()
+        expect(sent_text).to_be_visible()
+        seen.click()
+        expect(page.get_by_text("Aucun échange vu pour le moment.")).to_be_visible()
+        unread.click()
         like = page.get_by_role("button", name="J’aime")
         like.click()
         expect(like).to_have_attribute("aria-pressed", "true")
         expect(badge).to_be_visible()
 
-        page.get_by_text("Répondre", exact=True).click()
-        draft = page.get_by_label("Votre réponse")
+        thread = page.get_by_role("article").filter(has_text="Le document est arrivé.")
+        thread.get_by_text("Répondre", exact=True).click()
+        draft = thread.get_by_label("Votre réponse")
         draft.fill("Merci pour votre retour.")
         page.get_by_role("button", name="Marquer comme vu").click()
         expect(badge).to_be_hidden()
+        expect(page.get_by_text("Aucun échange non lu.")).to_be_visible()
+        expect(seen.locator("span")).to_have_text("1")
+        seen.click()
+        expect(sent_text).to_be_hidden()
         expect(draft).to_have_value("Merci pour votre retour.")
         expect(page.get_by_text("Vu par Clément VAILLANT", exact=True)).to_be_visible()
         page.get_by_role("button", name="Envoyer la réponse").click()
         expect(page.get_by_text("Merci pour votre retour.", exact=True)).to_be_visible()
-        assert recipient.get(POLL).json["dossiers"]["pending"] == 1
+        assert recipient.get(POLL).json["dossiers"]["pending"] == 2
         page.reload()
         expect(badge).to_be_hidden()
+        expect(page.get_by_text("Aucun échange non lu.")).to_be_visible()
+        seen.click()
         expect(like).to_have_attribute("aria-pressed", "true")
+        recipient.post(url, json={"id": str(uuid.uuid4()), "text": "Une nouvelle précision.", "through": 3})
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(seen.locator("span")).to_have_text("0")
+        expect(unread.locator("span")).to_have_text("1")
+        expect(badge).to_be_visible()
+        unread.click()
+        expect(page.get_by_text("Une nouvelle précision.", exact=True)).to_be_visible()
+        # A sent-only thread becomes visible in Vus when the recipient marks it seen.
+        recipient.post(f'{SEND}/{sent_only["id"]}/vu', json={"through": 1})
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(seen.locator("span")).to_have_text("1")
+        seen.click()
+        expect(sent_text).to_be_visible()
         browser.close()
