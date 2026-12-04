@@ -13,7 +13,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(crm, "DATA_FILE", str(tmp_path / "crm.json"))
     data = copy.deepcopy(crm.DEFAULT_DATA)
     data["crm_contacts"] = [{"id": "lead", "prenom": "Ada", "nom": "Exemple", "formation": "APS",
-                             "statut": "Nouveaux", "activities": [], "mail": "ada@example.test"}]
+                             "statut": "RDV programmé", "statut_secondaire": "Prochain RDV inscription",
+                             "dates_formation": "Du 8 janvier au 11 février 2027", "lieu": "Côte d’Azur",
+                             "activities": [], "mail": "ada@example.test"}]
+    data["crm_cnaps_scoring_snapshots"] = {"lead": {"raw_status": "ACCEPTÉ"}}
     data["crm_calendly_appointments"] = [
         {"id": key, "contact_id": "lead", "name": "Appel formation", "start_time": start,
          "host_name": "Conseillère test", "status": status, "invitee_uri": "internal/" + key}
@@ -47,6 +50,27 @@ def test_calendar_returns_only_active_paris_day_and_preserves_original_api(clien
     assert client.get(path + "?date=2026-11-20").json["appointments"] == []
     assert client.get(path + "?date=2026-02-30").status_code == 400
     assert crm.app.test_client().get(path + "?date=2026-11-18").status_code in {302, 401}
+
+
+def test_daily_calendar_refreshes_dossier_details_only_for_linked_invitees(client):
+    day = "/api/crm/calendly/appointments?date=2026-11-18"
+    first = client.get(day).json["appointments"][0]["contact"]
+    assert first["statut_secondaire"] == "Prochain RDV inscription"
+    assert first["dates_formation"] == "Du 8 janvier au 11 février 2027"
+    assert first["integration_score"]["normalized_cnaps_status"] == "accepted"
+
+    data = crm.load_data()
+    data["crm_contacts"][0]["statut_secondaire"] = "POEI"
+    crm.save_data(data)
+    assert client.get(day).json["appointments"][0]["contact"]["statut_secondaire"] == "POEI"
+
+    data["crm_cnaps_scoring_snapshots"]["lead"] = {"raw_status": "EN INSTRUCTION"}
+    data["crm_calendly_appointments"][1]["identity_conflict"] = True
+    crm.save_data(data)
+    linked, ambiguous = client.get(day).json["appointments"]
+    assert linked["contact"]["integration_score"]["normalized_cnaps_status"] == "in_review"
+    assert not ambiguous["contact"]["id"]
+    assert not {"statut_secondaire", "dates_formation", "integration_score"} & ambiguous["contact"].keys()
 
 
 def test_workspace_reuses_summaries_and_does_not_prepare_templates_or_calendar_history(client, monkeypatch):
@@ -124,6 +148,11 @@ def test_bulk_callback_lookup_keeps_ambiguous_and_intake_rules():
 
 def test_real_crm_navigation_uses_daily_agenda_and_lazy_templates(client):
     pw = pytest.importorskip("playwright.sync_api")
+    data = crm.load_data()
+    data["crm_contacts"].append({"id": "card", "prenom": "Lou", "nom": "Exemple",
+                                 "formation": "A3P", "carte_pro": "OUI"})
+    next(a for a in data["crm_calendly_appointments"] if a["id"] == "tomorrow")["contact_id"] = "card"
+    crm.save_data(data)
     requests = []
     failures = []
     pending = []
@@ -163,12 +192,20 @@ def test_real_crm_navigation_uses_daily_agenda_and_lazy_templates(client):
             page.goto("https://crm.test/crm/calendrier?date=2026-11-18")
             rows = page.locator("#calendarContent .calendar-event")
             pw.expect(rows).to_have_count(2)
+            for row in rows.all():
+                pw.expect(row.locator(".calendar-dossier-badges .badge")).to_have_text("Prochain RDV inscription")
+                pw.expect(row.locator(".contact-cnaps-status")).to_have_text("CNAPS · Accepté")
+                pw.expect(row.locator(".calendar-desired-session")).to_have_text(
+                    "Session souhaitée · Du 8 janvier au 11 février 2027 · Côte d’Azur")
+            pw.expect(page.locator("#contactCnapsStatus")).to_have_count(0)
             assert not any(p in {"/api/crm/bootstrap", "/api/crm/contacts/updates"} for p, _ in requests)
             assert pending
             pending.pop().fulfill(json={"days": {f"2026-11-{d}": 1 for d in (18, 19, 20, 23, 24)}})
             pw.expect(page.locator(".cassandre-total strong")).to_have_text("5")
             page.locator("#calendarNext").click()
             pw.expect(rows).to_have_count(1)
+            pw.expect(rows.locator(".contact-cnaps-status")).to_have_text("CNAPS - Carte professionnelle")
+            pw.expect(rows.locator(".calendar-desired-session")).to_have_text("Session souhaitée · À préciser")
             assert requests[-1][1].get("date") == ["2026-11-19"]
             page.locator("#calendarPrevious").click()
             pw.expect(rows).to_have_count(2)

@@ -99,15 +99,18 @@ const needsCnapsTracking=c=>needsCnaps(c)&&String(c?.carte_pro||'').trim().toUpp
 const contactCnapsStatusLabels={accepted:'Accepté',transmitted:'Transmis',in_review:'En instruction',registered:'Enregistré',refused:'Refusé',no_result:'Aucun résultat',unknown:'Inconnu'};
 function contactCnapsStatusDetails(c){
  if(!needsCnaps(c))return null;
- if(String(c?.carte_pro||'').trim().toUpperCase()==='OUI')return{status:'professional_card',label:'Carte professionnelle'};
+ const hasDeclaredCard=String(c.carte_pro||'').trim().toUpperCase()==='OUI';
+ if(hasDeclaredCard||c.integration_score?.regulatory_source==='verified_cnaps_title')return{status:'professional_card',label:'Carte professionnelle'};
  const value=String(c?.integration_score?.normalized_cnaps_status||'unknown');
  const status=contactCnapsStatusLabels[value]?value:'unknown';
  return{status,label:contactCnapsStatusLabels[status]};
 }
-function contactCnapsStatusMarkup(c){
+function contactCnapsStatusMarkup(c, {inHeader = true} = {}){
  const details=contactCnapsStatusDetails(c);
- const separator=details?.status==='professional_card'?' - ':' · ';
- return details?`<span class="contact-cnaps-status ${details.status}" id="contactCnapsStatus" aria-label="Statut CNAPS : ${esc(details.label)}">CNAPS${separator}${esc(details.label)}</span>`:'<span class="contact-cnaps-status" id="contactCnapsStatus" hidden></span>';
+ if(!details)return inHeader?'<span class="contact-cnaps-status" id="contactCnapsStatus" hidden></span>':'';
+ const separator=details.status==='professional_card'?' - ':' · ';
+ const anchor=inHeader?' id="contactCnapsStatus"':'';
+ return `<span class="contact-cnaps-status ${details.status}"${anchor} aria-label="Statut CNAPS : ${esc(details.label)}">CNAPS${separator}${esc(details.label)}</span>`;
 }
 function renderContactCnapsStatus(c){const current=document.querySelector('#contactCnapsStatus');if(current)current.outerHTML=contactCnapsStatusMarkup(c)}
 const isActiveLead=c=>!['Converti','Disqualifié'].includes(c.statut);
@@ -1225,7 +1228,18 @@ function calendarPhone(appointment,contact){
  if(!phone && !contact.id)return '';
  return `<div class="calendar-phone-line">${phone?`<small class="calendar-phone">${esc(formatContactPhone(phone))}</small>`:''}${whatsAppCallCheckbox(contact)}</div>`;
 }
-function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${c.id}"`:''}><time>${esc(a.calendar_slot.time)}</time><i></i><div><b>${esc(a.name||'Rendez-vous Calendly')}</b><span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>${calendarPhone(a,c)}<small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>${calendarContactMetrics(c)}${calendarConversion(a)}</div><div class="calendar-event-side">${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}<span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>${appointmentResponseControl(a)}</div></article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
+function calendarDossierDetails(contact) {
+  if (!contact.id) return '';
+  const secondaryBadges = contactPipelineStatuses(contact)
+    .filter(status => status === contact.statut_secondaire || SECONDARY_STATUSES.includes(status))
+    .map(badge).join('');
+  const badges = secondaryBadges + contactCnapsStatusMarkup(contact, {inHeader: false});
+  const session = String(contact.dates_formation || '').trim() || 'À préciser';
+  const centre = String(contact.lieu || '').trim();
+  return `${badges ? `<div class="calendar-dossier-badges">${badges}</div>` : ''}
+    <small class="calendar-desired-session">Session souhaitée · <strong>${esc(session)}</strong>${centre ? ` · ${esc(centre)}` : ''}</small>`;
+}
+function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${c.id}"`:''}><time>${esc(a.calendar_slot.time)}</time><i></i><div><b>${esc(a.name||'Rendez-vous Calendly')}</b><span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>${calendarDossierDetails(c)}${calendarPhone(a,c)}<small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>${calendarContactMetrics(c)}${calendarConversion(a)}</div><div class="calendar-event-side">${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}<span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>${appointmentResponseControl(a)}</div></article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
 async function loadCalendar(manual=false){
   const root=document.querySelector('#calendarContent'),button=document.querySelector('#calendarRefresh');
   if(!root)return;

@@ -9718,7 +9718,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261204-fil-dossiers"
+CRM_ASSET_VERSION = "20261204-calendrier-dossiers"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -17262,7 +17262,7 @@ def crm_calendly_status():
 CRM_CALENDAR_CONTACT_FIELDS = (
     "id", "prenom", "nom", "telephone", "mail", "formation", "lieu",
     "appel_whatsapp",
-    "statut", "dates_formation", "origine", "relance_date",
+    "statut", "statut_secondaire", "dates_formation", "origine", "relance_date",
     "prochaine_action_manuelle", "desp_type", "cpf", "cpf_montant", "cpf_palier",
     "identite_creation", "identite_ok", "financement_ft",
     "statut_demande_financement_ft", "montant_accorde_ft",
@@ -17297,7 +17297,7 @@ def _crm_calendar_contact_payload(data, contact):
         key: score.get(key)
         for key in (
             "score", "level", "label", "operational_status",
-            "personal_remainder_applicable",
+            "personal_remainder_applicable", "normalized_cnaps_status", "regulatory_source",
         )
     }
     return payload
