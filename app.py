@@ -9718,7 +9718,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261204-calendrier-dossiers"
+CRM_ASSET_VERSION = "20261204-calendrier-session"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -17355,7 +17355,7 @@ def _crm_appointment_list(data):
     ), key=lambda item: item.get("start_time") or "")
 
 
-def _crm_calendly_appointments_payload(data, day=None, *, with_forecasts=False):
+def _crm_calendly_appointments_payload(data, day=None):
     """Cache the agenda independently of histories, templates and settings."""
     raw = data.get("crm_calendly_appointments", [])
     if day is not None:
@@ -17396,22 +17396,6 @@ def _crm_calendly_appointments_payload(data, day=None, *, with_forecasts=False):
         return sorted(rows, key=lambda item: item.get("start_time") or "")
 
     appointments = _CRM_PROJECTIONS.get("calendar" if day is None else "calendar_day", dependencies, build)
-    if with_forecasts and appointments:
-        # A separate calendar-only projection avoids rescanning histories per card,
-        # on unrelated CRM pages, or on a second request for the same revision.
-        now = datetime.datetime.now(datetime.timezone.utc)
-        if "_crm_read_revision" in data:
-            revision = data["_crm_read_revision"]
-            predictions = _CRM_PROJECTIONS.get(
-                "call_conversion", revision, lambda: crm_call_conversion.forecasts(data, now),
-                immutable=True,
-            )
-        else:
-            predictions = crm_call_conversion.forecasts(data, now)
-        appointments = [
-            dict(row, conversion_forecast=predictions[row["id"]])
-            if row.get("id") in predictions else row for row in appointments
-        ]
     return {
         "appointments": appointments,
         "integration": _crm_calendly_status_payload(data),
@@ -17432,7 +17416,7 @@ def crm_calendly_appointments():
     except ValueError:
         return jsonify(error="Choisissez une date valide."), 400
     data = _crm_prepared_read_model()
-    payload = _crm_calendly_appointments_payload(data, day, with_forecasts=day >= datetime.datetime.now(secretariat_calls.PARIS).date())
+    payload = _crm_calendly_appointments_payload(data, day)
     now = datetime.datetime.now(datetime.timezone.utc)
     overview = next_five_weekdays(now.astimezone(CALENDAR_PARIS).date())
     saved = _CASSANDRE_CALENDAR.last_known(

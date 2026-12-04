@@ -186,6 +186,12 @@ def test_real_crm_navigation_uses_daily_agenda_and_lazy_templates(client):
                     pending.append(route)
                     return
                 response = client.get(url.path, query_string=url.query)
+                if url.path == "/api/crm/calendly/appointments" and "date" in parse_qs(url.query):
+                    # Previously cached responses may still carry an estimate.
+                    payload = response.json
+                    for appointment in payload["appointments"]:
+                        appointment["conversion_forecast"] = {"mode": "seven_days", "percent": 5}
+                    return route.fulfill(status=response.status_code, json=payload)
                 route.fulfill(status=response.status_code, body=response.data, content_type=response.content_type)
 
             page.context.route("**/*", serve)
@@ -195,8 +201,19 @@ def test_real_crm_navigation_uses_daily_agenda_and_lazy_templates(client):
             for row in rows.all():
                 pw.expect(row.locator(".calendar-dossier-badges .badge")).to_have_text("Prochain RDV inscription")
                 pw.expect(row.locator(".contact-cnaps-status")).to_have_text("CNAPS · Accepté")
-                pw.expect(row.locator(".calendar-desired-session")).to_have_text(
+                pw.expect(row.locator(".calendar-dossier-badges > .calendar-desired-session")).to_have_text(
                     "Session souhaitée · Du 8 janvier au 11 février 2027 · Côte d’Azur")
+            pw.expect(page.locator("#calendarContent")).not_to_contain_text("Conversion")
+            strip = rows.first.locator(".calendar-dossier-badges")
+            for width in (1440, 1280, 390):
+                page.set_viewport_size({"width": width, "height": 1200})
+                boxes = strip.evaluate("el => Array.from(el.children, item => item.getBoundingClientRect().toJSON())")
+                for left, right in zip(boxes, boxes[1:]):
+                    assert right["x"] >= left["x"] + left["width"] - 1
+                    assert abs(left["y"] - right["y"]) <= 1
+                overflows = strip.evaluate("el => el.scrollWidth > el.clientWidth")
+                assert overflows == (width == 390)
+            page.set_viewport_size({"width": 1440, "height": 1200})
             pw.expect(page.locator("#contactCnapsStatus")).to_have_count(0)
             assert not any(p in {"/api/crm/bootstrap", "/api/crm/contacts/updates"} for p, _ in requests)
             assert pending

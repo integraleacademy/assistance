@@ -997,18 +997,6 @@ function calendarContactMetrics(contact){
  const metric=(label,value,suffix)=>`<span class="calendar-contact-metric ${tone(value)}"><small>${label}</small><strong>${value===null?'Indisponible':`${value}${suffix}`}</strong></span>`;
  return `<div class="calendar-contact-metrics" aria-label="Indicateurs du dossier">${metric('Score d’intégration',score,' / 100')}${metric('Complétude du dossier',completeness,' %')}</div>`;
 }
-function calendarConversion(appointment){
- const forecast=appointment.conversion_forecast;
- if(!forecast||appointment.response_status||Date.parse(appointment.start_time)<=Date.now())return '';
- if(forecast.mode==='insufficient'){
-  return '<span class="call-forecast-empty">Conversion · historique insuffisant</span>';
- }
- const direct=forecast.mode==='during_call';
- const title=direct?'Inscription pendant l’appel':'Conversion à 7 jours';
- const evidence=direct?'inscriptions confirmées pendant l’appel':'passages au statut « Converti » dans les 7 jours du dernier appel décroché';
- const explanation=direct?'Estimation comparée aux résultats d’une période plus récente.':'Repère historique en attendant assez de décisions consignées pendant les appels.';
- return `<details class="call-forecast" onclick="event.stopPropagation()"><summary>${title} <strong>≈ ${esc(forecast.percent)} %</strong></summary><div>${esc(forecast.positive)} ${evidence} sur ${esc(forecast.observed)} rendez-vous renseignés (${esc(forecast.contacts)} autres dossiers). ${esc(forecast.basis)}. ${explanation}</div></details>`;
-}
 let calendarAvailability;
 let lastCalendarOverview, calendarDayRequest, displayedCalendarDate, displayedCalendarRows;
 
@@ -1233,13 +1221,31 @@ function calendarDossierDetails(contact) {
   const secondaryBadges = contactPipelineStatuses(contact)
     .filter(status => status === contact.statut_secondaire || SECONDARY_STATUSES.includes(status))
     .map(badge).join('');
-  const badges = secondaryBadges + contactCnapsStatusMarkup(contact, {inHeader: false});
   const session = String(contact.dates_formation || '').trim() || 'À préciser';
   const centre = String(contact.lieu || '').trim();
-  return `${badges ? `<div class="calendar-dossier-badges">${badges}</div>` : ''}
-    <small class="calendar-desired-session">Session souhaitée · <strong>${esc(session)}</strong>${centre ? ` · ${esc(centre)}` : ''}</small>`;
+  return `<div class="calendar-dossier-badges" role="group" aria-label="Statuts et session souhaitée" tabindex="0">
+    ${secondaryBadges}${contactCnapsStatusMarkup(contact, {inHeader: false})}
+    <small class="calendar-desired-session">Session souhaitée · <strong>${esc(session)}</strong>${centre ? ` · ${esc(centre)}` : ''}</small>
+  </div>`;
 }
-function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${c.id}"`:''}><time>${esc(a.calendar_slot.time)}</time><i></i><div><b>${esc(a.name||'Rendez-vous Calendly')}</b><span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>${calendarDossierDetails(c)}${calendarPhone(a,c)}<small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>${calendarContactMetrics(c)}${calendarConversion(a)}</div><div class="calendar-event-side">${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}<span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>${appointmentResponseControl(a)}</div></article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
+function renderCalendarAppointments(appointments){const root=document.querySelector('#calendarContent');if(!root)return;const date=new Date(`${calendarSelectedDate}T12:00:00`),items=(appointments||[]).filter(a=>a.calendar_slot?.day===calendarSelectedDate).sort((a,b)=>a.calendar_slot.start-b.calendar_slot.start);root.className='calendar-days';root.innerHTML=`<section class="calendar-day"><header><div class="calendar-date"><strong>${date.getDate()}</strong><span>${date.toLocaleDateString('fr-FR',{weekday:'long'})}<small>${date.toLocaleDateString('fr-FR',{month:'long',year:'numeric'})}</small></span></div><div class="calendar-day-counts"><span>${items.length} rendez-vous prévu${items.length>1?'s':''}</span><span class="calendar-free-count" id="calendarDayFree" aria-live="polite"></span></div></header>${items.length?`<div class="calendar-events">${items.map(a=>{const c=a.contact||{},name=a.calendar_slot.person,treatment=calendarAppointmentTreatment(a),treatmentClass=treatment?` calendar-treated-${treatment.tone}`:'';return `<article class="calendar-event calendar-appointment calendar-training-${calendarFormationTone(a,c)}${treatmentClass}" ${c.id?`data-id="${esc(c.id)}"`:''}>
+  <time>${esc(a.calendar_slot.time)}</time><i></i>
+  <div class="calendar-appointment-heading">
+    <b>${esc(a.name||'Rendez-vous Calendly')}</b>
+    <span>${esc(name)}${c.formation?` · ${esc(c.formation)}`:''}</span>
+  </div>
+  ${calendarDossierDetails(c)}
+  <div class="calendar-appointment-details">
+    ${calendarPhone(a,c)}
+    <small class="calendar-host">Interlocuteur : ${esc(a.host_name||'Non renseigné')}</small>
+    ${calendarContactMetrics(c)}
+  </div>
+  <div class="calendar-event-side">
+    ${treatment?`<span class="calendar-treatment-badge ${treatment.tone}">✓ ${esc(treatment.label)}</span>`:''}
+    <span class="calendar-duration">${a.end_time?Math.round((new Date(a.end_time)-new Date(a.start_time))/60000)+' min':'Calendly'}</span>
+    ${appointmentResponseControl(a)}
+  </div>
+</article>`}).join('')}</div>`:'<div class="calendar-empty"><b>Aucun rendez-vous ce jour-là</b><span>Choisissez une autre date pour consulter l’agenda.</span></div>'}</section>`;calendarAvailability?.paint();bindRows();bindAppointmentResponseControls(items,()=>loadCalendar())}
 async function loadCalendar(manual=false){
   const root=document.querySelector('#calendarContent'),button=document.querySelector('#calendarRefresh');
   if(!root)return;

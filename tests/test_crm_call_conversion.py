@@ -1,7 +1,5 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-import subprocess
 
 import app
 import crm_call_conversion as scoring
@@ -178,34 +176,25 @@ def test_outcome_through_call_log_edit_retry_and_clear(tmp_path, monkeypatch):
     assert not stored["enrollment_outcome"] and not stored["response_status"]
 
 
-def test_forecasts_in_calendar_only_and_ui_modes(tmp_path, monkeypatch):
+def test_daily_calendar_omits_forecasts_and_does_not_compute_them(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "DATA_FILE", str(tmp_path / "crm.json"))
+
+    def unexpected_forecast(*args, **kwargs):
+        raise AssertionError("Loading the calendar must not score conversion probabilities")
+
+    monkeypatch.setattr(scoring, "forecasts", unexpected_forecast)
     data, target = sample()
     now = datetime.now(timezone.utc)
     target["start_time"] = (now + timedelta(days=2)).isoformat()
     before = deepcopy(data)
     standard = app._crm_calendly_appointments_payload(data)["appointments"]
     assert all("conversion_forecast" not in a for a in standard)
-    calendar = app._crm_calendly_appointments_payload(data, with_forecasts=True)["appointments"]
-    assert next(a for a in calendar if a["id"] == target["id"])["conversion_forecast"]["mode"]
     assert data == before
-    js = (Path(__file__).parents[1] / "static/crm.js").read_text()
-    assert "if(section==='calendrier'&&!id){await loadCalendar();" in js
     app.save_data(data)
     client = app.app.test_client()
     with client.session_transaction() as session:
         session["user_email"] = next(iter(app.USERS))
     day = (now + timedelta(days=2)).astimezone(app.secretariat_calls.PARIS).date().isoformat()
     day_rows = client.get("/api/crm/calendly/appointments?date=" + day).get_json()["appointments"]
-    assert next(row for row in day_rows if row["id"] == target["id"])["conversion_forecast"]["mode"]
-    helper = js[js.index("function calendarConversion("):js.index("let calendarAvailability;")]
-    subprocess.run(["node", "-e", "const esc=String;" + helper + """
-const assert=require('node:assert/strict');
-const a={start_time:'2100-01-01',conversion_forecast:{mode:'seven_days',percent:25,observed:40,positive:10,contacts:35,basis:'APS'}};
-assert.match(calendarConversion(a),/Conversion à 7 jours/);
-assert.match(calendarConversion(a),/25 %/);
-a.conversion_forecast.mode='during_call';
-assert.match(calendarConversion(a),/Inscription pendant l’appel/);
-a.response_status='no_answer';
-assert.equal(calendarConversion(a),'');
-"""], check=True)
+    assert any(row["id"] == target["id"] for row in day_rows)
+    assert all("conversion_forecast" not in row for row in day_rows)
