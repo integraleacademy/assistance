@@ -3,6 +3,8 @@
 import hashlib
 import uuid
 
+from crm_location_normalization import canonical_crm_location
+
 
 KEY = "crm_dossier_threads"
 
@@ -140,7 +142,7 @@ def user_state(data, email):
     return _state(_personal_threads(data, email), email)
 
 
-def listing(data, email, users, contact_id=None):
+def listing(data, email, users, contact_id=None, *, formation_label):
     threads = _personal_threads(data, email)
     contacts = {c["id"]: c for c in data.get("crm_contacts", []) if c.get("id")}
     rows = []
@@ -157,6 +159,9 @@ def listing(data, email, users, contact_id=None):
             **{key: thread[key] for key in ("id", "contact_id", "author_email", "recipient_email", "text", "date")},
             "reply": thread.get("reply"),
             "contact_name": " ".join(filter(None, (contact.get("prenom"), contact.get("nom")))) or "Prospect",
+            "formation": formation_label(contact),
+            "centre": canonical_crm_location(contact.get("lieu")),
+            "session": str(contact.get("dates_formation") or "").strip(),
             "author_name": users.get(author, {}).get("name") or author,
             "recipient_name": users.get(recipient, {}).get("name") or recipient,
             "unread": unread_count(thread, email, items),

@@ -50,24 +50,52 @@ const dossierFeed = (() => {
     </dialog>`;
   }
 
+  const academyImages = 'https://raw.githubusercontent.com/integraleacademy/integraleacademyofficiel/e9604e5f9619df20985a1f9dd2df67ecf274ed83/public/';
+  const portraits = {
+    'clement@integraleacademy.com': 'https://raw.githubusercontent.com/integraleacademy/inscriptionsbts/5ed00125e03c5eb49fea575d3aa83ac641f58f64/static/messaging/clement.png',
+    'cassandre@integraleacademy.com': academyImages + 'images/team/cassandre.png',
+    'aurelie@integraleacademy.com': academyImages + 'parcours-alternance/aurelie.webp',
+    'elsa@integraleacademy.com': academyImages + 'images/team/elsa.png',
+  };
+
+  function monogram(name) {
+    const parts = name.trim().split(/\s+/);
+    return ((parts[0][0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toLocaleUpperCase('fr');
+  }
+
+  function messageBubble(msg, row, index) {
+    const own = msg.author_email === C.user_email;
+    const fromAuthor = msg.author_email === row.author_email;
+    const sender = fromAuthor ? row.author_name : row.recipient_name;
+    const recipient = fromAuthor ? row.recipient_name : row.author_name;
+    const image = portraits[msg.author_email];
+    const avatar = `<span class="dossier-member" aria-hidden="true">${esc(monogram(sender))}
+      ${image ? `<img src="${image}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" width="40" height="40">` : ''}</span>`;
+    const receipt = msg.seen ? `<span class="dossier-receipt">${crmIcon('check')}Vu par ${esc(recipient)}</span>` : '';
+    const like = own
+      ? (msg.liked ? `<span class="dossier-receipt"><span class="dossier-heart" aria-hidden="true">♥</span>${esc(recipient)} aime ce message</span>` : '')
+      : `<button type="button" class="dossier-like" data-like="${esc(msg.id)}" aria-pressed="${msg.liked}"><span aria-hidden="true">${msg.liked ? '♥' : '♡'}</span> J’aime</button>`;
+    return `<li class="dossier-message${own ? ' is-own' : ''}">${avatar}<div class="dossier-message-body">
+      <div class="dossier-byline"><strong>${esc(sender)}</strong>${index ? '' : `<span>à ${esc(recipient)}</span>`}
+        <time datetime="${esc(msg.date)}">${esc(fmt(msg.date))}</time></div>
+      <p class="dossier-bubble">${esc(msg.text)}</p>
+      <div class="dossier-feedback">${like}${receipt}</div></div></li>`;
+  }
+
   function threadContent(row, onContact) {
-    const title = onContact ? '' : `<a class="dossier-contact" href="${esc(contactSheetUrl(row.contact_id, 'contacts'))}">${esc(row.contact_name)}</a>`;
-    const status = row.unread ? `<span class="dossier-status pending">${row.unread === 1 ? '1 message non lu' : row.unread + ' messages non lus'}</span>` : '';
-    const messages = row.messages.map((msg, index) => {
-      const own = msg.author_email === C.user_email;
-      const fromAuthor = msg.author_email === row.author_email;
-      const sender = fromAuthor ? row.author_name : row.recipient_name;
-      const recipient = fromAuthor ? row.recipient_name : row.author_name;
-      const receipt = msg.seen ? `<span class="dossier-receipt">Vu par ${esc(recipient)}</span>` : '';
-      const like = own
-        ? (msg.liked ? `<span class="dossier-receipt">♥ ${esc(recipient)} aime ce message</span>` : '')
-        : `<button type="button" class="dossier-like" data-like="${esc(msg.id)}" aria-pressed="${msg.liked}"><span aria-hidden="true">${msg.liked ? '♥' : '♡'}</span> J’aime</button>`;
-      return `<div class="${index ? 'dossier-answer' : 'dossier-original'}">
-        <div class="dossier-byline"><strong>${esc(sender)}</strong>${index ? '' : ' à ' + esc(recipient)} · <time>${esc(fmt(msg.date))}</time></div>
-        <p>${esc(msg.text)}</p><div class="dossier-feedback">${like}${receipt}</div></div>`;
-    }).join('');
-    const seen = row.unread ? `<button type="button" class="btn dossier-seen" data-seen="${row.messages.length}">Marquer comme vu</button>` : '';
-    return `<div class="dossier-heading">${title}${status}</div>${messages}${seen}`;
+    const name = onContact ? esc(row.contact_name) : `<a class="dossier-contact" href="${esc(contactSheetUrl(row.contact_id, 'contacts'))}">${esc(row.contact_name)} <span aria-hidden="true"></span></a>`;
+    const latest = row.messages[row.messages.length - 1];
+    const statusKey = row.unread ? 'unread' : (latest.seen ? 'seen' : 'sent');
+    const status = {seen: 'Vu', sent: 'Envoyé', unread: row.unread === 1 ? '1 message non lu' : row.unread + ' messages non lus'};
+    const centre = row.centre ? `<span>${esc(row.centre)}</span>` : '';
+    const session = row.session ? `<span>Session souhaitée · ${esc(row.session)}</span>` : '';
+    return `<div class="dossier-heading">
+      <span class="dossier-monogram" aria-hidden="true">${esc(monogram(row.contact_name))}</span>
+      <div class="dossier-identity"><h2>${name}</h2>
+        <div class="dossier-course">${crmIcon('book')}<span>${esc(row.formation || 'Formation à préciser')}</span></div>
+        ${centre || session ? `<div class="dossier-context">${centre}${session}</div>` : ''}</div>
+      <span class="dossier-status ${statusKey}">${status[statusKey]}</span></div>
+      <ol class="dossier-messages" aria-label="Messages de l’échange">${row.messages.map((msg, i) => messageBubble(msg, row, i)).join('')}</ol>`;
   }
 
   function threadCard(row) {
@@ -75,12 +103,24 @@ const dossierFeed = (() => {
     card.className = 'card dossier-thread';
     card.dataset.id = row.id;
     card.dataset.contact = row.contact_id;
+    const formId = 'dossier-reply-' + esc(row.id);
     card.innerHTML = `<div class="dossier-content"></div>
-      <details class="dossier-respond"><summary class="btn">Répondre</summary>
-      <form data-reply-to="${esc(row.id)}" data-contact="${esc(row.contact_id)}">
-        <label>Votre réponse<textarea name="text" rows="2" maxlength="4000" required></textarea></label>
-        <button class="btn blue" type="submit">Envoyer la réponse</button>
-      </form></details>`;
+      <footer class="dossier-footer">
+        <div class="dossier-actions">
+          <button type="button" class="dossier-reply-toggle" aria-expanded="false" aria-controls="${formId}">${crmIcon('message')}Répondre</button>
+          <button type="button" class="dossier-seen" data-seen="" hidden>${crmIcon('check')}Marquer comme vu</button>
+        </div>
+        <form hidden id="${formId}" data-reply-to="${esc(row.id)}" data-contact="${esc(row.contact_id)}">
+          <label>Votre réponse<textarea name="text" rows="2" maxlength="4000" required></textarea></label>
+          <button class="btn blue" type="submit">Envoyer la réponse</button>
+        </form></footer>`;
+    const toggle = card.querySelector('.dossier-reply-toggle');
+    const form = card.querySelector('form');
+    toggle.onclick = () => {
+      form.hidden = !form.hidden;
+      toggle.setAttribute('aria-expanded', String(!form.hidden));
+      if (!form.hidden) form.elements.text.focus();
+    };
     return card;
   }
 
@@ -151,6 +191,9 @@ const dossierFeed = (() => {
         if (card.dataset.signature !== signature) {
           card.dataset.filter = threadFilter(row);
           card.querySelector('.dossier-content').innerHTML = threadContent(row, !!view.contactId);
+          const seen = card.querySelector('[data-seen]');
+          seen.hidden = !row.unread;
+          seen.dataset.seen = row.messages.length;
           const form = card.querySelector('[data-reply-to]');
           if (!form.elements.text.value.trim()) form.dataset.through = row.messages.length;
           card.dataset.signature = signature;
@@ -211,7 +254,10 @@ const dossierFeed = (() => {
       form.reset();
       delete form.dataset.messageId;
       if (dialog?.open) dialog.close();
-      if (replying) form.closest('details').open = false;
+      if (replying) {
+        form.hidden = true;
+        form.closest('.dossier-footer').querySelector('.dossier-reply-toggle').setAttribute('aria-expanded', 'false');
+      }
       if (view === activeView && view.root.isConnected) await refresh(view);
       toast(replying ? 'Réponse envoyée.' : 'Message envoyé.');
     } catch (error) {
@@ -259,6 +305,9 @@ const dossierFeed = (() => {
       dialog.onclose = () => { if (toggle.isConnected && !dialog.open) toggle.focus({preventScroll: true}); };
     }
     activeView = view;
+    view.list.addEventListener('error', event => {
+      if (event.target.matches('.dossier-member img')) event.target.hidden = true;
+    }, true);
     view.list.onclick = event => applyAction(event, view);
     root.onsubmit = event => submit(event, view);
     refresh(view);

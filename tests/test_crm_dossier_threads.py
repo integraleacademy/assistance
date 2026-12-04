@@ -118,6 +118,25 @@ def test_seen_likes_and_followups_on_a_legacy_reply(people):
     assert recipient.get(POLL).json["dossiers"]["pending"] == 0
 
 
+def test_thread_header_reads_current_course_centre_and_session_from_its_contact(people):
+    sender, recipient, _ = people
+    sender.post(SEND, json=question())
+    for formation, journey, label in [
+        ("A3P", "", "Agent de protection physique des personnes (A3P)"),
+        ("DESP", "VAE", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)"),
+        ("SSIAP 2", "", "Chef d’équipe de sécurité incendie (SSIAP 2)"),
+        ("Parcours spécifique", "", "Parcours spécifique"),
+        ("", "", ""),
+    ]:
+        data = crm.load_data()
+        data["crm_contacts"][0].update(formation=formation, desp_type=journey,
+                                       lieu="cote_azur", dates_formation="Juin 2027")
+        crm.save_data(data)
+        for endpoint in (INBOX, INBOX + "?contact_id=one"):
+            thread = recipient.get(endpoint).json["threads"][0]
+            assert (thread["formation"], thread["centre"], thread["session"]) == (label, "Côte d’Azur", "Juin 2027")
+
+
 def test_merge_keeps_exchange_and_deletion_clears_badge(people):
     sender, recipient, _ = people
     sender.post(SEND, json=question())
@@ -219,13 +238,17 @@ def test_contact_opens_message_composer_on_demand(people, width):
         browser.close()
 
 
-def test_sidebar_and_conversation_controls_in_browser(people):
+@pytest.mark.parametrize("width", [390, 1376])
+def test_sidebar_and_conversation_controls_in_browser(people, width):
     pw = pytest.importorskip("playwright.sync_api")
     sender, recipient, _ = people
     first = question()
     sender.post(SEND, json=first)
     url = f'{SEND}/{first["id"]}/reponse'
     recipient.post(url, json={"text": "Le document est arrivé."})
+    data = crm.load_data()
+    data["crm_contacts"][0].update(lieu="Paris", dates_formation="Juin 2027")
+    crm.save_data(data)
     sent_only = {**question(), "text": "Une autre question en attente."}
     sender.post(SEND, json=sent_only)
 
@@ -234,7 +257,7 @@ def test_sidebar_and_conversation_controls_in_browser(people):
             browser = driver.chromium.launch()
         except pw.Error as exc:
             pytest.skip(f"Chromium indisponible : {exc}")
-        page = browser.new_page(viewport={"width": 1376, "height": 1032}, has_touch=True)
+        page = browser.new_page(viewport={"width": width, "height": 1032}, has_touch=True)
         route_crm(page, sender)
         page.goto("https://crm.test/crm/fil-dossiers")
         expect = pw.expect
@@ -261,6 +284,22 @@ def test_sidebar_and_conversation_controls_in_browser(people):
         expect(badge).to_be_visible()
 
         thread = page.get_by_role("article").filter(has_text="Le document est arrivé.")
+        expect(thread.get_by_role("link", name="Camille ONE")).to_be_visible()
+        expect(thread.get_by_text("Agent de prévention et de sécurité (APS)", exact=True)).to_be_visible()
+        expect(thread.get_by_text("Paris", exact=True)).to_be_visible()
+        context = thread.get_by_text("Session souhaitée · Juin 2027")
+        expect(context).to_be_visible()
+        assert context.evaluate("""el => el.getBoundingClientRect().bottom
+            <= el.closest('.dossier-heading').getBoundingClientRect().bottom""")
+        expect(thread.locator(".dossier-monogram")).to_have_text("CO")
+        portraits = thread.locator(".dossier-member img")
+        assert "clement.png" in portraits.nth(0).get_attribute("src")
+        assert "cassandre.png" in portraits.nth(1).get_attribute("src")
+        # External image requests are blocked by the test router: initials stay visible.
+        expect(portraits.nth(0)).to_be_hidden()
+        expect(thread.locator(".dossier-member").nth(0)).to_contain_text("CV")
+        expect(thread.locator(".dossier-member").nth(1)).to_contain_text("CM")
+        assert thread.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
         thread.get_by_text("Répondre", exact=True).click()
         draft = thread.get_by_label("Votre réponse")
         draft.fill("Merci pour votre retour.")

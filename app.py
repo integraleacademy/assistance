@@ -20495,7 +20495,8 @@ def crm_dossier_feed():
     email = (current_user() or {}).get("email")
     if email not in USERS:
         abort(403)
-    result = dossier_threads.listing(_load_data_snapshot(), email, USERS, request.args.get("contact_id"))
+    result = dossier_threads.listing(_load_data_snapshot(), email, USERS, request.args.get("contact_id"),
+                                    formation_label=_crm_formation_label)
     return _secretariat_private(jsonify(result))
 
 
@@ -21942,7 +21943,9 @@ def _crm_formation_label(contact):
         "VTC": "Chauffeur de transport avec chauffeur (VTC)",
         "DESP_INIT": "Dirigeant d’entreprise de sécurité privée (DESP – initial)",
         "DESP_VAE": "Dirigeant d’entreprise de sécurité privée (DESP – VAE)",
+        "PARCOURS_SECURITE_ALTERNANCE": SECURITY_APPRENTICESHIP_LABEL,
     }
+    formation_code = {"SSIAP1": "SSIAP", "SSIAP 2": "SSIAP2"}.get(formation_code, formation_code)
     return labels.get(formation_code) or str(contact.get("formation") or "")
 
 

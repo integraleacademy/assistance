@@ -1246,40 +1246,85 @@ img,svg,video,canvas,iframe{max-width:100%}
 .callback-email-history-modal [hidden]{display:none!important}
 @media(max-width:800px){.callback-history-layout{grid-template-columns:1fr}.callback-history-list{max-height:210px;border-right:0;border-bottom:1px solid #e0e7f1}.callback-history-detail{padding:18px}.callback-history-detail iframe{height:60vh}.callback-history-intro{padding:18px}}
 
-.dossier-panel {max-width: 860px}
-.dossier-list, .dossier-thread form {display: grid; gap: 12px}
-.dossier-thread {padding: 20px; margin-bottom: 12px}
+body[data-section="fil-dossiers"] .page-title h1 {font-family: inherit}
+.dossier-panel {width: 100%; max-width: 960px; min-width: 0}
 .dossier-message-toggle {margin-bottom: 12px}
-.dossier-filters {display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px}
-.dossier-filters button {display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 12px; border: 1px solid #cbd6e4; border-radius: 9px; background: white; color: #43566c; font: inherit; font-size: 14px; cursor: pointer}
-.dossier-filters button[aria-pressed="true"] {background: var(--navy); color: white; border-color: var(--navy)}
-.dossier-filters button:focus-visible {outline: 2px solid var(--blue); outline-offset: 2px}
-.dossier-filters span:not(:empty) {padding: 1px 5px; border-radius: 6px; background: #eaf0f6; color: #43566c; font-size: 12px}
-.dossier-thread[hidden], .dossier-notice:empty {display: none}
-.dossier-compose h2, .dossier-thread p {margin: 0}
+.dossier-filters {display: inline-flex; flex-wrap: wrap; gap: 3px; margin: 0 0 18px; padding: 4px; background: #e8edf5; border-radius: 13px}
+.dossier-filters button {display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 6px 13px; border: 0; border-radius: 10px; background: transparent; color: #475870; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer}
+.dossier-filters button[aria-pressed="true"] {background: white; color: #183976; box-shadow: 0 1px 5px #1c36532b}
+.dossier-filters span:not(:empty) {padding: 1px 6px; border-radius: 10px; background: #dce3ee; color: #3e5069; font-size: 11px; font-variant-numeric: tabular-nums}
+.dossier-filters button[aria-pressed="true"] span {background: #e2eafb; color: #234997}
+.dossier-panel :is(button,a,textarea):focus-visible {outline: 3px solid #5188f0; outline-offset: 3px}
+.dossier-list {display: grid; gap: 16px}
+.card.dossier-thread {min-width: 0; padding: 0; margin: 0; overflow: hidden; border: 1px solid #d5deeb; border-radius: 18px; background: white; box-shadow: 0 5px 16px #132c5510}
+.dossier-thread[hidden], .dossier-thread [hidden], .dossier-notice:empty {display: none}
+.dossier-heading {display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: 14px; padding: 20px 24px; color: white; background: linear-gradient(110deg,#182f58,#283f6b 65%,#354e79)}
+.dossier-monogram {display: grid; place-items: center; align-self: center; width: 52px; height: 52px; border-radius: 16px; background: #e4ecfc; color: #25416f; font-size: 19px; font-weight: 750; letter-spacing: -.04em}
+.dossier-identity {align-self: center; min-width: 0; overflow-wrap: anywhere}
+.dossier-identity h2 {margin: 0; color: white; font: inherit; font-size: clamp(18px,2vw,22px); font-weight: 740; line-height: 1.15; letter-spacing: -.025em}
+.dossier-contact {color: inherit; text-decoration: none}
+.dossier-contact:hover {text-decoration: underline; text-underline-offset: 3px}
+.dossier-contact span {display: inline-block; width: 7px; height: 7px; margin-left: 3px; vertical-align: 3px; border-top: 2px solid #ccd9f3; border-right: 2px solid #ccd9f3; transform: rotate(45deg)}
+.dossier-course {display: flex; align-items: baseline; gap: 7px; margin-top: 6px; color: #f0f4fc; font-size: 14px; line-height: 1.45}
+.dossier-course .crm-icon {width: 16px; height: 16px; flex: none; align-self: flex-start; margin-top: 2px; color: #f6cf84}
+.dossier-context {display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 4px; color: #d5e0f2; font-size: 12px; line-height: 1.5}
+.dossier-context span + span {padding-left: 12px; border-left: 1px solid #778cae}
+.dossier-status {display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; padding: 5px 9px; border-radius: 20px; color: #e4ecfa; background: #425982; font-size: 11px; font-weight: 650}
+.dossier-status::before {content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor}
+.dossier-status.unread {color: #634009; background: #ffe4a8}
+.dossier-status.seen {color: #174e43; background: #c9ede1}
+.dossier-messages {display: grid; gap: 17px; margin: 0; padding: 22px 24px; list-style: none}
+.dossier-message {display: flex; align-items: flex-start; gap: 10px; min-width: 0}
+.dossier-message.is-own {flex-direction: row-reverse}
+.dossier-member {position: relative; flex: none; display: grid; place-items: center; overflow: hidden; width: 40px; height: 40px; border: 1px solid #d6deea; border-radius: 50%; background: #e9f2ef; color: #2e5d50; font-size: 12px; font-weight: 750}
+.is-own .dossier-member {background: #e7edfc; color: #324e86}
+.dossier-member img {position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: white}
+.dossier-message-body {display: grid; justify-items: start; gap: 5px; max-width: min(81%, 680px); min-width: 0; overflow-wrap: anywhere}
+.is-own .dossier-message-body {justify-items: end}
+.dossier-byline, .dossier-feedback {display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; color: #52617a; font-size: 12px; line-height: 1.4}
+.is-own :is(.dossier-byline,.dossier-feedback) {justify-content: flex-end}
+.dossier-byline strong {color: #243552; font-size: 13px}
+.dossier-byline time {font-size: 11px}
+.dossier-bubble {margin: 0; padding: 10px 15px; border: 1px solid #e0e6ef; border-radius: 3px 15px 15px; background: #f4f6fa; color: #172941; font-size: 15px; line-height: 1.5; white-space: pre-wrap}
+.is-own .dossier-bubble {border-color: #d6e2fc; border-radius: 15px 3px 15px 15px; background: #eaf1ff}
+.dossier-feedback {align-items: center; gap: 5px 12px}
+.dossier-feedback:empty {display: none}
+.dossier-receipt, .dossier-like {display: inline-flex; align-items: center; gap: 5px}
+.dossier-receipt {color: #53647b; font-size: 11px}
+.dossier-receipt .crm-icon {width: 13px; height: 13px; color: #30745c}
+.dossier-like {min-height: 30px; padding: 2px 8px; border: 1px solid #d6deea; border-radius: 20px; background: white; color: #506078; font: inherit; font-size: 12px; cursor: pointer}
+.dossier-like span {font: 17px/1 system-ui}
+.dossier-like[aria-pressed="true"] {border-color: #f0ccd7; color: #9c3458; background: #fff1f5}
+.dossier-heart {color: #a0375e}
+.dossier-footer {padding: 12px 24px; border-top: 1px solid #e6ebf2; background: #fafbfd}
+.dossier-actions {display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px}
+.dossier-actions button {display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 7px 12px; border: 1px solid transparent; border-radius: 9px; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer}
+.dossier-actions .dossier-reply-toggle {color: white; background: #254783}
+.dossier-actions .dossier-reply-toggle:hover {background: #163665}
+.dossier-actions .dossier-seen {color: #345272; border-color: #d6deea; background: white}
+.dossier-actions .crm-icon {width: 16px; height: 16px}
+.dossier-footer form {display: grid; gap: 10px; padding: 14px 0 2px}
 .dossier-panel label {display: grid; gap: 6px; font-weight: 650}
 .dossier-panel textarea, .dossier-panel select {width: 100%; padding: 9px 11px; border: 1px solid #cbd6e4; border-radius: 8px; font: inherit; color: inherit; background: white}
 .dossier-panel textarea {resize: vertical}
 .dossier-panel button {justify-self: start}
-.dossier-heading {display: flex; align-items: center; flex-wrap: wrap; gap: 10px}
-.dossier-contact {font-weight: 750; color: var(--blue)}
-.dossier-status {padding: 4px 9px; border-radius: 12px; background: #eaf0f6; color: #43566c; font-size: 12px}
-.dossier-status.pending {background: #fff1d9; color: #854700}
-.dossier-byline, .dossier-answer time, .dossier-notice {color: #506078; font-size: 13px}
-.dossier-byline, .dossier-thread form, .dossier-answer {margin-top: 12px}
-.dossier-thread p {margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere}
-.dossier-answer {padding: 10px 14px; border-left: 3px solid #92b3da; background: #f5f8fc}
-.dossier-answer .dossier-byline {margin-top: 0}
-.dossier-feedback {display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px}
-.dossier-feedback:empty {display: none}
-.dossier-receipt {font-size: 12px; color: #506078}
-.dossier-like {min-height: 34px; padding: 3px 9px; border: 1px solid #cbd6e4; border-radius: 8px; background: white; color: #405671; font: inherit; font-size: 13px; cursor: pointer}
-.dossier-like[aria-pressed="true"] {border-color: #a7bcf0; color: #244eaa; background: #eaf0ff}
-.dossier-seen, .dossier-respond {margin-top: 12px}
-.dossier-respond summary {display: inline-flex; cursor: pointer}
-.dossier-respond summary::-webkit-details-marker {display: none}
-.dossier-respond[open] summary {color: var(--blue)}
+.dossier-compose h2 {margin: 0}
+.dossier-notice {color: #506078; font-size: 13px}
+.dossier-empty:not(:empty) {display: grid; place-items: center; min-height: 100px; margin: 0; padding: 24px; border: 1px dashed #c3cfde; border-radius: 14px; background: #fafbfd; text-align: center}
 
+@media (max-width: 600px) {
+  .dossier-heading {grid-template-columns: auto minmax(0,1fr); gap: 8px 11px; padding: 15px}
+  .dossier-monogram {align-self: start; width: 42px; height: 42px; border-radius: 13px; font-size: 16px}
+  .dossier-context {flex-direction: column}
+  .dossier-context span + span {padding: 0; border: 0}
+  .dossier-status {grid-column: 2; justify-self: start}
+  .dossier-messages {gap: 16px; padding: 16px 12px}
+  .dossier-message {gap: 7px}
+  .dossier-member {width: 32px; height: 32px}
+  .dossier-message-body {max-width: calc(100% - 39px)}
+  .dossier-bubble {padding: 9px 12px}
+  .dossier-footer {padding: 10px 14px}
+}
 .dossier-dialog {
   width: min(540px, calc(100% - 28px)); max-width: none; max-height: calc(100dvh - 28px);
   margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain;
