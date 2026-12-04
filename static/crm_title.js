@@ -5,6 +5,7 @@ const DEFAULT_TITLE='Intégrale Connect CRM';
 const SECTION_LABELS=Object.freeze({
  accueil:'Accueil',
  'fil-actu':'Fil d’actualité',
+ 'fil-dossiers':'Fil dossiers',
  calendrier:'Calendrier',
  contacts:'Contacts',
  pistes:'Pistes',

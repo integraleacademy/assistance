@@ -12,6 +12,7 @@ from email import encoders
 from werkzeug.utils import secure_filename
 import hebergement_reminders
 import crm_external_access
+import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
     BTS_ADMISSIONS, BTS_CHECKS, BTS_COURSES, BTS_INTAKES, DESK_ADMISSION, DESK_INTRODUCTIONS, PROFESSIONAL_COURSES,
     FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_cutoff, residence_permit_help,
@@ -1634,11 +1635,21 @@ def _save_data_unlocked(data):
                 pass
 
 
+_CRM_MERGED_CONTACT = ContextVar("crm_merged_contact", default=None)
+
+
 def save_data(data):
     """Persist one snapshot without losing newer callback lifecycle changes."""
     with _DATA_WRITE_LOCK:
         persisted = _load_data_snapshot()
         _preserve_newer_callback_lifecycle(data, persisted)
+        # Legacy callers can save an older contact snapshot after a colleague replies.
+        # Only the dedicated thread endpoints write messages; use their latest version.
+        if dossier_threads.KEY in persisted or dossier_threads.KEY in data:
+            threads = dossier_threads.retain_for_contacts(
+                persisted.get(dossier_threads.KEY, {}), data.get("crm_contacts", []), _CRM_MERGED_CONTACT.get(),
+            )
+            data = {**data, dossier_threads.KEY: threads}
         return _save_data_unlocked(data)
 
 
@@ -9707,10 +9718,11 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261203-dates-fiche-contact"
+CRM_ASSET_VERSION = "20261204-fil-dossiers"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
+    "fil-dossiers": "Fil dossiers",
     "calendrier": "Calendrier",
     "contacts": "Contacts",
     "pistes": "Pistes",
@@ -17130,12 +17142,14 @@ def crm(section):
     if not user:
         session.pop("user_email", None)
         return redirect(url_for("login", next=request.path))
+    snapshot = _load_data_snapshot()
     return render_template(
         "crm.html",
         section=section,
         page_title=CRM_PAGE_LABELS[section],
         reminder_emails=CRM_RELANCE_EMAILS,
-        statuses=_crm_statuses(_load_data_snapshot()),
+        statuses=_crm_statuses(snapshot),
+        dossier_state=dossier_threads.user_state(snapshot, user["email"]),
         user=user,
         crm_team=[
             {
@@ -19671,7 +19685,11 @@ def crm_contacts_merge():
     _crm_activity(target, "fusion", "Fiches fusionnées",
                   f"La fiche de {source.get('prenom', '')} {source.get('nom', '')} a été regroupée ici.")
     target["updated_at"] = _crm_now()
-    save_data(data)
+    token = _CRM_MERGED_CONTACT.set((source["id"], target["id"]))
+    try:
+        save_data(data)
+    finally:
+        _CRM_MERGED_CONTACT.reset(token)
     return jsonify({"contact": _crm_contact_response(target, data), "removed_id": source.get("id")})
 
 
@@ -20471,6 +20489,67 @@ def _crm_notifications_payload(data, email):
     return sorted([*items, *waiting], key=lambda n: n.get("date") or "", reverse=True) if waiting else items
 
 
+@app.get("/api/crm/fil-dossiers")
+@login_required
+def crm_dossier_feed():
+    email = (current_user() or {}).get("email")
+    if email not in USERS:
+        abort(403)
+    result = dossier_threads.listing(_load_data_snapshot(), email, USERS, request.args.get("contact_id"))
+    return _secretariat_private(jsonify(result))
+
+
+@app.post("/api/crm/contacts/<contact_id>/fil-dossiers")
+@app.post("/api/crm/contacts/<contact_id>/fil-dossiers/<thread_id>/reponse")
+@login_required
+def crm_dossier_message(contact_id, thread_id=None):
+    email = (current_user() or {}).get("email")
+    if email not in USERS:
+        abort(403)
+    payload = request.get_json(silent=True)
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text.strip()) > 4000:
+        return jsonify(error="Rédigez un message de 1 à 4 000 caractères."), 400
+    text = text.strip()
+
+    def receipt(snapshot):
+        return _secretariat_private(jsonify(dossier_threads.user_state(snapshot, email)))
+
+    with _DATA_WRITE_LOCK:
+        data = _load_data_snapshot()
+        if not _crm_contact(data, contact_id):
+            return jsonify(error="Fiche prospect introuvable."), 404
+        threads = data.get(dossier_threads.KEY, {})
+        if thread_id:
+            thread = threads.get(thread_id)
+            if not thread or thread["contact_id"] != contact_id or thread["recipient_email"] != email:
+                return jsonify(error="Demande introuvable."), 404
+            if thread.get("reply"):
+                if thread["reply"]["text"] != text:
+                    return jsonify(error="Vous avez déjà répondu à cette demande."), 409
+                return receipt(data)
+            thread = {**thread, "reply": {"text": text, "date": _crm_now()}}
+        else:
+            recipient = payload.get("recipient_email")
+            if not isinstance(recipient, str) or recipient not in USERS or recipient == email:
+                return jsonify(error="Choisissez un autre membre de l’équipe comme destinataire."), 400
+            try:
+                thread_id = str(uuid.UUID(str(payload.get("id"))))
+            except ValueError:
+                return jsonify(error="Identifiant de message invalide."), 400
+            thread = {"id": thread_id, "contact_id": contact_id, "author_email": email,
+                      "recipient_email": recipient, "text": text}
+            previous = threads.get(thread_id)
+            if previous:
+                if any(previous[key] != value for key, value in thread.items()):
+                    return jsonify(error="Cet identifiant de message est déjà utilisé."), 409
+                return receipt(data)
+            thread["date"] = _crm_now()
+        updated = {**data, dossier_threads.KEY: {**threads, thread_id: thread}}
+        _save_data_unlocked(updated)
+    return receipt(updated)
+
+
 @app.route("/api/crm/notifications", methods=["GET", "PATCH"])
 @login_required
 def crm_notifications():
@@ -20478,10 +20557,15 @@ def crm_notifications():
     if request.method == "PATCH":
         return _crm_mark_notifications_read(email)
     if request.args.get("kind") == "waiting_call":
+        snapshot = _load_data_snapshot()
         rows = [secretariat_messages.waiting_notification(entry)
-                for entry in _load_data_snapshot().get("secretariat_demandes", [])
+                for entry in snapshot.get("secretariat_demandes", [])
                 if entry.get("waiting_recipient_email") == email and not entry.get("waiting_read")]
-        return _secretariat_private(jsonify(sorted(rows, key=lambda row: row["date"], reverse=True)))
+        rows.sort(key=lambda row: row["date"], reverse=True)
+        if request.args.get("with_dossiers") == "1" and email in USERS:
+            state = dossier_threads.user_state(snapshot, email)
+            return _secretariat_private(jsonify(waiting=rows, dossiers=state))
+        return _secretariat_private(jsonify(rows))
     return jsonify(_crm_notifications_payload(_load_data_snapshot(), email))
 
 

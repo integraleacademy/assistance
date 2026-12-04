@@ -13,6 +13,7 @@ CRM_TEMPLATE = ROOT / "templates" / "crm.html"
 EXPECTED_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
+    "fil-dossiers": "Fil dossiers",
     "calendrier": "Calendrier",
     "contacts": "Contacts",
     "pistes": "Pistes",

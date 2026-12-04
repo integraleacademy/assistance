@@ -22,13 +22,14 @@ def test_activity_navigation_restores_titles_and_details(section, entry):
                     source.index("document.querySelectorAll('.sidebar a[data-nav]')")]
     search_binding = source[
         source.index("document.querySelectorAll('[data-global-page]')"):
-        source.index("}globalSearch.onfocus=renderGlobalSearch")
+        source.index("}globalSearch.onfocus=")
     ]
     activity_page = workspace[workspace.index("function activityPage("):
                               workspace.index("\n", workspace.index("function activityPage("))]
     script = r"""
 const assert = require('node:assert/strict');
 const section = process.argv[1], entry = process.argv[2];
+const crmWorkspaceLoaded = true;
 const C = {section:'pistes'}, state = {activityTab:'system'};
 const history = {pushState(){}}, window = {scrollTo(){}};
 const activitySearch = {value:''}, activityCenter = {innerHTML:''};
