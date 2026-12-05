@@ -21,6 +21,8 @@ def test_only_the_available_session_at_the_selected_centre_is_transferred(monkey
     assert select("var")["centre"] == "cote_azur"
     assert select("idf", "APS") is None
     assert select("missing") is None
+    form["paris"]["DESP_INIT"][0]["badge"] = "Complet"
+    assert select("idf") is None
     form["paris"]["DESP_INIT"][0]["full"] = True
     assert select("idf") is None
     form["cote_azur"]["DESP_INIT"] *= 2

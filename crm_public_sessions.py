@@ -215,7 +215,7 @@ def website_course_selection(session_id, formation, sessions, now, date_range):
         if public.exam:
             label += f" · pratique semaine du {_french_date(public.exam)}"
         return {**choice, "label": label, "date_examen": public.end.isoformat()}
-    offered = [row for row in sessions.get(centre, {}).get(formation, []) if not row.get("full")
+    offered = [row for row in sessions.get(centre, {}).get(formation, []) if not display_session(row).get("full")
                and date_range(row["label"]) == (public.start, public.end)
                and (not public.exam or not row.get("date_examen") or row["date_examen"] == public.exam.isoformat())]
     return {**offered[0], **choice} if len(offered) == 1 else None
