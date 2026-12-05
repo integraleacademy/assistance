@@ -5380,6 +5380,16 @@ def demande_informations_formations():
             centre = INFORMATION_FORM_CENTRES.get(form_data.get("centre"), {})
             if "SSIAP3" not in centre.get("formations", ()):
                 abort(400, description="Sélectionnez Puget-sur-Argens pour la formation SSIAP 3.")
+        exam_id = form_data.get("website_vtc_exam_id")
+        if exam_id:
+            now = datetime.datetime.now(pytz.timezone("Europe/Paris"))
+            exam = crm_public_sessions.website_course_selection(exam_id, form_data.get("formation"), {}, now, _session_date_range)
+            if not exam or form_data.get("formation") != "VTC" or any(
+                form_data.get(field) != exam[key] for field, key in (("centre", "centre"), ("dates", "label"), ("date_examen", "date_examen"))
+            ):
+                rows = get_upcoming_formation_sessions(data_store).get("cote_azur", {}).get("VTC", [])
+                return jsonify(error="Cet examen n’est plus disponible. Choisissez une autre date.",
+                               session_choices=rows, full_sessions=[]), 409
         if form_data.get("dates") and form_data.get("formation") in crm_managed_sessions.PLANNING_COURSES:
             course, centre = form_data["formation"], form_data.get("centre")
             catalogue = crm_managed_sessions.read()
@@ -5753,17 +5763,25 @@ def demande_informations_formations():
     requested_formation = request.args.get("formation", "")
     if is_ssiap3(requested_formation):
         requested_formation = "SSIAP3"
-    session_id = request.args.get("session") if requested_formation in {"SSIAP", "SSIAP3"} else None
+    session_id = request.args.get("session") if requested_formation in {"SSIAP", "SSIAP2", "SSIAP3", "APS", "A3P", "DESP_INIT", "VTC"} else None
     today = datetime.datetime.now(pytz.timezone("Europe/Paris")).date()
     website_choice = crm_public_sessions.website_ssiap_selection(
         session_id, request.args.get("formule"), today, requested_formation,
-    ) if session_id else None
+    ) if session_id and requested_formation in {"SSIAP", "SSIAP3"} else None
     if website_choice:
         website_choice = crm_managed_sessions.website_selection(website_choice, crm_managed_sessions.read(), _session_date_range)
     sessions = get_upcoming_formation_sessions(data_store)
+    if session_id and requested_formation not in {"SSIAP", "SSIAP3"}:
+        website_choice = crm_public_sessions.website_course_selection(
+            session_id, requested_formation, sessions, datetime.datetime.now(pytz.timezone("Europe/Paris")), _session_date_range)
     if website_choice:
-        fee = get_formation_tarif(requested_formation, {"ssiap_formule": website_choice.get("formula")})
-        website_choice["fee_label"] = _eur_display(fee)
+        centre = website_choice.setdefault("centre", "cote_azur")
+        if requested_formation not in INFORMATION_FORM_CENTRES.get(centre, {}).get("formations", ()):
+            website_choice = None
+    if website_choice:
+        if requested_formation in {"SSIAP", "SSIAP3"}:
+            fee = get_formation_tarif(requested_formation, {"ssiap_formule": website_choice.get("formula")})
+            website_choice["fee_label"] = _eur_display(fee)
         if requested_formation == "SSIAP3":
             # Keep the exact CRM label for a published cohort also present in the form.
             public_range = _session_date_range(website_choice["label"])

@@ -19,6 +19,7 @@ _CENTRES = {"Côte d’Azur": "cote_azur", "Auvergne": "auvergne", "Paris": "par
 _SLUGS = {"aps": "APS", "a3p-apr": "A3P", "desp-dssp": "DESP_INIT", "ssiap-1": "SSIAP", "ssiap-2": "SSIAP2", "ssiap-3": "SSIAP3"}
 _lock = threading.Lock()
 _next_refresh = 0
+_refresh_ok = False
 _calendar = {}
 
 
@@ -135,7 +136,7 @@ def _public_calendar(rows):
         training = row.get("training")
         if not isinstance(training, dict) or training.get("isActive") is False or row.get("status") == "HIDDEN":
             continue
-        code = _SLUGS.get(training.get("slug"))
+        code = "VTC_EXAM" if row.get("scheduleKind") == "vtc-exam" and training.get("slug") == "vtc" else _SLUGS.get(training.get("slug"))
         centre = _CENTRES.get(canonical_crm_location(row.get("location")))
         start, end = _iso_day(row.get("startDate")), _iso_day(row.get("endDate"))
         if not (code and centre and start and end and start <= end):
@@ -152,23 +153,26 @@ def _public_calendar(rows):
     return result
 
 
-def _published_sessions():
-    global _calendar, _next_refresh
+def _published_sessions(*, require_current=False):
+    global _calendar, _next_refresh, _refresh_ok
     with _lock:
         now = time.monotonic()
         if now >= _next_refresh:
             try:
                 response = requests.get(PUBLIC_CALENDAR, timeout=(2, 3))
                 response.raise_for_status()
-                rows = response.json()["sessions"]
+                payload = response.json()
+                rows = payload["sessions"]
                 if not isinstance(rows, list):
                     raise ValueError("Invalid public session list")
-                _calendar = _public_calendar(rows)
+                _calendar = _public_calendar(rows + payload.get("vtcExams", []))
+                _refresh_ok = True
                 _next_refresh = now + REFRESH_SECONDS
             except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as exc:
                 logging.getLogger(__name__).warning("Planning public temporairement indisponible (%s)", type(exc).__name__)
+                _refresh_ok = False
                 _next_refresh = now + 60
-        return _calendar
+        return _calendar if _refresh_ok or not require_current else {}
 
 
 def website_ssiap_selection(session_id, formula, today, formation="SSIAP"):
@@ -193,6 +197,30 @@ def website_ssiap_selection(session_id, formula, today, formation="SSIAP"):
     return None
 
 
+def website_course_selection(session_id, formation, sessions, now, date_range):
+    """Match the website id to one current, bookable choice in the application form."""
+    if formation not in {"APS", "A3P", "DESP_INIT", "VTC", "SSIAP2"} or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id or ""):
+        return None
+    calendar_key = "VTC_EXAM" if formation == "VTC" else formation
+    matches = [(centre, row) for (centre, code), rows in _published_sessions(require_current=True).items() if code == calendar_key
+               for row in rows if row.public_id == session_id and row.start >= now.date() and row.badge != "Complet"]
+    if len(matches) != 1:
+        return None
+    centre, public = matches[0]
+    choice = {"formation": formation, "centre": centre, "id": session_id}
+    if formation == "VTC":
+        if public.start == now.date() and now.hour >= 12:
+            return None
+        label = f"Examen théorique · semaine du {_french_date(public.end)}"
+        if public.exam:
+            label += f" · pratique semaine du {_french_date(public.exam)}"
+        return {**choice, "label": label, "date_examen": public.end.isoformat()}
+    offered = [row for row in sessions.get(centre, {}).get(formation, []) if not display_session(row).get("full")
+               and date_range(row["label"]) == (public.start, public.end)
+               and (not public.exam or not row.get("date_examen") or row["date_examen"] == public.exam.isoformat())]
+    return {**offered[0], **choice} if len(offered) == 1 else None
+
+
 def email_session_labels(centre, formation, local_labels, today, date_range):
     """Prefer published labels (including exam/SST), keeping CRM-only sessions."""
     sessions = [item for item in _published_sessions().get((centre, formation), []) if item.start >= today]
@@ -209,7 +237,7 @@ def desk_calendar(local, *, today, date_range, use_public):
     """Keep CRM dates. Enrich exact matches, and add public sessions where the CRM has no equivalent."""
     public = _published_sessions() if use_public else {}
     result = {}
-    keys = {(centre, code) for centre, courses in local.items() for code in courses} | set(public)
+    keys = {(centre, code) for centre, courses in local.items() for code in courses} | {key for key in public if key[1] != "VTC_EXAM"}
     for centre, code in keys:
         rows = []
         local_ranges = []
