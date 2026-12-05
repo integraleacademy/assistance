@@ -480,13 +480,13 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     <form method="POST" id="infosForm" class="steps-viewport">
       {% if website_choice %}
       <div id="websiteChoiceSummary" class="small-note" role="status">
-        <strong>Votre session {{ 'SSIAP 3' if website_choice.formation == 'SSIAP3' else 'SSIAP 1' }}</strong> · {{ website_choice.label }} ·
-        {{ website_choice.fee_label }}
+        <strong>Votre session {{ formations.get(website_choice.formation, website_choice.formation) }}</strong> · {{ centres[website_choice.centre].name }} · {{ website_choice.label }}{% if website_choice.fee_label %} · {{ website_choice.fee_label }}{% endif %}
       </div>
       {% elif website_choice_unavailable %}
       <p class="small-note" role="status">La disponibilité de la session choisie n’a pas pu être confirmée. Vérifiez les dates proposées ou contactez l’école au 04 22 47 07 68.</p>
       {% endif %}
       <input type="hidden" name="catalogue_session_id" id="catalogueSessionId" disabled>
+      <input type="hidden" name="website_vtc_exam_id" id="websiteVtcExamId" disabled>
       <input type="hidden" name="ssiap_session_id" id="websiteSessionId" disabled>
       <input type="hidden" name="ssiap_formule" id="websiteFormula" disabled>
       <input type="hidden" name="gclid" id="gclidField" value="{{ gclid or '' }}">
@@ -834,14 +834,17 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     let unavailableWebsiteFormation = {{ (preselected_formation if website_choice_unavailable else "")|default("")|tojson }};
     function updateWebsiteSelection() {
       const level3 = formation.value === 'SSIAP3';
-      const active = websiteChoice && formation.value === websiteChoice.formation && datesSelect.value === websiteChoice.label;
+      const active = websiteChoice && formation.value === websiteChoice.formation && selectedCentre() === websiteChoice.centre && datesSelect.value === websiteChoice.label;
       const selected = datesSelect.selectedOptions[0];
       const catalogueField = document.getElementById('catalogueSessionId');
       catalogueField.value = selected?.dataset.catalogueId || '';
       catalogueField.disabled = !catalogueField.value;
       const fees = {{ ssiap_fees|default({})|tojson }};
       const formula = active ? websiteChoice.formula : (formation.value === 'SSIAP' ? selected?.dataset.formula : '');
-      const sessionId = active ? websiteChoice.id : (formula ? selected?.dataset.catalogueId : '');
+      const examField = document.getElementById('websiteVtcExamId');
+      examField.value = active && formation.value === 'VTC' ? websiteChoice.id : '';
+      examField.disabled = !examField.value;
+      const sessionId = active && ['SSIAP', 'SSIAP3'].includes(formation.value) ? websiteChoice.id : (formula ? selected?.dataset.catalogueId : '');
       document.getElementById('ssiapFeeDisplay').textContent = level3 ? {{ ssiap3.price|tojson }}
         : (active ? websiteChoice.fee_label : fees[formula] || '1 230 € TTC');
       const idField = document.getElementById('websiteSessionId');
@@ -1094,7 +1097,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     function sessionRows(code, centre) {
       const rows = sessions[centre]?.[code] || [];
-      if (websiteChoice && code === websiteChoice.formation && centre === 'cote_azur') {
+      if (websiteChoice && code === websiteChoice.formation && centre === websiteChoice.centre) {
         return [websiteChoice, ...rows.filter(row => row.label !== websiteChoice.label &&
           !(websiteChoice.catalogue_id && row.catalogue_id === websiteChoice.catalogue_id && row.formula === websiteChoice.formula))];
       }
@@ -1291,7 +1294,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         option.hidden = !offered;
         radio.disabled = !offered;
         radio.required = offered && !single;
-        radio.checked = offered && single;
+        radio.checked = offered && (single || (websiteChoice?.formation === code && radio.value === websiteChoice.centre));
         option.querySelector('button').setAttribute('aria-pressed', String(radio.checked));
         if (!offered) return;
         const count = sessionRows(code, radio.value).length;
@@ -1343,7 +1346,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       }
 
       const rows = sessionRows(f, f === 'DESP_VAE' ? 'cote_azur' : centre);
-      const websiteSelected = websiteChoice && f === websiteChoice.formation && centre === 'cote_azur';
+      const websiteSelected = websiteChoice && f === websiteChoice.formation && centre === websiteChoice.centre;
       if (centre && getAllowedCentresForFormation(f).length > 1) {
         centreSwitchNote.textContent = centre === 'paris'
           ? 'Comparer avec la Côte d’Azur' : 'Comparer avec Paris';
