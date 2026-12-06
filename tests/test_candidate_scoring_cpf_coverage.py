@@ -8,6 +8,7 @@ from candidate_scoring import calculate_candidate_integration_score
 
 
 BASE_CONTACT = {
+    "dates_formation": "2026-09-01",
     "formation": "A3P", "cpf": "OUI", "financement_ft": "OUI",
     "carte_pro": "NON",
 }
@@ -249,8 +250,8 @@ assert.doesNotMatch(card.innerHTML,/CPF<b>0/);
     script += "\nrenderIntegrationScore({integration_score:" + json.dumps(desp) + "});\n" + r"""
 assert.match(card.innerHTML,/Paiement personnel intégral/);
 assert.match(card.innerHTML,/80 \/ 80/);
-assert.match(card.innerHTML,/Montant prévu<b>4300/);
-assert.match(personalDescription.textContent,/totalité de la formation \(4300\)/);
+assert.match(card.innerHTML,/Montant prévu<b>4350/);
+assert.match(personalDescription.textContent,/totalité de la formation \(4350\)/);
 assert.doesNotMatch(card.innerHTML,/montant que le candidat peut financer|Reste après CPF|\+38 points/);
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

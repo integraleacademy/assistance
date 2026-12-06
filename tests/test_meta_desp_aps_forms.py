@@ -133,7 +133,7 @@ def test_actual_french_zapier_shape_fills_phone_name_and_personal_funding(tmp_pa
     assert score["financial_breakdown"][0]["points"] == 80
     assert score["cpf_amount_eur"] is None
     context = application._build_candidate_ai_context(contact, data, score)
-    assert "totalité des 4 300 €" in context["authoritative_facts"]["financing"]["fact"]
+    assert "totalité des 4 350 €" in context["authoritative_facts"]["financing"]["fact"]
     for field in ("desp_type", "lieu", "cpf", "cpf_montant", "financement_ft", "dates_formation"):
         assert not contact.get(field), field
     assert data["crm_meta_lead_submissions"][0]["raw_payload"] == payload
@@ -187,7 +187,7 @@ def test_only_primary_desp_personal_plan_covers_the_entire_price(form_id):
         application._meta_apply_contact_answers(contact, mapped, rows, fields=fields)
         score = application.calculate_candidate_integration_score(contact)
         assert (score["funding_solution_status"] == "full_personal_payment_planned") is full
-        assert score["training_price_eur"] == 3800
+        assert score["training_price_eur"] == 3850
         assert score["financial_breakdown"][0]["points"] == (80 if full else 0)
 
 

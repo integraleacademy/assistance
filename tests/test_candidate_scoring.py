@@ -22,6 +22,7 @@ TRAINING_CASES = (
 
 def financial_contact(formation="A3P", cpf_amount="4200", **updates):
     value = {
+        "dates_formation": "2026-09-01",
         "formation": formation,
         "cpf": "OUI",
         "cpf_montant": cpf_amount,

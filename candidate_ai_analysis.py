@@ -515,7 +515,7 @@ def _project_meta_context(contact):
             ("formation officielle", "agent de protection physique"),
             ("cours", "examen", "francais"),
             ("9 semaines", "presentiel", "puget"),
-            ("pris connaissance", "tarif", "4 200"),
+            ("pris connaissance", "tarif"),
         )
         return any(all(term in normalized for term in signature)
                    for signature in excluded_signatures)

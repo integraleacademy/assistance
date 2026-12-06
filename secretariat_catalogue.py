@@ -1,6 +1,7 @@
 """Informations du catalogue utilisables pendant un appel au secrétariat."""
 
 import calendar
+import datetime
 import re
 import unicodedata
 
@@ -76,6 +77,80 @@ SESSION_FEES = {
     "DESP_INIT": {2026: 4300, 2027: 4350},
     "DESP_VAE": {2026: 3800, 2027: 3850},
 }
+
+_FRENCH_MONTH_NUMBERS = {
+    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4,
+    "mai": 5, "juin": 6, "juillet": 7, "aout": 8,
+    "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
+}
+
+
+def _session_date_range(label):
+    """Extract the training range from the French label used by the admin."""
+    normalized = (
+        unicodedata.normalize("NFKD", str(label or ""))
+        .encode("ascii", "ignore")
+        .decode()
+        .lower()
+    )
+    start = re.match(
+        r"^\s*(?:du\s+)?(?P<day>\d{1,2})(?:er)?"
+        r"(?:\s+(?P<month>[a-z]+))?(?:\s+(?P<year>\d{4}))?\s+au\s+",
+        normalized,
+    )
+    if not start:
+        return None, None
+
+    start_day = int(start.group("day"))
+    month_name = start.group("month")
+    start_year = start.group("year")
+    remainder = normalized[start.end():]
+    end = re.match(
+        r"(?P<day>\d{1,2})(?:er)?\s+(?P<month>[a-z]+)"
+        r"(?:\s+(?P<year>\d{4}))?",
+        remainder,
+    )
+    if not end:
+        return None, None
+    if not month_name and end:
+        month_name = end.group("month")
+    start_month = _FRENCH_MONTH_NUMBERS.get(month_name or "")
+    end_month = _FRENCH_MONTH_NUMBERS.get(end.group("month") or "")
+    end_year = end.group("year")
+    if not start_year:
+        start_year = end_year
+        if start_year and start_month and end_month and start_month > end_month:
+            start_year = str(int(start_year) - 1)
+    if not end_year:
+        end_year = start_year
+        if end_year and start_month and end_month and end_month < start_month:
+            end_year = str(int(end_year) + 1)
+    if not start_month or not end_month or not start_year or not end_year:
+        return None, None
+    try:
+        return (
+            datetime.date(int(start_year), start_month, start_day),
+            datetime.date(int(end_year), end_month, int(end.group("day"))),
+        )
+    except ValueError:
+        return None, None
+
+
+def _session_start_date(label):
+    """Extract a session's first day from the French label used by the admin."""
+    return _session_date_range(label)[0]
+
+
+def _session_fee_year(label):
+    label = str(label or "")
+    # A desk selection may prefix the period with a centre or a weekday.
+    period = re.split(r"\b(?=du\s+\d)", label, maxsplit=1, flags=re.I)[-1]
+    start = _session_start_date(period)
+    if start:
+        return start.year
+    year = re.search(r"\b(20\d{2})\b", label)
+    return int(year[1]) if year else PUBLIC_FEE_YEAR
+
 
 # Le portail d’admission annonce la campagne 2027. Le jour de convocation
 # dépend de la promotion, le mois de rentrée reste un souhait dans le CRM.

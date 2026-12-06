@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 import unicodedata
 
-from secretariat_catalogue import is_ssiap3
+from secretariat_catalogue import PUBLIC_FEE_YEAR, SESSION_FEES, SST_FEES, _session_fee_year, is_ssiap3
 
 CANDIDATE_SCORING_VERSION = 10
 FINANCIAL_WEIGHT = 80
@@ -45,16 +45,25 @@ CNAPS_PROGRESS_LABELS = {
     "refused": "Demande CNAPS refusée",
 }
 
-# Source de vérité des tarifs utilisés par le score (en centimes).
-TRAINING_PRICES_CENTS = {
-    "APS": 165_000,
-    "VTC": 150_000,
-    "DESP_INITIAL": 430_000,
-    "DESP_VAE": 380_000,
-    "A3P": 420_000,
-    "SSIAP_1": 123_000,
-    "SSIAP_3": 390_000,
+CRM_FEE_GRIDS = {
+    year: {"APS": SESSION_FEES["APS"][year], "A3P": SESSION_FEES["A3P"][year],
+           "DESP_INITIAL": SESSION_FEES["DESP_INIT"][year], "DESP_VAE": SESSION_FEES["DESP_VAE"][year],
+           "VTC": 1500, "SSIAP_1": SST_FEES["avec"], "SSIAP_1_SEUL": SST_FEES["sans"], "SSIAP_3": 3900}
+    for year in SESSION_FEES["APS"]
 }
+TRAINING_PRICES_CENTS = {code: euros * 100 for code, euros in CRM_FEE_GRIDS[PUBLIC_FEE_YEAR].items()}
+
+
+def contact_catalogue_fee(contact):
+    code = resolve_training_code(contact)
+    if code == "SSIAP_1" and contact.get("ssiap_formule") == "ssiap-1":
+        code = "SSIAP_1_SEUL"
+    start = contact.get("dates_formation") or contact.get("formation_session_label") or ""
+    if not re.search(r"\b20\d{2}\b", str(start)) and (contact.get("converted_at") or contact.get("statut") == "Converti"):
+        start = contact.get("converted_at") or contact.get("created_at")
+    year = _session_fee_year(start)
+    grid = CRM_FEE_GRIDS.get(min(PUBLIC_FEE_YEAR, max(2026, year)))
+    return grid.get(code)
 
 
 def _boolean(value):
@@ -136,6 +145,8 @@ def resolve_training_code(contact):
     raw = str(contact.get("formation_code") or contact.get("formation") or "")
     normalized = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().upper()
     normalized = re.sub(r"[^A-Z0-9]+", "_", normalized).strip("_")
+    if normalized == "VAE":
+        return "DESP_VAE"
     if "DESP" in normalized or "DIRIGEANT" in normalized:
         kind = str(contact.get("desp_type") or "").upper()
         return "DESP_VAE" if "VAE" in normalized or kind == "VAE" else "DESP_INITIAL"
@@ -193,7 +204,11 @@ def calculate_financial_readiness_score(contact):
     # again.
     ft_status = None if wants_ft is False else stored_ft_status
     code = resolve_training_code(contact)
-    price_cents = TRAINING_PRICES_CENTS.get(code)
+    catalogue_fee = contact_catalogue_fee(contact)
+    price_cents = None if catalogue_fee is None else catalogue_fee * 100
+    agreed = str(contact["prix_vente"]).strip() if contact.get("prix_vente") is not None else ""
+    if price_cents is not None and re.fullmatch(r"\d+(?:[.,]\d{1,2})?", agreed.replace(" ", "")):
+        price_cents = _amount_cents(agreed)
     warnings, blockers, actions = [], [], []
     source = contact.get("meta_source")
     # Le plan de financement principal du DESP porte sur l'intégralité du tarif.
@@ -277,6 +292,15 @@ def calculate_financial_readiness_score(contact):
                 "unsecured_amount_eur": None, "financial_data_confidence_percent": 0,
                 "breakdown": [], "blockers": blockers, "warnings": _unique(warnings),
                 "next_actions": _unique(actions)}
+
+    if price_cents == 0:
+        return {"version": CANDIDATE_SCORING_VERSION, "score": 100, "max_score": 100,
+                "score_complete": True, "training_code": code, "training_price_eur": 0,
+                "operational_status": "ready", "cpf_consulted": cpf, "cpf_amount_known": cpf_amount_known,
+                "cpf_amount_eur": _euros(declared_cents) if exact_known and cpf_amount_known else None,
+                "remaining_to_finance_eur": 0, "unsecured_amount_eur": 0, "personal_remainder_applicable": False,
+                "personal_remainder_status": "not_applicable", "funding_solution_status": "no_payment_required",
+                "financial_data_confidence_percent": 100, "breakdown": [], "blockers": [], "warnings": [], "next_actions": []}
 
     useful_min_cents = min(useful_min_cents, price_cents)
     useful_max_for_display = min(

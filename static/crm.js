@@ -4,18 +4,28 @@ const CALENDLY_AVAILABILITY_WINDOW_DAYS=7;
 const calendlyBookingsInFlight=new Set();
 const CALENDLY_APPOINTMENT_PAST_DELAY_MS=2*60*60*1000;
 const CALENDLY_COMPLETED_RESPONSE_STATUSES=new Set(['answered','no_answer']);
-const CRM_SALE_PRICES=Object.freeze({APS:1650,A3P:4200,VTC:1500,DESP_INITIAL:4300,DESP_VAE:3800,SSIAP_1:1230,SSIAP_3:3900});
+const CRM_SALE_PRICES=()=>C.fee_grids;
+function crmSessionFeeYear(dates=''){
+ const label=String(dates||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const years=label.match(/\b20\d{2}\b/g)||[];
+ if(!years.length)return C.fee_year;
+ const months=['janvier','fevrier','mars','avril','mai','juin','juillet','aout','septembre','octobre','novembre','decembre'];
+ const range=label.match(/(?:^|\bdu\s+)\d{1,2}(?:er)?\s+([a-z]+)\s+au\s+\d{1,2}(?:er)?\s+([a-z]+)/);
+ const crossesYear=years.length===1&&range&&months.includes(range[2])&&months.indexOf(range[1])>months.indexOf(range[2]);
+ return Math.max(2026, Math.min(C.fee_year, Number(years[0])-(crossesYear?1:0)));
+}
 function isSsiap3(label){
  return /\bSSIAP[\s_-]*(?:3|III|TROIS)\b/i.test(label)||/chef de service de s[ée]curit[ée] incendie/i.test(label);
 }
-function crmSalePriceFor(formation,despType=''){
+function crmSalePriceFor(formation,despType='',dates='',formula=''){
+ const prices=CRM_SALE_PRICES()[crmSessionFeeYear(dates)];
  const normalized=String(formation||'').trim().toUpperCase();
- if(normalized==='DESP')return CRM_SALE_PRICES[String(despType||'').trim().toUpperCase()==='VAE'?'DESP_VAE':'DESP_INITIAL'];
- if(['VAE','VAE DESP','DESP VAE'].includes(normalized))return CRM_SALE_PRICES.DESP_VAE;
- if(normalized==='VTC'||normalized==='CHAUFFEUR VTC')return CRM_SALE_PRICES.VTC;
- if(isSsiap3(normalized))return CRM_SALE_PRICES.SSIAP_3;
- if(normalized.startsWith('SSIAP'))return CRM_SALE_PRICES.SSIAP_1;
- return CRM_SALE_PRICES[normalized]||null;
+ if(normalized==='DESP')return prices[String(despType||'').trim().toUpperCase()==='VAE'?'DESP_VAE':'DESP_INITIAL'];
+ if(['VAE','VAE DESP','DESP VAE'].includes(normalized))return prices.DESP_VAE;
+ if(normalized==='VTC'||normalized==='CHAUFFEUR VTC')return prices.VTC;
+ if(isSsiap3(normalized))return prices.SSIAP_3;
+ if(normalized.startsWith('SSIAP'))return formula==='ssiap-1'?prices.SSIAP_1_SEUL:prices.SSIAP_1;
+ return prices[normalized]??null;
 }
 const calendlyAppointmentCutoff=appointment=>new Date(appointment?.start_time||0).getTime()+CALENDLY_APPOINTMENT_PAST_DELAY_MS;
 const calendlyAppointmentHasResult=appointment=>CALENDLY_COMPLETED_RESPONSE_STATUSES.has(appointment?.response_status);
@@ -1781,7 +1791,7 @@ function bindContact(c,initialTab='contactInfoTab'){
 	  const conditional=()=>{
 	   const yes=name=>form.querySelector(`[name=${name}]:checked`)?.value==='OUI',hasCpfValue=Boolean(String(form.elements.cpf_montant?.value||form.elements.cpf_palier?.value||c.cpf_montant||c.cpf_palier||'').trim()),cpfRoute=yes('cpf')||hasCpfValue,ftStatus=String(form.elements.statut_demande_financement_ft?.value||''),ftRelevant=yes('financement_ft'),ftAccepted=ftRelevant&&ftStatus==='acceptee';
 	   document.querySelectorAll('[data-show=cpf-yes]').forEach(x=>x.classList.toggle('hidden',!cpfRoute));document.querySelectorAll('[data-show=cpf-route]').forEach(x=>x.classList.toggle('hidden',!cpfRoute));document.querySelectorAll('[data-show=identity-created]').forEach(x=>x.classList.toggle('hidden',!yes('identite_creation')));document.querySelectorAll('[data-show=ft-yes]').forEach(x=>x.classList.toggle('hidden',!ftRelevant));document.querySelectorAll('[data-show=ft-relevant]').forEach(x=>x.classList.toggle('hidden',!ftRelevant));document.querySelectorAll('[data-show=ft-accepted]').forEach(x=>x.classList.toggle('hidden',!ftAccepted));document.querySelectorAll('[data-show=ft-file-send]').forEach(x=>x.classList.toggle('hidden',!ftRelevant||!isFranceTravailFundingFileEligible(form.formation.value,form.desp_type?.value)));
-	   const cpfAmount=Number(String(form.elements.cpf_montant?.value||'').replace(',','.')),trainingPrice=crmSalePriceFor(form.formation.value,form.desp_type?.value),cpfCoversTraining=yes('cpf')&&Number.isFinite(cpfAmount)&&trainingPrice!==null&&cpfAmount>=trainingPrice;document.querySelector('[data-show=personal-financing]')?.classList.toggle('hidden',cpfCoversTraining);const remainder=c.integration_score||{},showRemainder=!cpfCoversTraining&&remainder.personal_remainder_applicable===true,amount=Number(remainder.personal_remainder_amount_eur),remainderField=document.querySelector('[data-show=personal-remainder]'),remainderLabel=document.querySelector('#personalRemainderLabel');if(remainderField)remainderField.classList.toggle('hidden',!showRemainder);if(remainderLabel&&showRemainder&&Number.isFinite(amount)&&amount>=0)remainderLabel.textContent=`Le candidat financera-t-il personnellement le reste à charge exact de ${new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2}).format(amount)} € ?`;
+	   const cpfAmount=Number(String(form.elements.cpf_montant?.value||'').replace(',','.')),trainingPrice=form.prix_vente?.value?.trim()?Number(form.prix_vente.value.replace(',','.')):crmSalePriceFor(form.formation.value,form.desp_type?.value,form.dates_formation?.value,c.ssiap_formule),cpfCoversTraining=yes('cpf')&&Number.isFinite(cpfAmount)&&trainingPrice!==null&&cpfAmount>=trainingPrice;document.querySelector('[data-show=personal-financing]')?.classList.toggle('hidden',cpfCoversTraining);const remainder=c.integration_score||{},showRemainder=!cpfCoversTraining&&remainder.personal_remainder_applicable===true,amount=Number(remainder.personal_remainder_amount_eur),remainderField=document.querySelector('[data-show=personal-remainder]'),remainderLabel=document.querySelector('#personalRemainderLabel');if(remainderField)remainderField.classList.toggle('hidden',!showRemainder);if(remainderLabel&&showRemainder&&Number.isFinite(amount)&&amount>=0)remainderLabel.textContent=`Le candidat financera-t-il personnellement le reste à charge exact de ${new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2}).format(amount)} € ?`;
        form.querySelectorAll('.meta-funding-answer').forEach(note=>{
         note.hidden=c.meta_source?.formation!==form.formation.value;
        });
@@ -1797,12 +1807,14 @@ function bindContact(c,initialTab='contactInfoTab'){
   if(headerPhoneInput)headerPhoneInput.addEventListener('blur',()=>{headerPhoneInput.value=formatContactPhone(headerPhoneInput.value)});
   form.addEventListener('input',autofillCnapsUsername);
   headerContactEditor?.addEventListener('input',autofillCnapsUsername);
-  const handleContactInput=e=>{if(e.target.matches('[data-whatsapp-contact]'))return;const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}if(['formation','desp_type'].includes(e.target.name)){
-   c.formation=form.formation.value;c.desp_type=form.desp_type.value;
-   const defaultPrice=crmSalePriceFor(c.formation,c.desp_type);
-   if(defaultPrice!==null&&form.prix_vente)form.prix_vente.value=String(defaultPrice);
-  }
+  const handleContactInput=e=>{if(e.target.matches('[data-whatsapp-contact]'))return;const saveRevision=++contactSaveRevision;conditional();if(e.target.name==='carte_pro'){c.carte_pro=form.carte_pro.value;if(c.carte_pro==='NON'&&regulatorySection?.open)loadReglementaireOnce()}const previousDefault=crmSalePriceFor(c.formation,c.desp_type,c.dates_formation,c.ssiap_formule);
+  if(['formation','desp_type'].includes(e.target.name)){c.formation=form.formation.value;c.desp_type=form.desp_type.value;}
   updateContactSessionFields(form,c,e.target.name);
+  if(['formation','desp_type','dates_formation'].includes(e.target.name)&&form.prix_vente&&!c.converted_at&&c.statut!=='Converti'){
+   const nextDefault=crmSalePriceFor(c.formation,c.desp_type,form.dates_formation?.value,c.ssiap_formule);
+   const entered=form.prix_vente.value.trim();
+   if(nextDefault!==null&&(!entered||Number(entered.replace(',','.'))===previousDefault))form.prix_vente.value=String(nextDefault);
+  }
   if(['lieu','dates_formation'].includes(e.target.name))c.lieu=form.lieu.value;
   saveState.textContent='Enregistrement…';clearTimeout(timer);timer=setTimeout(async()=>{try{const previousSecondary=c.statut_secondaire||'',payload=contactFormPayload(form);if(payload.statut_demande_financement_ft===String(c.statut_demande_financement_ft||''))delete payload.statut_demande_financement_ft;const updated=await api(`/api/crm/contacts/${c.id}`,{method:'PATCH',body:JSON.stringify(payload)});if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;Object.assign(c,updated);mergeContactInStore(c.id,updated);renderSavedCnapsCardValidity();renderActivityFeed();if((c.statut_secondaire||'')!==previousSecondary){showContact(c.id);toast('Deuxième timeline mise à jour automatiquement');return}form.prenom.value=c.prenom;form.nom.value=c.nom;form.telephone.value=formatContactPhone(c.telephone);form.mail.value=c.mail;document.querySelector('.contact-head>.avatar').textContent=initials(c);document.querySelector('.contact-header-title').textContent=`Fiche de ${displayName(c)}`;const journeyLabel=document.querySelector('.contact-journey-label');journeyLabel.textContent=contactJourney(c);journeyLabel.className=`contact-journey-label ${contactFormationTone(c)}`;window.CRMDocumentTitle.applyContact(c,C.section,C.page_label);saveState.textContent='✓ Enregistré';renderIntegrationScore(c);const savedRemainder=form.querySelector('[name=reste_a_charge_perso]:checked');if(!c.reste_a_charge_perso&&savedRemainder)savedRemainder.checked=false;conditional();if(['cpf','financement_ft','statut_demande_financement_ft'].includes(e.target.name))refreshFundingBadges(c);if(['mail','telephone'].includes(e.target.name))scheduleContactIntegrations(c)}catch(e){if(!contactSaveIsCurrent(saveRevision,contactSaveRevision))return;saveState.textContent='Erreur';toast(e.message,true)}},550)};
   form.oninput=handleContactInput;

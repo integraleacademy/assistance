@@ -16,6 +16,7 @@ import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
     BTS_ADMISSIONS, BTS_CHECKS, BTS_COURSES, BTS_INTAKES, DESK_ADMISSION, DESK_INTRODUCTIONS, PROFESSIONAL_COURSES,
     FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_cutoff, residence_permit_help,
+    _session_date_range, _session_start_date, _session_fee_year,
     PUBLIC_CATALOGUE, PUBLIC_FEE_YEAR, A3P_LODGING_FEES, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP2_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
 )
 import crm_public_sessions
@@ -53,7 +54,7 @@ from datetime import date as _date
 import requests
 from openai import OpenAI
 from candidate_scoring import (
-    TRAINING_PRICES_CENTS,
+    TRAINING_PRICES_CENTS, CRM_FEE_GRIDS, contact_catalogue_fee,
     calculate_candidate_integration_score,
     normalize_cpf_amount,
 )
@@ -404,17 +405,6 @@ def _parse_dates_range(dates_txt: str):
 
 def _eur_display(amount: int) -> str:
     return f"{amount:,.0f} € TTC".replace(",", " ")
-
-
-def _session_fee_year(label):
-    label = str(label or "")
-    # A desk selection may prefix the period with a centre or a weekday.
-    period = re.split(r"\b(?=du\s+\d)", label, maxsplit=1, flags=re.I)[-1]
-    start = _session_start_date(period)
-    if start:
-        return start.year
-    year = re.search(r"\b(20\d{2})\b", label)
-    return int(year[1]) if year else PUBLIC_FEE_YEAR
 
 
 def _a3p_lodging_fee(dates):
@@ -909,69 +899,6 @@ def get_stored_formation_sessions(data_store=None):
     return copy.deepcopy(DEFAULT_FORMATION_SESSIONS)
 
 
-_FRENCH_MONTH_NUMBERS = {
-    "janvier": 1, "fevrier": 2, "mars": 3, "avril": 4,
-    "mai": 5, "juin": 6, "juillet": 7, "aout": 8,
-    "septembre": 9, "octobre": 10, "novembre": 11, "decembre": 12,
-}
-
-
-def _session_date_range(label):
-    """Extract the training range from the French label used by the admin."""
-    normalized = (
-        unicodedata.normalize("NFKD", str(label or ""))
-        .encode("ascii", "ignore")
-        .decode()
-        .lower()
-    )
-    start = re.match(
-        r"^\s*(?:du\s+)?(?P<day>\d{1,2})(?:er)?"
-        r"(?:\s+(?P<month>[a-z]+))?(?:\s+(?P<year>\d{4}))?\s+au\s+",
-        normalized,
-    )
-    if not start:
-        return None, None
-
-    start_day = int(start.group("day"))
-    month_name = start.group("month")
-    start_year = start.group("year")
-    remainder = normalized[start.end():]
-    end = re.match(
-        r"(?P<day>\d{1,2})(?:er)?\s+(?P<month>[a-z]+)"
-        r"(?:\s+(?P<year>\d{4}))?",
-        remainder,
-    )
-    if not end:
-        return None, None
-    if not month_name and end:
-        month_name = end.group("month")
-    start_month = _FRENCH_MONTH_NUMBERS.get(month_name or "")
-    end_month = _FRENCH_MONTH_NUMBERS.get(end.group("month") or "")
-    end_year = end.group("year")
-    if not start_year:
-        start_year = end_year
-        if start_year and start_month and end_month and start_month > end_month:
-            start_year = str(int(start_year) - 1)
-    if not end_year:
-        end_year = start_year
-        if end_year and start_month and end_month and end_month < start_month:
-            end_year = str(int(end_year) + 1)
-    if not start_month or not end_month or not start_year or not end_year:
-        return None, None
-    try:
-        return (
-            datetime.date(int(start_year), start_month, start_day),
-            datetime.date(int(end_year), end_month, int(end.group("day"))),
-        )
-    except ValueError:
-        return None, None
-
-
-def _session_start_date(label):
-    """Extract a session's first day from the French label used by the admin."""
-    return _session_date_range(label)[0]
-
-
 def get_upcoming_formation_sessions(data_store=None, today=None, *, include_internal=False):
     """Return form sessions whose start date has not passed yet."""
     today = today or datetime.datetime.now(
@@ -1156,6 +1083,7 @@ USERS = {
 
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.jinja_env.globals.update(crm_fee_grids=CRM_FEE_GRIDS, crm_fee_year=PUBLIC_FEE_YEAR)
 app.config["CRM_USE_PUBLIC_CALENDAR"] = bool(os.getenv("RENDER_SERVICE_ID"))
 from datetime import timedelta
 
@@ -10743,7 +10671,7 @@ def _meta_question_excluded_from_scoring(question):
         ("formation officielle", "agent de protection physique"),
         ("cours", "examen", "francais"),
         ("9 semaines", "presentiel", "puget"),
-        ("pris connaissance", "tarif", "4 200"),
+        ("pris connaissance", "tarif"),
     )
     return any(
         all(term in normalized for term in signature)
@@ -18599,30 +18527,9 @@ def crm_calendly_webhook():
     })
 
 
-CRM_DEFAULT_SALE_PRICES = {
-    "APS": 1650,
-    "A3P": 4200,
-    "SSIAP 1": 1230,
-    "SSIAP 3": PLAN_TARIFS["SSIAP3"],
-    "CHAUFFEUR VTC": 1500,
-    "DESP_INITIAL": 4300,
-    "DESP_VAE": 3800,
-}
-
-
 def _crm_default_sale_price(contact):
-    formation = str(contact.get("formation") or "").strip().upper()
-    if formation in {"VAE", "VAE DESP", "DESP VAE"}:
-        formation = "DESP_VAE"
-    elif formation == "DESP":
-        formation = f"DESP_{str(contact.get('desp_type') or 'INITIAL').strip().upper()}"
-    elif formation == "VTC":
-        formation = "CHAUFFEUR VTC"
-    elif is_ssiap3(formation):
-        formation = "SSIAP 3"
-    elif formation.startswith("SSIAP"):
-        formation = "SSIAP 1"
-    return CRM_DEFAULT_SALE_PRICES.get(formation, "")
+    fee = contact_catalogue_fee(contact)
+    return fee if fee is not None else ""
 
 
 def _crm_workspace_backfill(contact):
@@ -18645,16 +18552,16 @@ def _crm_workspace_backfill(contact):
         if key not in contact:
             contact[key] = value
             changed = True
-    current_sale_price = str(contact.get("prix_vente") or "").strip()
+    current_sale_price = str(contact.get("prix_vente") if contact.get("prix_vente") is not None else "").strip()
     legacy_default_price = (
-        (default_sale_price == CRM_DEFAULT_SALE_PRICES["SSIAP 1"]
+        (default_sale_price == SST_FEES["avec"]
          and current_sale_price in {
-             "980", "980.0", "980.00", "1200", "1200.0", "1200.00",
+             "1200", "1200.0", "1200.00",
          })
-        or (default_sale_price == CRM_DEFAULT_SALE_PRICES["CHAUFFEUR VTC"]
+        or (default_sale_price == PLAN_TARIFS["VTC"]
             and current_sale_price in {"1600", "1600.0", "1600.00"})
     )
-    if default_sale_price and (not current_sale_price or legacy_default_price):
+    if default_sale_price and (not current_sale_price or (legacy_default_price and not (contact.get("converted_at") or contact.get("statut") == "Converti"))):
         contact["prix_vente"] = default_sale_price
         changed = True
     if contact.get("statut") == "Converti" and not contact.get("converted_at"):
@@ -20166,17 +20073,19 @@ def _crm_patch_contact_locked(data, contact, contact_id):
     old_training = (
         str(contact.get("formation") or ""),
         str(contact.get("desp_type") or ""),
+        str(contact.get("dates_formation") or ""),
     )
     old_default_sale_price = str(_crm_default_sale_price(contact) or "")
     old_sale_price = str(contact.get("prix_vente") or "").strip()
     for key, value in payload.items():
         if key in allowed:
-            contact[key] = str(value or "")
+            contact[key] = str(value) if key == "prix_vente" and value is not None else str(value or "")
     new_training = (
         str(contact.get("formation") or ""),
         str(contact.get("desp_type") or ""),
+        str(contact.get("dates_formation") or ""),
     )
-    if new_training != old_training:
+    if new_training != old_training and not (contact.get("converted_at") or contact.get("statut") == "Converti"):
         new_default_sale_price = _crm_default_sale_price(contact)
         submitted_sale_price = str(
             payload.get("prix_vente", old_sale_price) or ""

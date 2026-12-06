@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 
 import pytest
@@ -25,13 +26,13 @@ def crm_client(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("contact", "expected"), [
-    ({"formation": "APS"}, 1650),
-    ({"formation": "A3P"}, 4200),
+    ({"formation": "APS"}, 1700),
+    ({"formation": "A3P"}, 4250),
     ({"formation": "Chauffeur VTC"}, 1500),
     ({"formation": "VTC"}, 1500),
-    ({"formation": "DESP", "desp_type": "INITIAL"}, 4300),
-    ({"formation": "DESP", "desp_type": "VAE"}, 3800),
-    ({"formation": "VAE"}, 3800),
+    ({"formation": "DESP", "desp_type": "INITIAL"}, 4350),
+    ({"formation": "DESP", "desp_type": "VAE"}, 3850),
+    ({"formation": "VAE"}, 3850),
     ({"formation": "SSIAP 1"}, 1230),
 ])
 def test_requested_sale_prices_are_used_by_the_backend(contact, expected):
@@ -42,10 +43,14 @@ def test_ssiap_price_is_consistent_and_legacy_defaults_are_migrated():
     score = calculate_candidate_integration_score({"formation": "SSIAP 1"})
     assert score["training_price_eur"] == 1230
 
-    for legacy_price in ("980", "1200"):
+    for legacy_price in ("1200",):
         contact = {"formation": "SSIAP 1", "prix_vente": legacy_price}
         assert application._crm_workspace_backfill(contact) is True
         assert contact["prix_vente"] == 1230
+
+    without_sst = {"formation": "SSIAP 1", "prix_vente": "980", "ssiap_formule": "ssiap-1"}
+    application._crm_workspace_backfill(without_sst)
+    assert without_sst["prix_vente"] == "980"
 
     custom = {"formation": "SSIAP 1", "prix_vente": "1100"}
     application._crm_workspace_backfill(custom)
@@ -79,7 +84,7 @@ def test_training_changes_refresh_the_default_sale_price_without_overwriting_cus
     contact = client.post(
         "/api/crm/contacts", json={"prenom": "Lina", "formation": "APS"}
     ).get_json()
-    assert contact["prix_vente"] == 1650
+    assert contact["prix_vente"] == 1700
 
     vtc = client.patch(
         f"/api/crm/contacts/{contact['id']}",
@@ -105,11 +110,13 @@ def test_requested_sale_prices_are_used_by_the_contact_form():
             "const calendlyAppointmentCutoff"
         )
     ]
-    script = helper + r"""
+    config = {"fee_grids": application.CRM_FEE_GRIDS, "fee_year": application.PUBLIC_FEE_YEAR}
+    script = "const C=" + json.dumps(config) + ";\n" + helper + r"""
+if(crmSalePriceFor('A3P','','Du 9 décembre au 15 janvier 2027')!==4200)throw new Error('Session à cheval');
 const cases=[
- ['APS','',1650],['A3P','',4200],['Chauffeur VTC','',1500],
- ['VTC','',1500],['DESP','INITIAL',4300],['DESP','VAE',3800],
- ['VAE','',3800],['SSIAP 1','',1230]
+ ['APS','',1700],['A3P','',4250],['Chauffeur VTC','',1500],
+ ['VTC','',1500],['DESP','INITIAL',4350],['DESP','VAE',3850],
+ ['VAE','',3850],['SSIAP 1','',1230]
 ];
 for(const [formation,despType,expected] of cases){
  const actual=crmSalePriceFor(formation,despType);
@@ -126,7 +133,7 @@ console.log('CRM sale prices: OK');
     )
 
     assert "CRM sale prices: OK" in completed.stdout
-    assert "form.prix_vente.value=String(defaultPrice)" in javascript
+    assert "form.prix_vente.value=String(nextDefault)" in javascript
 
 
 def test_contact_identity_is_edited_in_the_header_without_a_duplicate_block():
@@ -320,3 +327,15 @@ const api=()=>new Promise(resolve=>pending.push(resolve));
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+
+
+def test_session_year_and_agreed_price_drive_crm_and_financing():
+    for label, amount in [("Du 9 décembre au 15 janvier 2027", 4200), ("2027-01-19", 4250)]:
+        contact = {"formation": "A3P", "dates_formation": label}
+        assert application._crm_default_sale_price(contact) == amount
+        assert calculate_candidate_integration_score(contact)["training_price_eur"] == amount
+    for agreed in (4000, 0):
+        contact = {"formation": "A3P", "dates_formation": "2027-01-19", "prix_vente": agreed}
+        application._crm_workspace_backfill(contact)
+        assert contact["prix_vente"] == agreed
+        assert calculate_candidate_integration_score(contact)["training_price_eur"] == agreed
