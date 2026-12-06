@@ -65,6 +65,8 @@ def residence_permit_help(today):
             "Si vous relevez d’un régime particulier, par exemple comme membre de famille d’un citoyen européen, le conseiller vérifiera les pièces applicables avec vous.")
 
 
+PUBLIC_FEE_YEAR = 2027
+A3P_LODGING_FEES = {2026: 300, 2027: 350}
 SST_FEES = {"avec": 1230, "sans": 980}
 
 # Tarifs des sessions par année de début, y compris celles à cheval sur deux ans.

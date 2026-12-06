@@ -16,7 +16,7 @@ import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
     BTS_ADMISSIONS, BTS_CHECKS, BTS_COURSES, BTS_INTAKES, DESK_ADMISSION, DESK_INTRODUCTIONS, PROFESSIONAL_COURSES,
     FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_cutoff, residence_permit_help,
-    PUBLIC_CATALOGUE, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP2_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
+    PUBLIC_CATALOGUE, PUBLIC_FEE_YEAR, A3P_LODGING_FEES, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP2_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
 )
 import crm_public_sessions
 import crm_managed_sessions
@@ -406,7 +406,22 @@ def _eur_display(amount: int) -> str:
     return f"{amount:,.0f} € TTC".replace(",", " ")
 
 
-def get_formation_tarif(formation_code: str, formation_details=None) -> int:
+def _session_fee_year(label):
+    label = str(label or "")
+    # A desk selection may prefix the period with a centre or a weekday.
+    period = re.split(r"\b(?=du\s+\d)", label, maxsplit=1, flags=re.I)[-1]
+    start = _session_start_date(period)
+    if start:
+        return start.year
+    year = re.search(r"\b(20\d{2})\b", label)
+    return int(year[1]) if year else PUBLIC_FEE_YEAR
+
+
+def _a3p_lodging_fee(dates):
+    return A3P_LODGING_FEES.get(_session_fee_year(dates), A3P_LODGING_FEES[PUBLIC_FEE_YEAR])
+
+
+def get_formation_tarif(formation_code: str, formation_details=None, *, dates="") -> int:
     details = formation_details if isinstance(formation_details, dict) else {}
     saved_fee = details.get("secretariat_fee_euros")
     if details.get("source_secretariat_id") and type(saved_fee) is int:
@@ -415,6 +430,11 @@ def get_formation_tarif(formation_code: str, formation_details=None) -> int:
             return saved_fee
     if formation_code == "SSIAP" and details.get("ssiap_formule") in ("ssiap-1", "ssiap-1-sst"):
         return SST_FEES["avec" if details["ssiap_formule"] == "ssiap-1-sst" else "sans"]
+    if formation_code in SESSION_FEES:
+        label = (dates or details.get("dates") or details.get("dates_formation")
+                 or details.get("formation_session_label") or details.get("formation_date_souhaitee")
+                 or details.get("rentree_souhaitee"))
+        return SESSION_FEES[formation_code].get(_session_fee_year(label), PLAN_TARIFS[formation_code])
     return PLAN_TARIFS.get(formation_code, 0)
 
 
@@ -440,7 +460,7 @@ def build_devis_context(
 
     # Lignes selon formation
     lignes = []
-    total = get_formation_tarif(formation_code, formation_details)
+    total = get_formation_tarif(formation_code, formation_details, dates=dates_txt)
 
     if formation_code == "A3P":
         lignes = [
@@ -522,11 +542,11 @@ VTC_CPF_REGISTRATION_URL = (
 )
 
 PLAN_TARIFS = {
-    "A3P": TRAINING_PRICES_CENTS["A3P"] // 100,
-    "APS": TRAINING_PRICES_CENTS["APS"] // 100,
+    "A3P": SESSION_FEES["A3P"][PUBLIC_FEE_YEAR],
+    "APS": SESSION_FEES["APS"][PUBLIC_FEE_YEAR],
     "VTC": TRAINING_PRICES_CENTS["VTC"] // 100,
-    "DESP_INIT": TRAINING_PRICES_CENTS["DESP_INITIAL"] // 100,
-    "DESP_VAE": TRAINING_PRICES_CENTS["DESP_VAE"] // 100,
+    "DESP_INIT": SESSION_FEES["DESP_INIT"][PUBLIC_FEE_YEAR],
+    "DESP_VAE": SESSION_FEES["DESP_VAE"][PUBLIC_FEE_YEAR],
     "SSIAP": TRAINING_PRICES_CENTS["SSIAP_1"] // 100,
     "SSIAP3": TRAINING_PRICES_CENTS["SSIAP_3"] // 100,
 }
@@ -576,8 +596,8 @@ SECRETARIAT_FORMATIONS = {
         "source_url": SECURITY_APPRENTICESHIP_PAGE,
         "application_url": "https://admissions.integraleconnect.com/parcoursalternance/candidature",
     },
-    "A3P": {"short": "A3P", "duration": "328 h", "price": "4 200 € TTC", "format": "Présentiel", "purpose": "Se former à la protection rapprochée des personnes et exercer comme agent de protection physique.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/apr"},
-    "APS": {"short": "APS", "duration": "175 h · 5 semaines", "price": "1 650 € TTC", "format": "Présentiel", "purpose": "Obtenir les compétences nécessaires aux missions de surveillance, de prévention et de sécurité privée.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/aps"},
+    "A3P": {"short": "A3P", "duration": "328 h", "price": _eur_display(PLAN_TARIFS["A3P"]), "format": "Présentiel", "purpose": "Se former à la protection rapprochée des personnes et exercer comme agent de protection physique.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/apr"},
+    "APS": {"short": "APS", "duration": "175 h · 5 semaines", "price": _eur_display(PLAN_TARIFS["APS"]), "format": "Présentiel", "purpose": "Obtenir les compétences nécessaires aux missions de surveillance, de prévention et de sécurité privée.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/aps"},
     "SSIAP": {"short": "SSIAP 1", "duration": "70 h · 2 semaines", "price": "980 € seul · 1 230 € avec SST", "format": "Présentiel", "purpose": "Devenir agent de sécurité incendie dans les ERP et les immeubles de grande hauteur.", "funding": "France Travail, employeur ou financement personnel (selon éligibilité).", "calendly": SSIAP_BOOKING_URL},
     "SSIAP2": {"short": "SSIAP 2", "duration": "70 h hors examen", "price": "Sur devis", "format": "Présentiel", "purpose": "Chef d’équipe de sécurité incendie.",
                "calendly": SECRETARIAT_GENERIC_CALENDLY_URL, "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-2"},
@@ -588,8 +608,8 @@ SECRETARIAT_FORMATIONS = {
         "funding": "Selon le dossier, un financement par l’employeur, un organisme financeur ou un financement personnel peut être étudié.",
         "calendly": SSIAP3_BOOKING_URL,
     },
-    "DESP_INIT": {"short": "DESP initial", "duration": "245 h", "price": "4 300 € TTC", "format": "175 h à distance + 70 h en présentiel", "purpose": "Acquérir l'aptitude professionnelle permettant de créer et diriger une entreprise de sécurité privée.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/dirigeant"},
-    "DESP_VAE": {"short": "VAE DESP", "duration": "Accompagnement individualisé", "price": "3 800 € TTC", "format": "100 % à distance", "purpose": "Faire reconnaître son expérience afin d'obtenir la certification de dirigeant d'entreprise de sécurité privée.", "funding": "CPF, employeur ou financement personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/dirigeant"},
+    "DESP_INIT": {"short": "DESP initial", "duration": "245 h", "price": _eur_display(PLAN_TARIFS["DESP_INIT"]), "format": "175 h à distance + 70 h en présentiel", "purpose": "Acquérir l'aptitude professionnelle permettant de créer et diriger une entreprise de sécurité privée.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/dirigeant"},
+    "DESP_VAE": {"short": "VAE DESP", "duration": "Accompagnement individualisé", "price": _eur_display(PLAN_TARIFS["DESP_VAE"]), "format": "100 % à distance", "purpose": "Faire reconnaître son expérience afin d'obtenir la certification de dirigeant d'entreprise de sécurité privée.", "funding": "CPF, employeur ou financement personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/dirigeant"},
     "VTC": {"short": "Chauffeur VTC", "duration": "Théorie en ligne + pratique", "price": "1 500 € TTC", "format": "Hybride", "purpose": "Préparer l'examen VTC et maîtriser les bases nécessaires à l'activité de chauffeur professionnel.", "funding": "CPF, France Travail ou financement personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/chauffeurvtc"},
     "BTS_MOS": {"short": "BTS MOS", "label": "BTS Management Opérationnel de la Sécurité (MOS)", "duration": "2 ans", "price": "0 € pour l’apprenti", "format": "Alternance", "purpose": "Piloter des prestations de sécurité et encadrer des équipes opérationnelles.", "funding": "Prise en charge par l'OPCO de l'employeur.", "calendly": "https://calendly.com/integraleacademy/btsmos"},
     "BTS_MCO": {"short": "BTS MCO", "label": "BTS Management Commercial Opérationnel (MCO)", "duration": "2 ans", "price": "0 € pour l’apprenti", "format": "Alternance", "purpose": "Gérer une unité commerciale et développer la relation client et les ventes.", "funding": "Prise en charge par l'OPCO de l'employeur.", "calendly": "https://calendly.com/integraleacademy/btsmco"},
@@ -601,6 +621,13 @@ SECRETARIAT_FORMATIONS = {
 
 FORMATION_BOOKING_URLS = {code: SECRETARIAT_FORMATIONS[code]["calendly"] for code in PLAN_FORMATIONS}
 TRAINING_SMS_BOOKING_URLS = {**FORMATION_BOOKING_URLS, "SSIAP2": SSIAP2_BOOKING_URL}
+# Permanent course prefixes let even an expired SMS open the right agenda.
+SMS_BOOKING_COURSES = {
+    "a": "APS", "p": "A3P", "d": "DESP_INIT", "v": "DESP_VAE", "t": "VTC",
+    "1": "SSIAP", "2": "SSIAP2", "3": "SSIAP3",
+}
+SMS_BOOKING_PREFIX = {course: prefix for prefix, course in SMS_BOOKING_COURSES.items()}
+
 DESP_VAE_START_URL = "https://gestionstagiaires-r5no.onrender.com/vae-desp"
 
 SECRETARIAT_WEBSITE_URL = "https://www.integraleacademy.com/"
@@ -1033,7 +1060,7 @@ def _parse_exam_date_from_dates_txt(dates_txt):
 def compute_plan_financement_simulation(formation, dates_txt, cpf_value, france_travail, date_examen_str, centre_code="cote_azur"):
     formation_code = formation or "APS"
     formation_label = PLAN_FORMATIONS.get(formation_code, formation_code)
-    tarif = PLAN_TARIFS.get(formation_code, 0)
+    tarif = get_formation_tarif(formation_code, dates=dates_txt)
     cpf = _parse_cpf_value(cpf_value)
     ft = max(tarif - cpf, 0) if france_travail == "OUI" else 0
     reste_avec_ft = max(tarif - cpf - ft, 0)
@@ -2287,7 +2314,9 @@ def _render_training_email(template_name: str, **context) -> str:
     )
 
 
-def build_vae_desp_email_html(prenom, devis_url, *, tuition=3800, abandoned=False):
+def build_vae_desp_email_html(prenom, devis_url, *, tuition=None, abandoned=False):
+    if tuition is None:
+        tuition = get_formation_tarif("DESP_VAE")
     deposit = round(tuition * 0.30)
     context = dict(
         prenom=prenom, tuition=_eur_display(tuition),
@@ -2299,11 +2328,14 @@ def build_vae_desp_email_html(prenom, devis_url, *, tuition=3800, abandoned=Fals
     return _render_training_email("training/vae_desp.html", **context, devis_url=devis_url)
 
 
-def build_vae_desp_email_plain(prenom, devis_url):
+def build_vae_desp_email_plain(prenom, devis_url, *, tuition=None):
+    if tuition is None:
+        tuition = get_formation_tarif("DESP_VAE")
     return (
         f"Bonjour {prenom},\n\n"
         "Je fais suite à votre demande de renseignements concernant notre VAE Dirigeant d’Entreprise de Sécurité Privée (RNCP40385).\n"
         f"{DESP_VAE_EXPERIENCE} {DESP_VAE_LIVRET_1}\n\n"
+        f"Tarif de la VAE : {_eur_display(tuition)}.\n"
         "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
         f"Télécharger votre devis détaillé : {devis_url}\n"
         "Démarrer votre VAE : https://gestionstagiaires-r5no.onrender.com/vae-desp\n"
@@ -2509,9 +2541,10 @@ def _highlights_html(items) -> str:
     return "\n".join(blocks)
 
 
-def build_abandoned_training_email_html(prenom: str, formation_code: str, devis_url: str = "") -> str:
+def build_abandoned_training_email_html(prenom: str, formation_code: str, devis_url: str = "", *, details=None) -> str:
     config = _abandoned_training_config(formation_code)
-    price = _eur_display(PLAN_TARIFS.get(formation_code, 0)) if PLAN_TARIFS.get(formation_code) else "Tarif transmis sur demande"
+    fee = get_formation_tarif(formation_code, details)
+    price = _eur_display(fee) if fee else "Tarif transmis sur demande"
     learning_items_html = "".join(f"<li>{html.escape(item)}</li>" for item in config["learning"])
     return _render_email_template(
         "abandoned_training.html",
@@ -2530,9 +2563,10 @@ def build_abandoned_training_email_html(prenom: str, formation_code: str, devis_
     )
 
 
-def build_abandoned_training_email_plain(prenom: str, formation_code: str, devis_url: str = "") -> str:
+def build_abandoned_training_email_plain(prenom: str, formation_code: str, devis_url: str = "", *, details=None) -> str:
     config = _abandoned_training_config(formation_code)
-    price = _eur_display(PLAN_TARIFS.get(formation_code, 0)) if PLAN_TARIFS.get(formation_code) else "Tarif transmis sur demande"
+    fee = get_formation_tarif(formation_code, details)
+    price = _eur_display(fee) if fee else "Tarif transmis sur demande"
     return (
         f"Bonjour {prenom},\n\n"
         f"Vous aviez commencé une demande d’informations concernant notre formation {config['formation_name']}, mais votre demande n’a pas été finalisée.\n\n"
@@ -2547,26 +2581,27 @@ def build_abandoned_training_email_plain(prenom: str, formation_code: str, devis
 
 
 
-def _abandoned_training_email_content(prenom: str, formation_code: str, devis_url: str = ""):
+def _abandoned_training_email_content(prenom: str, formation_code: str, devis_url: str = "", *, details=None):
     if _is_vae_desp_formation(formation_code):
+        tuition = get_formation_tarif("DESP_VAE", details)
         return (
             "📝 VAE – Dirigeant d’Entreprise de Sécurité Privée (RNCP40385)",
-            build_vae_desp_email_plain(prenom, devis_url),
-            build_vae_desp_email_html(prenom, devis_url, abandoned=True),
+            build_vae_desp_email_plain(prenom, devis_url, tuition=tuition),
+            build_vae_desp_email_html(prenom, devis_url, tuition=tuition, abandoned=True),
         )
 
     config = _abandoned_training_config(formation_code)
     return (
         f"Votre demande d'informations - {config['short']}",
-        build_abandoned_training_email_plain(prenom, formation_code, devis_url),
-        build_abandoned_training_email_html(prenom, formation_code, devis_url),
+        build_abandoned_training_email_plain(prenom, formation_code, devis_url, details=details),
+        build_abandoned_training_email_html(prenom, formation_code, devis_url, details=details),
     )
 
 
 def envoyer_mail_formulaire_formation_abandonne(draft_entry: dict, fields: dict) -> bool:
     formation_code = fields.get("formation", "")
     prenom = fields.get("prenom", "")
-    subject, plain, html_body = _abandoned_training_email_content(prenom, formation_code)
+    subject, plain, html_body = _abandoned_training_email_content(prenom, formation_code, details=fields)
     ok = send_email_html(fields.get("mail"), subject, plain, html_body)
     now_str = datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M")
     if ok:
@@ -2602,7 +2637,7 @@ def _envoyer_mail_formulaire_abandonne_depuis_demande(demande: dict, fields: dic
     devis_url = url_for("plan_public", token=token_plan, _external=True)
     formation_code = fields.get("formation", "")
     prenom = fields.get("prenom", "")
-    subject, plain, html_body = _abandoned_training_email_content(prenom, formation_code, devis_url)
+    subject, plain, html_body = _abandoned_training_email_content(prenom, formation_code, devis_url, details=fields)
     ok = send_email_html(fields.get("mail"), subject, plain, html_body)
     now_str = datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M")
     if ok:
@@ -2954,8 +2989,12 @@ def _centre_legal_block(centre_code: str) -> str:
 
 def build_a3p_email_html(
     prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None,
-    *, include_phone_booking=True, prominent_phone_booking=False, tuition=4200, lodging=300,
+    *, include_phone_booking=True, prominent_phone_booking=False, tuition=None, lodging=None,
 ):
+    if tuition is None:
+        tuition = get_formation_tarif("A3P", dates=dates_txt)
+    if lodging is None:
+        lodging = _a3p_lodging_fee(dates_txt)
     centre_label, _ = _centre_label_and_address(centre_code)
     centre_display = centre_label.replace("Intégrale Academy ", "")
     labels = _upcoming_session_labels(centre_code, "A3P", data_store)
@@ -2977,10 +3016,14 @@ def build_a3p_email_html(
 
 def _a3p_information_email_content(
     prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None,
-    *, include_phone_booking=True, prominent_phone_booking=False, tuition=4200, lodging=300,
+    *, include_phone_booking=True, prominent_phone_booking=False, tuition=None, lodging=None,
 ):
     """Return the A3P message shared by the public form and META leads."""
     session_date = _match_requested_session(_upcoming_session_labels(centre_code, "A3P", data_store), dates_txt)
+    if tuition is None:
+        tuition = get_formation_tarif("A3P", dates=dates_txt)
+    if lodging is None:
+        lodging = _a3p_lodging_fee(dates_txt)
     centre_label, centre_address = _centre_label_and_address(centre_code)
     booking_text = (
         "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/apr\n\n"
@@ -3000,7 +3043,7 @@ def _a3p_information_email_content(
         "Durée et organisation : 328 heures de formation.\n"
         + (f"Session : {session_date}\n" if session_date else "")
         + f"Lieu : {centre_label} — {centre_address}\n\n"
-        f"Tarif : {tuition} € TTC (financement possible via CPF).\n"
+        f"Tarif : {_eur_display(tuition)} (financement possible via CPF).\n"
         "Identité Numérique La Poste requise pour le CPF.\n"
         f"Hébergement possible : {lodging} € TTC pour toute la formation.\n\n"
         "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
@@ -3024,7 +3067,9 @@ def _a3p_information_email_content(
 
 
 
-def build_aps_email_html(prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None, *, tuition=1650):
+def build_aps_email_html(prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None, *, tuition=None):
+    if tuition is None:
+        tuition = get_formation_tarif("APS", dates=dates_txt)
     centre_label, centre_address = _centre_label_and_address(centre_code)
     labels = _upcoming_session_labels(centre_code, "APS", data_store)
     sessions = _aps_email_sessions(labels, dates_txt)
@@ -3155,8 +3200,10 @@ def _desp_email_centres(codes, data_store=None, selected=""):
 
 
 def build_desp_init_email_html(
-    prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None, *, tuition=4300,
+    prenom: str, dates_txt: str, centre_code: str, devis_url: str, data_store=None, *, tuition=None,
 ):
+    if tuition is None:
+        tuition = get_formation_tarif("DESP_INIT", dates=dates_txt)
     centres = _desp_email_centres([_normalize_centre_code(centre_code)], data_store, dates_txt)
     return _render_training_email(
         "training/desp_init.html", prenom=prenom, tuition=_eur_display(tuition), centres=centres, devis_url=devis_url,
@@ -5577,9 +5624,10 @@ def demande_informations_formations():
 
         save_data(data_store)
 
+        tuition = get_formation_tarif(form_data.get("formation"), form_data)
         if form_data.get("formation") == "DESP_VAE":
-            plain = build_vae_desp_email_plain(prenom, devis_url)
-            html = build_vae_desp_email_html(prenom, devis_url)
+            plain = build_vae_desp_email_plain(prenom, devis_url, tuition=tuition)
+            html = build_vae_desp_email_html(prenom, devis_url, tuition=tuition)
             email_subject = _training_email_subject("DESP_VAE", form_data.get("centre"))
         elif form_data.get("formation") == "A3P":
             email_subject, plain, html = _a3p_information_email_content(
@@ -5597,7 +5645,7 @@ def demande_informations_formations():
                 + (f"Date demandée : {sessions['requested']}\n" if sessions["requested"] else "")
                 + ("Autres dates :\n" + "\n".join(sessions["others"]) + "\n" if sessions["others"] else "")
                 + f"Lieu : {centre_label} — {centre_address}\n"
-                "Tarif : 1 650 € TTC.\n"
+                f"Tarif : {_eur_display(tuition)}.\n"
                 "Durée : 175 heures sur 5 semaines.\n\n"
                 "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
                 f"Devis détaillé : {devis_url}\n"
@@ -5671,7 +5719,7 @@ def demande_informations_formations():
                 "Durée et organisation : 245 heures (175 heures de e-learning à distance + 70 heures de présentiel sur 2 semaines).\n"
                 "Le e-learning est accessible 24h/24 sur ordinateur, tablette ou smartphone.\n\n"
                 f"Prochaines formations :\n{programme}\n\n"
-                "Tarif : 4 300 € TTC (finançable via CPF).\n"
+                f"Tarif : {_eur_display(tuition)} (finançable via CPF).\n"
                 "Identité Numérique La Poste (obligatoire CPF) : https://lidentitenumerique.laposte.fr/\n"
                 f"Devis détaillé : {devis_url}\n\n"
                 "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/dirigeant\n\n"
@@ -8824,16 +8872,8 @@ def demande_devis():
         # =========================
         # TARIFS
         # =========================
-        TARIFS = {
-            "A3P": 4200,
-            "APS": 1650,
-            "VTC": 1500,
-            "DESP_INIT": 4300,
-            "DESP_VAE": 3800
-        }
-
         formation = data.get("formation")
-        tarif = TARIFS.get(formation, 0)
+        tarif = get_formation_tarif(formation, dates=data.get("dates"))
         try:
             cpf = int(float((data.get("cpf_montant") or "0").replace(",", ".").replace(" ", "")))
         except:
@@ -11450,14 +11490,7 @@ def _meta_booking_content(contact, *, html, booking_url=None):
 def _meta_tuition_amount(code, contact):
     # The active META forms advertise the 2027 intake. An explicitly chosen
     # session takes precedence, including a session spanning two years.
-    fees = SESSION_FEES[code]
-    dates = str(contact.get("dates_formation") or "")
-    start = _session_start_date(dates)
-    if start:
-        return fees.get(start.year)
-    year_match = re.search(r"\b20\d{2}\b", dates)
-    year = int(year_match.group()) if year_match else 2027
-    return fees.get(year)
+    return SESSION_FEES[code].get(_session_fee_year(contact.get("dates_formation")))
 
 
 def _meta_tuition(code, contact):
@@ -11532,6 +11565,11 @@ class _MetaEmailTextParser(_SecretariatWebsiteTextParser):
         return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
 
 
+def _short_booking_url(course, token=""):
+    base = os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "https://assistance-alw9.onrender.com"
+    return f"{base.rstrip('/')}/r/{SMS_BOOKING_PREFIX[course]}{token}"
+
+
 def _training_sms_prefilled_link(recipient):
     course = _crm_formation_code(recipient)
     if course not in TRAINING_SMS_BOOKING_URLS:
@@ -11552,8 +11590,16 @@ def _training_sms_prefilled_link(recipient):
     except (sqlite3.Error, OSError):
         app.logger.warning("Préremplissage SMS indisponible, utilisation de l’agenda de la formation.")
         return None
-    base = os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "https://assistance-alw9.onrender.com"
-    return f"{base.rstrip('/')}/rdv/{course.lower()}/{token}"
+    return _short_booking_url(course, token)
+
+
+@app.get("/r/<code>")
+def short_training_sms_appointment(code):
+    code = code.removesuffix(".")
+    course = SMS_BOOKING_COURSES.get(code[:1])
+    if not course:
+        abort(404)
+    return training_sms_appointment(course, code[1:])
 
 
 @app.get("/rdv/<course>/<token>")
@@ -11575,6 +11621,17 @@ def training_sms_appointment(course, token):
     return response
 
 
+def _sms_booking_url_for_message(content, contact, *, personalized):
+    course = _crm_formation_code(contact)
+    if course not in SMS_BOOKING_PREFIX or not re.search(r"\{\{\s*(?:lien_rdv_calendly|invitation_rdv)\s*\}\}", content):
+        return None
+    if personalized:
+        link = _training_sms_prefilled_link(contact)
+        if link:
+            return link
+    return _short_booking_url(course)
+
+
 def _training_booking_sms_message(recipient, data_store, *, for_delivery=False):
     """Render the same invitation for delivery and for the CRM preview."""
     template = _training_booking_sms_template(data_store)
@@ -11588,9 +11645,7 @@ def _training_booking_sms_message(recipient, data_store, *, for_delivery=False):
                    if formation in _META_INFORMATION_COURSES else TRAINING_BOOKING_SMS)
     if not str(recipient.get("prenom") or "").strip():
         content = re.sub(r"^Bonjour\s+\{\{\s*prenom\s*\}\},", "Bonjour,", content)
-    booking_url = TRAINING_SMS_BOOKING_URLS.get(_crm_formation_code(recipient))
-    if for_delivery and re.search(r"\{\{\s*(?:lien_rdv_calendly|invitation_rdv)\s*\}\}", content):
-        booking_url = _training_sms_prefilled_link(recipient) or booking_url
+    booking_url = _sms_booking_url_for_message(content, recipient, personalized=for_delivery)
     body = _crm_resolve_message_variables(
         content, recipient, data_store=data_store, meta_booking=True, booking_url=booking_url,
     )
@@ -13857,20 +13912,11 @@ def _secretariat_call_price(entry):
     """Resolve the tariff on the server from the course, session start or requested month."""
     code = entry.get("formation")
     label = entry.get("formation_session_label") or entry.get("formation_date_souhaitee") or ""
-    start = _session_start_date(label)
-    year_match = re.search(r"\b(20\d{2})\b", str(entry.get("rentree_souhaitee") or label))
-    if start:
-        year = start.year
-    elif year_match:
-        year = int(year_match.group(1))
-    else:
-        recorded = str(entry.get("created_at") or "")[:4]
-        year = int(recorded) if recorded.isdigit() else datetime.datetime.now(pytz.timezone("Europe/Paris")).year
     if code == "SSIAP":
         variant = re.search(r"\b(avec|sans) SST\b", label, re.I)
         if variant:
             return SST_FEES[variant[1].lower()]
-    return SESSION_FEES.get(code, {}).get(year, PLAN_TARIFS.get(code, 0))
+    return get_formation_tarif(code, entry)
 
 
 def _secretariat_period_label(entry):
@@ -14352,7 +14398,7 @@ def _secretariat_automatic_information_template(data, entry, contact):
     elif formation_code == "A3P":
         template_id = "automatic-a3p"
         subject, _, body = _a3p_information_email_content(
-            prenom, dates, centre_code, devis_url, data, tuition=tuition, lodging=350 if tuition == SESSION_FEES["A3P"][2027] else 300,
+            prenom, dates, centre_code, devis_url, data, tuition=tuition, lodging=_a3p_lodging_fee(dates or entry.get("rentree_souhaitee")),
         )
     elif formation_code == "APS":
         template_id = "automatic-aps"
@@ -14748,7 +14794,7 @@ def _secretariat_email_fallback(entry):
     ]
     financing = ""
     cpf = _parse_cpf_value(entry.get("cpf_montant"))
-    price = PLAN_TARIFS.get(entry.get("formation"), 0)
+    price = _secretariat_call_price(entry)
     if cpf and price and cpf >= price:
         financing = "Votre montant CPF déclaré couvre le tarif, sous réserve du solde réel disponible au moment de l’inscription."
     elif cpf and price:
@@ -14843,6 +14889,8 @@ def _secretariat_project_rows(entry, config):
 
 def _build_secretariat_followup_email(entry, contact, logo_src="cid:integrale-academy-logo"):
     config = _secretariat_formation_config(entry.get("formation"))
+    if entry.get("formation") in SESSION_FEES:
+        config = {**config, "price": _eur_display(_secretariat_call_price(entry))}
     fallback = _secretariat_email_fallback(entry)
     facts = {key: entry.get(key, "") for key in ("formation_date_souhaitee", "formation_session_label", "formation_centre", "formation_date_examen", "devis", "rdv_status", "rdv_date", "rdv_time", "rdv_mode", "cpf_consulte", "cpf_montant", "france_travail", "france_travail_status", "ft_refus_ok", "financement_perso", "identite_numerique", "cnaps_ok", "cnaps_status", "notes")}
     facts.update({"code": entry.get("formation"), "intitule": config.get("label"),
@@ -22403,7 +22451,8 @@ def crm_send_message(contact_id):
         uploaded = request.files.getlist("attachment")
         if any(item and item.filename for item in uploaded):
             return jsonify({"error": "Les pièces jointes sont réservées aux e-mails."}), 400
-        body = _crm_resolve_message_variables(body, contact, data_store=data)
+        booking_url = _sms_booking_url_for_message(body, contact, personalized=True)
+        body = _crm_resolve_message_variables(body, contact, data_store=data, booking_url=booking_url)
         ok = send_sms(contact.get("telephone"), body); preview = body
     else: return jsonify({"error": "Type invalide"}), 400
     if not ok: return jsonify({"error": "L’envoi a échoué. Vérifiez la configuration et les coordonnées."}), 502
@@ -22492,7 +22541,8 @@ def crm_message_preview(contact_id):
         })
     if kind == "sms":
         body = _crm_resolve_message_variables(
-            raw_body, contact, data_store=data
+            raw_body, contact, data_store=data,
+            booking_url=_sms_booking_url_for_message(raw_body, contact, personalized=False),
         )
         return jsonify({"type": kind, "sujet": "", "contenu": body})
     return jsonify({"error": "Type invalide"}), 400

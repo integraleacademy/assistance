@@ -607,7 +607,11 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
     url = "https://calendly.com/integraleacademy/" + slug
     for template_id in (email_id, sms_id):
         preview = client.get(f"/api/crm/templates/{template_id}/meta-preview").get_json()["contenu"]
-        assert url in preview and "{{" not in preview.replace("{{ prenom }}", "")
+        assert "{{" not in preview.replace("{{ prenom }}", "")
+        if template_id == sms_id:
+            assert booking_destination(client, preview) == url
+        else:
+            assert url in preview
         if template_id == email_id:
             assert "Bonjour {{ prenom }}," in preview
     assert client.patch(f"/api/crm/templates/{email_id}", json={
@@ -660,7 +664,7 @@ def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
     assert models["meta_booking_sms_name"] == "SMS RDV"
     url = f"https://calendly.com/integraleacademy/{slug}"
     preview = client.get(f"/api/crm/templates/{course_sms}/meta-preview").get_json()["contenu"]
-    assert preview.startswith("Bonjour {{ prenom }},\n") and preview.endswith("\n" + url)
+    assert preview.startswith("Bonjour {{ prenom }},\n") and booking_destination(client, preview) == url
 
     payload = lead(form_id=form_id)
     if route:

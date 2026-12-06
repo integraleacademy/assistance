@@ -237,7 +237,7 @@ def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake,
         f"On prend 15 minutes pour en parler de vive voix ? Choisissez un créneau de 15 min juste ici→ {link}. "
         "Je vous appelle à l’heure choisie. A bientôt !"
     )
-    assert re.fullmatch(r"/rdv/" + course.lower() + r"/[A-Za-z0-9_-]{22}", urlsplit(link).path)
+    assert re.fullmatch(r"/r/" + app.SMS_BOOKING_PREFIX[course] + r"[A-Za-z0-9_-]{16}", urlsplit(link).path)
     data = app.load_data()
     entry = next(row for row in data["demandes"] if row.get("source") == "demande_infos_formations")
     assert entry["sms_body"] == body and entry["sms_status"] == "sent"
@@ -257,17 +257,24 @@ def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(
     clock = [1_800_000_000]
     monkeypatch.setattr(sms, "time", SimpleNamespace(time=lambda: clock[0]))
     token = sms.store_booking_prefill(app.DATA_FILE, "APS", "first_name=Julie")
+    # Simulate the full-length token and storage schema used in already-sent SMS.
+    legacy = "D" * 22
+    with sqlite3.connect(app.DATA_FILE + ".formation-sms.sqlite3") as db:
+        db.execute("INSERT INTO booking_prefill VALUES (?, ?, ?, ?)",
+                   (sha256(legacy.encode()).hexdigest(), "APS", "first_name=Avant", clock[0] + 30 * 86400))
     base = "https://calendly.com/integraleacademy/"
-    assert client.get("/rdv/aps/" + token).location == base + "aps?first_name=Julie"
+    assert client.get("/rdv/aps/" + legacy).location == base + "aps?first_name=Avant"
+    assert client.get("/r/a" + token).location == base + "aps?first_name=Julie"
+    assert client.get("/r/p" + token).location == base + "apr"
     assert client.get("/rdv/a3p/" + token).location == base + "apr"
     assert client.get("/rdv/aps/invalid").location == base + "aps"
     assert client.get("/rdv/nonexistent/" + token).status_code == 404
     clock[0] += 30 * 86400
-    assert client.get("/rdv/aps/" + token).location == base + "aps"
+    assert client.get("/r/a" + token).location == base + "aps"
     monkeypatch.setattr(sms, "store_booking_prefill", Mock(side_effect=sqlite3.OperationalError))
     _, body = app._training_booking_sms_message({"formation": "SSIAP2", "telephone": "0600000000"}, {}, for_delivery=True)
     assert body.startswith("Bonjour, c’est Cassandre")
-    assert sms_link(body) == base + "ssiap1?utm_campaign=ssiap2"
+    assert booking_destination(client, body) == base + "ssiap1?utm_campaign=ssiap2"
     send.assert_not_called()
 
 

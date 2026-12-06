@@ -326,7 +326,7 @@ def test_every_meta_lead_gets_sms_booking_and_email_booking_starts_at_30(
     assert booking_destination(client, sms[0][1]).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     assert "score" not in sms[0][1].lower()
     assert "Dossier de présentation" in emails[0][2]
-    assert "4200" in emails[0][2]
+    assert "4 250 € TTC" in emails[0][2]
     assert "formation" in sms[0][1]
     assert 'class="cover-art"' in emails[0][3]
     assert emails[0][3].count('class="fact" align="center"') == 3

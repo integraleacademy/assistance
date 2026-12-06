@@ -1974,7 +1974,7 @@ def test_crm_templates_include_automatic_training_emails(tmp_path, monkeypatch):
     aps = next(template for template in automatic if template["formation"] == "APS")
     assert aps["sujet"] == "Formation APS à Puget-sur-Argens — prochaine session"
     assert "{{ prenom }}" in aps["contenu"]
-    assert "1 650" in aps["contenu"]
+    assert "1 700 € TTC" in aps["contenu"]
     a3p = next(template for template in automatic if template["formation"] == "A3P")
     assert "youtube" not in a3p["contenu"].lower()
     assert "<iframe" not in a3p["contenu"].lower()

@@ -11,7 +11,7 @@ def sms_link(body):
 
 def booking_destination(client, body):
     link = urlsplit(sms_link(body))
-    assert link.path.startswith("/rdv/") and not link.query
+    assert link.path.startswith("/r/") and not link.query
     response = client.get(link.path)
     assert response.status_code == 302
     assert response.headers["Cache-Control"] == "private, no-store"

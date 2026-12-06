@@ -65,6 +65,8 @@ legacy_app._crm_repair_ft_funding_at_startup()
 legacy_app._crm_repair_meta_courses_at_startup()
 legacy_app._crm_register_dossier_email_once()
 legacy_app._crm_register_training_booking_sms_once()
+from crm_template_fees import price_inventory
+print("CRM tarifs modèles 2027 — inventaire", price_inventory(legacy_app._load_data_snapshot()), flush=True)
 register_salesforce_import(app)
 install_salesforce_migration_guardrails(salesforce_migration)
 install_salesforce_status_guardrails(salesforce_migration)

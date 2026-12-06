@@ -93,7 +93,7 @@ def _journal_path(data_file):
 
 def store_booking_prefill(data_file, course, query):
     """Keep the contact details out of the SMS URL. Reopening it never books a call."""
-    token = secrets.token_urlsafe(16)
+    token = secrets.token_urlsafe(12)
     now = int(time.time())
     with closing(sqlite3.connect(_journal_path(data_file), timeout=5)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS booking_prefill (
@@ -107,7 +107,7 @@ def store_booking_prefill(data_file, course, query):
 
 def read_booking_prefill(data_file, course, token):
     path = Path(str(data_file) + ".formation-sms.sqlite3")
-    if not path.is_file() or not re.fullmatch(r"[A-Za-z0-9_-]{22}", token):
+    if not path.is_file() or not re.fullmatch(r"(?:[A-Za-z0-9_-]{16}|[A-Za-z0-9_-]{22})", token):
         return ""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_prefill'").fetchone():

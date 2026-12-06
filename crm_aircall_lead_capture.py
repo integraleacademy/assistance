@@ -61,12 +61,12 @@ _CENTRE_LABELS = {
     "paris": "Paris",
 }
 _AIRCALL_TRAINING_OVERRIDES = {
-    "A3P": {"duration": "327 h · 9 semaines", "price": "4 200 € TTC"},
+    "A3P": {"duration": "327 h · 9 semaines"},
     "SSIAP": {
         "duration": "70 h · 2 semaines (84 h avec SST)",
         "price": "1 230 € TTC",
     },
-    "DESP_VAE": {"duration": "3 semaines d’accompagnement", "price": "3 800 € TTC"},
+    "DESP_VAE": {"duration": "3 semaines d’accompagnement"},
     "VTC": {
         "duration": "105 h", "price": "1 500 € TTC",
         "format": "Théorie à distance + pratique en présentiel",
