@@ -2470,10 +2470,45 @@ def test_crm_contact_page_displays_google_ads_gclid():
 
     assert "'Google Ads','Google','Site internet'" in crm_js
     assert 'GCLID Google Ads' in crm_js
-    assert 'value="${esc(c.gclid)}" readonly' in crm_js
-    assert "c.google_ads_identifier||c.gclid||c.wbraid||c.gbraid" in crm_js
-    assert "googleAdsIdentifierType" in crm_js
-    assert "Non transmis par Google" in crm_js
+    assert '${contactGclidHeader(c)}' in crm_js
+    assert 'aria-label="Copier le GCLID"' in crm_js
+    assert 'Aucun GCLID enregistré' in crm_js
+    helpers = crm_js[crm_js.index("function contactGoogleClickValue"):crm_js.index("function contactHeaderEditor")]
+    escape = crm_js[crm_js.index("const escapeHtml="):crm_js.index("const esc=")]
+    script = escape + helpers + r"""
+const assert = require('node:assert/strict');
+const C = {external_meta: false};
+const click = 'AbC+rendez-vouss<&';
+assert.ok(contactGclidHeader({formulaire: {gclid:click}}).includes('data-copy-contact="AbC+rendez-vouss&lt;&amp;"'));
+assert.ok(contactGclidHeader({google_ads_identifier_type:'GCLID', google_ads_identifier:'Exact_1'}).includes('Exact_1'));
+const braid = {google_ads_identifier_type:'WBRAID', google_ads_identifier:'alternate', wbraid:'alternate'};
+assert.ok(contactGclidHeader(braid).includes('Aucun GCLID enregistré'));
+assert.equal(contactGoogleClickValue(braid,'wbraid'), 'alternate');
+assert.equal(contactGoogleClickValue({gclid:'new', formulaire:{gclid:'old'}},'gclid'), 'new');
+C.external_meta = true;
+assert.equal(contactGclidHeader({gclid:click}), '');
+"""
+    subprocess.run(["node", "-e", script], check=True)
+
+
+def test_opening_contact_preserves_the_newer_click_from_a_repeat_submission():
+    contact = {
+        "source": "demande_infos_formations", "origine": "Google Ads",
+        "formulaire": {"gclid": "first-click"}, "gclid": "second-click",
+        "google_ads_identifier": "second-click", "google_ads_identifier_type": "GCLID",
+    }
+    application._crm_backfill_information_request_attribution(contact)
+    assert contact["gclid"] == contact["google_ads_identifier"] == "second-click"
+
+
+def test_site_opt_out_keeps_the_form_available_without_using_google_clicks(tmp_path, monkeypatch):
+    test_client = client(tmp_path, monkeypatch)
+    response = test_client.get("/demande-informations-formations?formation=APS&gclid=discarded&ia_ads=off")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert 'name="gclid" id="gclidField" value=""' in html
+    assert "googletagmanager.com" not in html
+    assert "window.setTimeout(syncGoogleAdsAttribution" not in html
 
 
 def test_information_form_recovers_gclid_from_google_ads_attribution_sources():
