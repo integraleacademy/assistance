@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -6,9 +7,11 @@ from hashlib import sha256
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from booking_sms_helpers import booking_destination, sms_link
 from crm_app import legacy_app as app
 import training_information_sms as sms
 from secretariat_catalogue import SSIAP3_BOOKING_URL
@@ -70,9 +73,13 @@ def test_only_first_information_channel_sends(intake, channels, desk_course):
             assert any(event["title"] == "SMS automatique envoyé" for event in events) == (i == 0)
         assert send.call_count == 1
     body = send.call_args.args[1]
-    assert body == app.build_training_information_sms_text("SSIAP3")
-    assert "SSIAP 3" in body and SSIAP3_BOOKING_URL in body
-    assert body.endswith("Clément VAILLANT - Directeur Intégrale Academy")
+    if channels[0] == "desk":
+        assert body == app.build_training_information_sms_text("SSIAP3")
+        assert body.endswith("Clément VAILLANT - Directeur Intégrale Academy")
+    else:
+        assert body.startswith("Bonjour Camille, c’est Cassandre d’Intégrale Academy.")
+        assert "Chef de service de sécurité incendie (SSIAP 3)" in body
+        assert booking_destination(client, body).startswith(SSIAP3_BOOKING_URL + "&")
 
 
 def deliver(path, phone, course, send, history=dict):
@@ -204,3 +211,87 @@ def test_v1_receipt_for_full_ssiap3_label_survives_draft_cleanup(tmp_path, state
     receipt = deliver(path, "0600000000", "SSIAP3", send)
     assert receipt.status == expected and receipt.timestamp == now.timestamp()
     send.assert_not_called()
+
+
+@pytest.mark.parametrize("course,label,agenda,campaign", [
+    ("APS", "Agent de prévention et de sécurité (APS)", "aps", ""),
+    ("A3P", "Agent de protection physique des personnes (A3P)", "apr", ""),
+    ("DESP_INIT", "Dirigeant d’entreprise de sécurité privée (DESP – initial)", "dirigeant", ""),
+    ("DESP_VAE", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)", "dirigeant", ""),
+    ("VTC", "Chauffeur de transport avec chauffeur (VTC)", "chauffeurvtc", ""),
+    ("SSIAP", "Agent de sécurité incendie (SSIAP 1)", "ssiap1", ""),
+    ("SSIAP2", "Chef d’équipe de sécurité incendie (SSIAP 2)", "ssiap1", "ssiap2"),
+    ("SSIAP3", "Chef de service de sécurité incendie (SSIAP 3)", "ssiap1", "ssiap3"),
+])
+def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake, course, label, agenda, campaign):
+    client, send = intake
+    app._crm_register_training_booking_sms_once()
+    fields = {"prenom": "JULIE", "nom": "Dumont", "formation": course, "centre": "cote_azur",
+              "telephone": "06 00 00 00 00", "mail": "julie+test@example.invalid", "souhaite_devis": "OUI"}
+    assert client.post("/demande-informations-formations", data=fields).status_code == 302
+    (phone, body), = [call.args for call in send.call_args_list]
+    assert phone == fields["telephone"]
+    link = sms_link(body)
+    assert body == (
+        f"Bonjour Julie, c’est Cassandre d’Intégrale Academy. J’ai bien reçu votre demande concernant la formation {label}. "
+        f"On prend 15 minutes pour en parler de vive voix ? Choisissez un créneau de 15 min juste ici→ {link}. "
+        "Je vous appelle à l’heure choisie. A bientôt !"
+    )
+    assert re.fullmatch(r"/rdv/" + course.lower() + r"/[A-Za-z0-9_-]{22}", urlsplit(link).path)
+    data = app.load_data()
+    entry = next(row for row in data["demandes"] if row.get("source") == "demande_infos_formations")
+    assert entry["sms_body"] == body and entry["sms_status"] == "sent"
+    assert body in [event["detail"] for contact in data["crm_contacts"] for event in contact["activities"] if event["kind"] == "sms"]
+    target = urlsplit(booking_destination(client, body))
+    assert (target.scheme, target.netloc, target.path) == ("https", "calendly.com", "/integraleacademy/" + agenda)
+    expected = {"first_name": ["Julie"], "last_name": ["Dumont"], "email": [fields["mail"]], "a2": ["+33600000000"]}
+    if campaign:
+        expected["utm_campaign"] = [campaign]
+    assert parse_qs(target.query) == expected
+    assert client.get(urlsplit(link).path + ".").location == target.geturl()
+    assert send.call_count == 1
+
+
+def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(intake, monkeypatch):
+    client, send = intake
+    clock = [1_800_000_000]
+    monkeypatch.setattr(sms, "time", SimpleNamespace(time=lambda: clock[0]))
+    token = sms.store_booking_prefill(app.DATA_FILE, "APS", "first_name=Julie")
+    base = "https://calendly.com/integraleacademy/"
+    assert client.get("/rdv/aps/" + token).location == base + "aps?first_name=Julie"
+    assert client.get("/rdv/a3p/" + token).location == base + "apr"
+    assert client.get("/rdv/aps/invalid").location == base + "aps"
+    assert client.get("/rdv/nonexistent/" + token).status_code == 404
+    clock[0] += 30 * 86400
+    assert client.get("/rdv/aps/" + token).location == base + "aps"
+    monkeypatch.setattr(sms, "store_booking_prefill", Mock(side_effect=sqlite3.OperationalError))
+    _, body = app._training_booking_sms_message({"formation": "SSIAP2", "telephone": "0600000000"}, {}, for_delivery=True)
+    assert body.startswith("Bonjour, c’est Cassandre")
+    assert sms_link(body) == base + "ssiap1?utm_campaign=ssiap2"
+    send.assert_not_called()
+
+
+def test_shared_model_migration_preserves_history_and_respects_later_edits(intake):
+    client, send = intake
+    data = app.load_data()
+    data["crm_sms_templates"] = [{"id": "existing-rdv", "nom": "SMS RDV", "type": "sms",
+                                 "contenu": "Version précédente", "usage_count": 12}]
+    app.save_data(data)
+    app._crm_register_training_booking_sms_once()
+    data = app.load_data()
+    model, = data["crm_sms_templates"]
+    assert model["id"] == data["crm_training_booking_sms_template_id"] == "existing-rdv"
+    assert model["contenu"] == app.TRAINING_BOOKING_SMS and model["usage_count"] == 12
+    assert [v["contenu"] for v in model["versions"]] == ["Version précédente"]
+    with client.session_transaction() as session:
+        session["user_email"] = next(iter(app.USERS))
+    assert client.patch("/api/crm/templates/existing-rdv", json={
+        "nom": "Invitation Cassandre", "contenu": "Bonjour {{ prenom }}, voici mon agenda {{ lien_rdv_calendly }}",
+    }).status_code == 200
+    app._crm_register_training_booking_sms_once()
+    model, = app.load_data()["crm_sms_templates"]
+    assert model["nom"] == "Invitation Cassandre" and len(model["versions"]) == 2
+    send.assert_not_called()
+    fields = {"formation": "APS", "prenom": "Julie", "telephone": "0600000000"}
+    assert app.envoyer_sms_demande_infos_formation({}, fields)
+    assert send.call_args.args[1].startswith("Bonjour Julie, voici mon agenda https://")

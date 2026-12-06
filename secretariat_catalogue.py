@@ -17,6 +17,7 @@ PUBLIC_CATALOGUE = "https://integraleacademyofficiel-1.onrender.com"
 BTS_ADMISSIONS = "https://admissions.integraleconnect.com/"
 
 SSIAP_BOOKING_URL = "https://calendly.com/integraleacademy/ssiap1"
+SSIAP2_BOOKING_URL = SSIAP_BOOKING_URL + "?utm_campaign=ssiap2"
 SSIAP3_BOOKING_URL = SSIAP_BOOKING_URL + "?utm_campaign=ssiap3"
 
 SECURITY_AUTHORITY = "Ministère de l'intérieur (CNAPS)"

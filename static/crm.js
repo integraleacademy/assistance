@@ -2975,7 +2975,7 @@ function templatesPage(){
   t.type==='sms'&&bookingSms?{...t,nom:bookingSms.nom,contenu:bookingSms.contenu}:t
  );
  const metaDeliveryHelp=bookingSms
-  ? `Chaque nouvelle piste Meta avec un numéro de téléphone reçoit le modèle « ${esc(bookingSms.nom)} », quel que soit son score.`
+  ? `Chaque nouvelle piste Meta avec un numéro de téléphone reçoit le modèle « ${esc(bookingSms.nom)} », quel que soit son score. Ce modèle est aussi envoyé après une demande d’informations sur le site.`
   : 'Chaque nouvelle piste Meta avec un numéro de téléphone reçoit le SMS de sa formation.';
  const automaticMetaSection=`<details class="card automatic-template-card" open><summary class="card-head"><div>
   <h2>Messages automatiques META</h2><small>${metaDeliveryHelp}</small></div>

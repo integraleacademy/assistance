@@ -3,7 +3,7 @@ from flask import render_template_string
 import json, os, datetime, uuid, pytz, smtplib, re, copy, unicodedata, tempfile, traceback, html, base64, hashlib, hmac, time, sqlite3, threading, shutil, gzip, mimetypes, io, zipfile
 import html as html_module
 from html.parser import HTMLParser
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.base import MIMEBase
@@ -16,7 +16,7 @@ import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
     BTS_ADMISSIONS, BTS_CHECKS, BTS_COURSES, BTS_INTAKES, DESK_ADMISSION, DESK_INTRODUCTIONS, PROFESSIONAL_COURSES,
     FUNDING_REQUEST_HELP, SECURITY_AUTHORITY, authority_wording, residence_permit_cutoff, residence_permit_help,
-    PUBLIC_CATALOGUE, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
+    PUBLIC_CATALOGUE, SESSION_FEES, SSIAP_BOOKING_URL, SSIAP2_BOOKING_URL, SSIAP3_BOOKING_URL, SST_FEES, is_ssiap3,
 )
 import crm_public_sessions
 import crm_managed_sessions
@@ -600,6 +600,7 @@ SECRETARIAT_FORMATIONS = {
 }
 
 FORMATION_BOOKING_URLS = {code: SECRETARIAT_FORMATIONS[code]["calendly"] for code in PLAN_FORMATIONS}
+TRAINING_SMS_BOOKING_URLS = {**FORMATION_BOOKING_URLS, "SSIAP2": SSIAP2_BOOKING_URL}
 DESP_VAE_START_URL = "https://gestionstagiaires-r5no.onrender.com/vae-desp"
 
 SECRETARIAT_WEBSITE_URL = "https://www.integraleacademy.com/"
@@ -2027,6 +2028,15 @@ def _crm_send_email_html(to_emails, subject, plain_text, html_body,
 # -------------------------------------------------------------------
 # SMS helper
 # -------------------------------------------------------------------
+TRAINING_BOOKING_SMS = (
+    "Bonjour {{ prenom }}, c’est Cassandre d’Intégrale Academy. "
+    "J’ai bien reçu votre demande concernant la formation {{ formation }}. "
+    "On prend 15 minutes pour en parler de vive voix ? "
+    "Choisissez un créneau de 15 min juste ici→ {{ lien_rdv_calendly }}. "
+    "Je vous appelle à l’heure choisie. A bientôt !"
+)
+
+
 def _formation_sms_context(formation_code: str) -> dict:
     if is_ssiap3(formation_code):
         formation_code = "SSIAP3"
@@ -2135,23 +2145,27 @@ def send_sms(to_phone: str, body: str) -> bool | None:
         return None
 
 
-def _deliver_training_information_sms(phone, formation, body):
+def _deliver_training_information_sms(phone, formation, send):
     return training_information_sms.deliver(
-        DATA_FILE, phone, formation, lambda: send_sms(phone, body),
+        DATA_FILE, phone, formation, send,
         _load_data_snapshot, _normaliser_telephone_sms,
     )
 
 
 def _send_training_form_sms(record, fields, prefix):
-    course = fields.get("formation", "")
-    body = build_training_information_sms_text(course)
-    receipt = _deliver_training_information_sms(fields.get("telephone", ""), course, body)
+    phone = fields.get("telephone", "")
+
+    def send_booking_sms():
+        recipient = {**fields, "prenom": _crm_format_first_name(fields.get("prenom"))}
+        _, body = _training_booking_sms_message(recipient, _load_data_snapshot(), for_delivery=True)
+        record[prefix + "sms_body"] = body
+        return send_sms(phone, body)
+
+    receipt = _deliver_training_information_sms(phone, fields.get("formation", ""), send_booking_sms)
     record[prefix + "sms_status"] = receipt.status
     stamp = receipt.date.strftime("%d/%m/%Y %H:%M")
     if receipt.status in {"sent", "already_sent"}:
         record[prefix + "sms_sent_at"] = stamp
-        if receipt.status == "sent":
-            record[prefix + "sms_body"] = body
         record.pop(prefix + "sms_error", None)
         return True
     record[prefix + "sms_error"] = stamp
@@ -5730,7 +5744,7 @@ def demande_informations_formations():
                     crm_contact,
                     "sms" if sms_sent else "erreur",
                     "SMS automatique envoyé" if sms_sent else "Échec du SMS automatique",
-                    build_training_information_sms_text(form_data.get("formation")),
+                    demande_entry.get("sms_body", ""),
                 )
         except Exception as e:
             print("❌ Erreur envoi SMS demande informations formations :", e)
@@ -11381,9 +11395,13 @@ def _meta_information_subject(formation):
     return "Formation APS — prochaine session et financement"
 
 
-def _meta_booking_sms_template(data):
-    """Find the current SMS invitation shared by all Meta forms."""
-    template = _crm_named_template(data, "sms", "SMS RDV")
+def _training_booking_sms_template(data):
+    """Find the editable invitation shared by Meta and public information requests."""
+    template_id = data.get("crm_training_booking_sms_template_id")
+    template = next((row for row in data.get("crm_sms_templates", [])
+                     if template_id and row.get("id") == template_id), None)
+    if template is None:
+        template = _crm_named_template(data, "sms", "SMS RDV")
     if template and str(template.get("contenu") or "").strip():
         return template
     return None
@@ -11412,10 +11430,7 @@ def _meta_information_template(data, formation, kind):
             + _META_COURSE_TOKEN
         )
     else:
-        body = (
-            f"Intégrale Academy – Merci pour votre demande sur la formation {formation}. "
-            "Notre équipe est joignable au 04 22 47 07 68. {{ invitation_rdv }}"
-        )
+        body = TRAINING_BOOKING_SMS
     return {
         "id": template_id, "nom": f"{formation} META", "formation": formation, "type": kind,
         "categorie": "META", "sujet": _meta_information_subject(formation) if kind == "email" else "",
@@ -11423,8 +11438,8 @@ def _meta_information_template(data, formation, kind):
     }
 
 
-def _meta_booking_content(contact, *, html):
-    url = _crm_calendly_url(contact)
+def _meta_booking_content(contact, *, html, booking_url=None):
+    url = booking_url or _crm_calendly_url(contact)
     if html:
         return app.jinja_env.get_template("emails/a3p_meta_phone_booking.html").render(
             formation=contact.get("formation") or "A3P", booking_url=url,
@@ -11517,29 +11532,77 @@ class _MetaEmailTextParser(_SecretariatWebsiteTextParser):
         return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
 
 
-def _meta_sms_message(recipient, data_store):
-    """Render the automatic Meta SMS for both delivery and the course preview."""
-    template = _meta_booking_sms_template(data_store)
+def _training_sms_prefilled_link(recipient):
+    course = _crm_formation_code(recipient)
+    if course not in TRAINING_SMS_BOOKING_URLS:
+        return None
+    fields = {"first_name": recipient.get("prenom"), "last_name": recipient.get("nom"),
+              "email": recipient.get("mail")}
+    if fields["last_name"] == "Sans nom":
+        fields.pop("last_name")
+    phone = _normaliser_telephone_sms(recipient.get("telephone"))
+    if 8 <= len(phone) <= 15:
+        # The course agendas collect the callback number in their second question.
+        fields["a2"] = "+" + phone
+    query = urlencode({key: str(value).strip() for key, value in fields.items() if value and str(value).strip()})
+    if not query:
+        return None
+    try:
+        token = training_information_sms.store_booking_prefill(DATA_FILE, course, query)
+    except (sqlite3.Error, OSError):
+        app.logger.warning("Préremplissage SMS indisponible, utilisation de l’agenda de la formation.")
+        return None
+    base = os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "https://assistance-alw9.onrender.com"
+    return f"{base.rstrip('/')}/rdv/{course.lower()}/{token}"
+
+
+@app.get("/rdv/<course>/<token>")
+def training_sms_appointment(course, token):
+    course = course.upper()
+    target = TRAINING_SMS_BOOKING_URLS.get(course)
+    if not target:
+        abort(404)
+    try:
+        query = training_information_sms.read_booking_prefill(DATA_FILE, course, token.removesuffix("."))
+    except (sqlite3.Error, OSError):
+        query = ""
+    if query:
+        target += ("&" if "?" in target else "?") + query
+    response = redirect(target)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+def _training_booking_sms_message(recipient, data_store, *, for_delivery=False):
+    """Render the same invitation for delivery and for the CRM preview."""
+    template = _training_booking_sms_template(data_store)
     if template:
         title = f"SMS automatique « {template['nom']} » envoyé"
+        content = template["contenu"]
     else:
         title = "SMS automatique envoyé"
-        formation = recipient.get("formation") or "A3P"
-        if formation not in _META_INFORMATION_COURSES:
-            return title, build_training_information_sms_text("A3P")
-        template = _meta_information_template(data_store, formation, "sms")
+        formation = recipient.get("formation")
+        content = (_meta_information_template(data_store, formation, "sms")["contenu"]
+                   if formation in _META_INFORMATION_COURSES else TRAINING_BOOKING_SMS)
+    if not str(recipient.get("prenom") or "").strip():
+        content = re.sub(r"^Bonjour\s+\{\{\s*prenom\s*\}\},", "Bonjour,", content)
+    booking_url = TRAINING_SMS_BOOKING_URLS.get(_crm_formation_code(recipient))
+    if for_delivery and re.search(r"\{\{\s*(?:lien_rdv_calendly|invitation_rdv)\s*\}\}", content):
+        booking_url = _training_sms_prefilled_link(recipient) or booking_url
     body = _crm_resolve_message_variables(
-        template["contenu"], recipient, data_store=data_store, meta_booking=True,
+        content, recipient, data_store=data_store, meta_booking=True, booking_url=booking_url,
     )
     return title, body.strip()
 
 
-def _send_meta_information(recipient, data_store):
+def _send_meta_information(recipient, data_store, *, send_email=True):
     """Send the requested course and return the journal entries for this delivery."""
     journal = {"activities": []}
     formation = recipient.get("formation") or "A3P"
     delivery = {"email": False, "sms": False}
-    if recipient.get("mail"):
+    if send_email and recipient.get("mail"):
         subject, html = f"{formation} META", ""
         try:
             include_booking = _meta_phone_booking_allowed(recipient, data_store)
@@ -11579,7 +11642,7 @@ def _send_meta_information(recipient, data_store):
     if recipient.get("telephone"):
         sms_body = f"{formation} META"
         try:
-            sms_title, sms_body = _meta_sms_message(recipient, data_store)
+            sms_title, sms_body = _training_booking_sms_message(recipient, data_store, for_delivery=True)
             delivery["sms"] = bool(send_sms(recipient["telephone"], sms_body))
         except Exception:
             app.logger.exception("Échec du SMS automatique META %s", formation)
@@ -11684,19 +11747,16 @@ def meta_zapier_leads():
             # Persist the lead ID before contacting either provider. A Zapier
             # replay must never repeat a send, even if saving its journal failed.
             formation = crm_payload.get("formation") or _META_DEFAULT_FORMATION
-            recipient = None
-            if formation in _META_INFORMATION_COURSES:
-                # A new form can belong to an existing contact for another course.
-                # Use this submission's coordinates, course and answers for the reply.
+            send_email = created or formation in _META_INFORMATION_COURSES
+            if send_email or crm_payload.get("telephone"):
+                # An existing contact may be requesting another course. Reply using the
+                # details from this submission, and send an A3P information email only once.
                 recipient = contact if created else {
                     **crm_payload, "id": contact["id"],
                     "meta_source": contact["meta_source"],
                     "prenom": _crm_format_first_name(crm_payload.get("prenom")),
                 }
-            elif created and formation == "A3P":
-                recipient = contact
-            if recipient is not None:
-                delivery, activities = _send_meta_information(recipient, data)
+                delivery, activities = _send_meta_information(recipient, data, send_email=send_email)
                 # Providers can take several seconds. Preserve intervening
                 # writes when recording the two outcomes against the receipt.
                 data = load_data()
@@ -11874,17 +11934,20 @@ def _crm_calendly_formation(payload):
     if is_ssiap3(compact):
         return "SSIAP 3", ""
     tracking = payload.get("tracking")
-    level_three_booking = isinstance(tracking, dict) and tracking.get("utm_campaign") == "ssiap3"
+    if re.search(r"\bssiap\s*(?:2|ii)\b", compact):
+        return "SSIAP 2", ""
+    tracked_level = {"ssiap2": "SSIAP 2", "ssiap3": "SSIAP 3"}.get(
+        tracking.get("utm_campaign") if isinstance(tracking, dict) else None)
     if "ssiap" in words or "incendie" in words:
-        return ("SSIAP 3" if level_three_booking else "SSIAP 1"), ""
+        return tracked_level or "SSIAP 1", ""
     if "dirigeant" in words or "desp" in words:
         return "DESP", "VAE" if "vae" in words else "INITIAL"
     if "a3p" in words or "apr" in words or "protection rapprochee" in compact or "garde du corps" in compact:
         return "A3P", ""
     if "aps" in words or "agent de securite" in compact or "agent de prevention" in compact:
         return "APS", ""
-    if level_three_booking:
-        return "SSIAP 3", ""
+    if tracked_level:
+        return tracked_level, ""
     return "", ""
 
 
@@ -12345,8 +12408,8 @@ def _crm_upsert_calendly_appointment(
         "id": str(uuid.uuid4()),
         "created_at": now,
     }
-    if isinstance(tracking, dict) and tracking.get("utm_campaign") == "ssiap3":
-        appointment["booking_course"] = "ssiap3"
+    if isinstance(tracking, dict) and tracking.get("utm_campaign") in ("ssiap2", "ssiap3"):
+        appointment["booking_course"] = tracking["utm_campaign"]
     appointment.update({
         "invitee_uri": invitee_uri,
         "event_uri": event_uri,
@@ -12378,10 +12441,10 @@ def _crm_upsert_calendly_appointment(
     if not appointment.get("booking_course") and appointment["old_invitee"]:
         previous_invitation = next((row for row in appointments
                                     if row.get("invitee_uri") == appointment["old_invitee"]), None)
-        if (previous_invitation and previous_invitation.get("booking_course") == "ssiap3"
+        if (previous_invitation and previous_invitation.get("booking_course") in ("ssiap2", "ssiap3")
                 and not previous_invitation.get("identity_conflict")
                 and _crm_calendly_same_invitee(previous_invitation, appointment)):
-            appointment["booking_course"] = "ssiap3"
+            appointment["booking_course"] = previous_invitation["booking_course"]
 
     previous_contact = _crm_contact(data, appointment.get("contact_id"))
     preferred = _crm_contact(data, contact_id) if contact_id else previous_contact
@@ -14462,7 +14525,9 @@ def _send_secretariat_information_messages(data, entry, contact, *, only=None):
                 preview, detail, title = branded, subject, "E-mail d’information envoyé"
             else:
                 body = _build_secretariat_followup_sms(entry.get("formation"))
-                receipt = _deliver_training_information_sms(recipient, entry.get("formation"), body)
+                receipt = _deliver_training_information_sms(
+                    recipient, entry.get("formation"), lambda: send_sms(recipient, body),
+                )
                 if receipt.status == "already_sent":
                     entry[status_key] = results[kind] = "already_sent"
                     entry[sent_key] = receipt.date.isoformat(timespec="seconds")
@@ -14877,6 +14942,32 @@ def _crm_named_template(data, kind, name):
     expected = str(name).strip().casefold()
     return next((item for item in data.get(f"crm_{kind}_templates", [])
                  if str(item.get("nom") or "").strip().casefold() == expected), None)
+
+
+def _crm_remember_template_version(item):
+    previous = {"nom": item.get("nom", ""), "sujet": item.get("sujet", ""),
+                "contenu": item.get("contenu", ""),
+                "date": item.get("updated_at") or item.get("created_at") or _crm_now()}
+    item["versions"] = [previous, *(item.get("versions") or [])[:19]]
+
+
+def _crm_register_training_booking_sms_once():
+    """Publish the agreed text in SMS RDV once, keeping its history and later edits."""
+    with _CRM_RECONCILIATION_LOCK:
+        if _load_data_snapshot().get("crm_training_booking_sms_template_id"):
+            return
+        data = load_data()
+        template = _crm_named_template(data, "sms", "SMS RDV")
+        if template is None:
+            template = {"id": str(uuid.uuid4()), "type": "sms", "nom": "SMS RDV",
+                        "sujet": "", "categorie": "Général", "usage_count": 0,
+                        "versions": [], "created_at": _crm_now()}
+            data["crm_sms_templates"].append(template)
+        elif template.get("contenu") != TRAINING_BOOKING_SMS:
+            _crm_remember_template_version(template)
+        template.update(contenu=TRAINING_BOOKING_SMS, updated_at=_crm_now())
+        data["crm_training_booking_sms_template_id"] = template["id"]
+        save_data(data)
 
 
 CRM_RELANCE_EMAILS = {
@@ -21161,10 +21252,10 @@ def _crm_templates_payload(data):
             "nom": "META A3P – SMS de suivi",
             "formation": "A3P",
             "sujet": "",
-            "contenu": build_training_information_sms_text("A3P"),
+            "contenu": _training_booking_sms_message({"formation": "A3P", "prenom": "{{ prenom }}"}, data)[1],
         },
     ]
-    booking_sms = _meta_booking_sms_template(data)
+    booking_sms = _training_booking_sms_template(data)
     for formation in _META_INFORMATION_COURSES:
         for kind in ("email", "sms"):
             automatic_meta.append(_meta_information_template(data, formation, kind))
@@ -21894,11 +21985,7 @@ def crm_template(template_id):
             except (ValueError, OverflowError) as exc:
                 return _crm_attachment_error_response(exc)
         old_attachment = item.get("piece_jointe")
-        item.setdefault("versions", []).insert(0, {
-            "nom": item.get("nom", ""), "sujet": item.get("sujet", ""),
-            "contenu": item.get("contenu", ""), "date": item.get("updated_at") or item.get("created_at") or _crm_now(),
-        })
-        item["versions"] = item["versions"][:20]
+        _crm_remember_template_version(item)
         item.update({"nom": name, "sujet": str(payload.get("sujet", item.get("sujet", ""))).strip() if kind == "email" else "", "contenu": content,
                      "categorie": str(payload.get("categorie", item.get("categorie", "Général"))).strip() or "Général", "updated_at": _crm_now()})
         if new_attachment:
@@ -21926,7 +22013,8 @@ def _crm_formation_code(contact):
         return "DESP_VAE" if str(contact.get("desp_type") or "").strip().upper() == "VAE" else "DESP_INIT"
     return {
         SECURITY_APPRENTICESHIP_LABEL.lower(): "PARCOURS_SECURITE_ALTERNANCE",
-        "aps": "APS", "a3p": "A3P", "ssiap": "SSIAP", "ssiap 1": "SSIAP",
+        "aps": "APS", "a3p": "A3P", "ssiap": "SSIAP", "ssiap 1": "SSIAP", "ssiap1": "SSIAP",
+        "ssiap 2": "SSIAP2",
         "ssiap 3": "SSIAP3", "ssiap3": "SSIAP3",
         "chauffeur vtc": "VTC", "vtc": "VTC",
     }.get(formation, str(contact.get("formation") or "").strip().upper())
@@ -21954,6 +22042,9 @@ def _crm_calendly_url(contact):
 
 def _crm_formation_label(contact):
     """Return the complete, customer-facing name used in message templates."""
+    if str(contact.get("formation") or "").strip().upper() == "DESP" and str(
+            contact.get("desp_type") or "").strip().upper() not in {"INITIAL", "VAE"}:
+        return "Dirigeant d’entreprise de sécurité privée (DESP)"
     formation_code = _crm_formation_code(contact)
     labels = {
         "A3P": "Agent de protection physique des personnes (A3P)",
@@ -22021,7 +22112,7 @@ def _crm_today_appointment_variables(contact, data_store=None, now=None):
     }
 
 
-def _crm_resolve_message_variables(content, contact, html=False, data_store=None, *, meta_booking=None):
+def _crm_resolve_message_variables(content, contact, html=False, data_store=None, *, meta_booking=None, booking_url=None):
     """Resolve CRM template variables at preview/send time, never when saving."""
     content = str(content or "")
     if html and _META_COURSE_TOKEN in content and contact.get("formation") in _META_INFORMATION_COURSES:
@@ -22039,7 +22130,7 @@ def _crm_resolve_message_variables(content, contact, html=False, data_store=None
                       content)
     if re.search(r"\{\{\s*invitation_rdv\s*\}\}", resolved):
         allowed = _meta_phone_booking_allowed(contact, data_store) if meta_booking is None else meta_booking
-        invitation = _meta_booking_content(contact, html=html) if allowed else ""
+        invitation = _meta_booking_content(contact, html=html, booking_url=booking_url) if allowed else ""
         resolved = re.sub(r"\{\{\s*invitation_rdv\s*\}\}", lambda _: invitation, resolved)
     variables = {
         "prenom": contact.get("prenom"), "nom": contact.get("nom"),
@@ -22047,7 +22138,7 @@ def _crm_resolve_message_variables(content, contact, html=False, data_store=None
         "telephone": contact.get("telephone"), "formation": _crm_formation_label(contact),
         "lieu": contact.get("lieu"), "statut": contact.get("statut"),
         "dates_formation": contact.get("dates_formation"),
-        "lien_rdv_calendly": _crm_calendly_url(contact),
+        "lien_rdv_calendly": booking_url or _crm_calendly_url(contact),
         **_crm_today_appointment_variables(contact, data_store=data_store),
     }
     for name, value in variables.items():
@@ -22085,7 +22176,7 @@ def crm_meta_template_preview(template_id):
         # A library preview keeps the recipient's first name as a placeholder.
         contact = {"formation": formation, "prenom": "{{ prenom }}"}
         if template_id == prefix + "sms":
-            _, body = _meta_sms_message(contact, data)
+            _, body = _training_booking_sms_message(contact, data)
             return jsonify({"sujet": "", "contenu": body})
         if formation in _META_INFORMATION_COURSES and template_id == prefix + "email":
             template = _meta_information_template(data, formation, "email")

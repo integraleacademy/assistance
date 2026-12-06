@@ -2087,7 +2087,8 @@ def test_crm_templates_include_meta_email_and_sms_for_each_formation(tmp_path, m
     assert "Télécharger mon devis détaillé" not in email["contenu"]
     assert email["contenu"].index("Réserver un rendez-vous téléphonique") < email["contenu"].index("Cette formation permet")
     assert email["contenu"].count("https://calendly.com/integraleacademy/apr") == 1
-    assert sms["contenu"] == application.build_training_information_sms_text("A3P")
+    assert sms["contenu"].startswith("Bonjour {{ prenom }}, c’est Cassandre d’Intégrale Academy.")
+    assert "Agent de protection physique des personnes (A3P)" in sms["contenu"]
     assert "https://calendly.com/integraleacademy/apr" in sms["contenu"]
 
 
@@ -2696,7 +2697,7 @@ def test_meta_a3p_templates_can_be_sent_manually_and_logged(tmp_path, monkeypatc
     assert sent_email["to"] == "nancoro@example.com"
     assert "Bonjour Nancoro" in sent_email["html"]
     assert "{{ prenom }}" not in sent_email["html"]
-    assert sent_sms == {"to": "+33641574512", "body": sms["contenu"]}
+    assert sent_sms == {"to": "+33641574512", "body": sms["contenu"].replace("{{ prenom }}", "Nancoro")}
     titles = {activity["title"] for activity in sms_response.get_json()["activities"]}
     assert titles >= {
         "E-mail META A3P envoyé manuellement",

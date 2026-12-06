@@ -2,6 +2,7 @@ import re
 
 import pytest
 
+from booking_sms_helpers import booking_destination
 import app as application
 
 
@@ -248,7 +249,11 @@ def test_new_a3p_meta_lead_receives_public_form_email_and_sms_without_quote(tmp_
     assert emails[0][1:] == expected
     assert "Télécharger mon devis détaillé" not in emails[0][3]
     assert "/plan/" not in emails[0][3]
-    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P"))]
+    (number, message), = sms
+    assert number == "+33 6 12 34 56 78"
+    assert message.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert "Agent de protection physique des personnes (A3P)" in message
+    assert booking_destination(client, message).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     titles = [activity["title"] for activity in contact["activities"]]
     assert "Devis détaillé créé" not in titles
     assert "E-mail automatique envoyé" in titles
@@ -283,7 +288,11 @@ def test_unmapped_meta_lead_still_receives_a3p_email_and_sms(tmp_path, monkeypat
     assert contact["lieu"] == "Côte d’Azur"
     assert submission["automatic_delivery"] == {"email": True, "sms": True}
     assert emails and "A3P" in emails[0][1]
-    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P"))]
+    (number, message), = sms
+    assert number == "+33 6 12 34 56 78"
+    assert message.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert "Agent de protection physique des personnes (A3P)" in message
+    assert booking_destination(client, message).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     assert {activity["title"] for activity in contact["activities"]} >= {
         "E-mail automatique envoyé", "SMS automatique envoyé",
     }
@@ -314,7 +323,7 @@ def test_every_meta_lead_gets_sms_booking_and_email_booking_starts_at_30(
         assert ("calendly.com/integraleacademy/apr" in content) is booking_allowed
         assert ("rendez-vous" in content.lower() or "rdv téléphonique" in content.lower()) is booking_allowed
         assert "score" not in content.lower()
-    assert "calendly.com/integraleacademy/apr" in sms[0][1]
+    assert booking_destination(client, sms[0][1]).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     assert "score" not in sms[0][1].lower()
     assert "Dossier de présentation" in emails[0][2]
     assert "4200" in emails[0][2]
@@ -367,7 +376,7 @@ def test_booking_uses_the_actual_score_after_meta_answers_are_applied(
     contact = application.load_data()["crm_contacts"][0]
     assert application.calculate_candidate_integration_score(contact)["score"] == expected_score
     assert ("calendly.com" in emails[0][3]) is booking_allowed
-    assert "calendly.com/integraleacademy/apr" in sms[0][1]
+    assert booking_destination(client, sms[0][1]).split("?")[0] == "https://calendly.com/integraleacademy/apr"
 
 
 def test_score_failure_does_not_prevent_meta_email_and_sms(tmp_path, monkeypatch):
@@ -383,7 +392,7 @@ def test_score_failure_does_not_prevent_meta_email_and_sms(tmp_path, monkeypatch
     assert post(client, lead()).status_code == 201
     assert len(emails) == len(sms) == 1
     assert "calendly.com" not in emails[0][3]
-    assert "calendly.com/integraleacademy/apr" in sms[0][1]
+    assert booking_destination(client, sms[0][1]).split("?")[0] == "https://calendly.com/integraleacademy/apr"
 
 
 def test_booking_recomputes_score_with_cached_cnaps_instead_of_stored_score(monkeypatch):
@@ -442,7 +451,7 @@ def test_failed_meta_a3p_deliveries_remain_visible_in_activity_journal(tmp_path,
     assert "'calendly','erreur'" in javascript
 
 
-def test_attached_a3p_meta_lead_does_not_resend_automatic_messages(tmp_path, monkeypatch):
+def test_new_a3p_request_on_an_existing_contact_gets_one_sms_without_repeating_the_email(tmp_path, monkeypatch):
     client = setup_client(tmp_path, monkeypatch)
     data = application.load_data()
     data["crm_contacts"] = [{
@@ -451,14 +460,17 @@ def test_attached_a3p_meta_lead_does_not_resend_automatic_messages(tmp_path, mon
         "formation": "A3P", "activities": [],
     }]
     application.save_data(data)
-    monkeypatch.setattr(application, "send_email_html", lambda *args: (_ for _ in ()).throw(AssertionError("email envoyé")))
-    monkeypatch.setattr(application, "send_sms", lambda *args: (_ for _ in ()).throw(AssertionError("SMS envoyé")))
-
-    response = post(client, lead())
-
-    assert response.status_code == 200
-    assert response.get_json()["result"] == "attached"
-    assert application.load_data()["crm_meta_lead_submissions"][0].get("automatic_delivery") is None
+    emails, messages = [], []
+    monkeypatch.setattr(application, "send_email_html", lambda *args: emails.append(args) or True)
+    monkeypatch.setattr(application, "send_sms", lambda *args: messages.append(args) or True)
+    payload = lead()
+    assert post(client, payload).get_json()["result"] == "attached"
+    assert post(client, payload).get_json()["result"] == "already_processed"
+    (phone, body), = messages
+    assert not emails and phone == payload["Phone Number"]
+    assert body.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert booking_destination(client, body).split("?")[0] == "https://calendly.com/integraleacademy/apr"
+    assert application.load_data()["crm_meta_lead_submissions"][0]["automatic_delivery"] == {"email": False, "sms": True}
 
 
 def test_meta_questions_fill_training_session_funding_and_regulatory_fields(tmp_path, monkeypatch):

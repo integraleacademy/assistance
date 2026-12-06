@@ -11,6 +11,7 @@ import fcntl
 import json
 import logging
 import re
+import secrets
 import sqlite3
 import time
 
@@ -88,6 +89,32 @@ def _journal_path(data_file):
     journal = Path(str(data_file) + ".formation-sms.sqlite3")
     journal.parent.mkdir(parents=True, exist_ok=True)
     return journal
+
+
+def store_booking_prefill(data_file, course, query):
+    """Keep the contact details out of the SMS URL. Reopening it never books a call."""
+    token = secrets.token_urlsafe(16)
+    now = int(time.time())
+    with closing(sqlite3.connect(_journal_path(data_file), timeout=5)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS booking_prefill (
+            token_hash TEXT PRIMARY KEY, course TEXT NOT NULL, query TEXT NOT NULL, expires INTEGER NOT NULL
+        )""")
+        db.execute("DELETE FROM booking_prefill WHERE expires <= ?", (now,))
+        db.execute("INSERT INTO booking_prefill VALUES (?, ?, ?, ?)",
+                   (sha256(token.encode()).hexdigest(), course, query, now + 30 * 86400))
+    return token
+
+
+def read_booking_prefill(data_file, course, token):
+    path = Path(str(data_file) + ".formation-sms.sqlite3")
+    if not path.is_file() or not re.fullmatch(r"[A-Za-z0-9_-]{22}", token):
+        return ""
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_prefill'").fetchone():
+            return ""
+        row = db.execute("SELECT query FROM booking_prefill WHERE token_hash=? AND course=? AND expires>?",
+                         (sha256(token.encode()).hexdigest(), course, int(time.time()))).fetchone()
+    return row[0] if row else ""
 
 
 def _initialize(db, now, load_history, normalize):

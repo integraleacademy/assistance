@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from booking_sms_helpers import booking_destination
 from crm_app import legacy_app as app
 from crm_aircall_ai import normalize_training
 from crm_public_sessions import _public_calendar, website_ssiap_selection
@@ -48,7 +49,8 @@ def test_form_contact_quote_and_followup(intake):
         assert "SSIAP 1" not in text and "cassandre-integraleacademy/15min" not in text
         assert "/documents/programme-ssiap-3.pdf" in text and SSIAP3_BOOKING_URL in text
         assert "18 octobre" in text and "2 décembre" in text
-    assert "SSIAP 3" in request_row["sms_body"] and SSIAP3_BOOKING_URL in request_row["sms_body"]
+    assert "SSIAP 3" in request_row["sms_body"]
+    assert booking_destination(intake, request_row["sms_body"]).startswith(SSIAP3_BOOKING_URL + "&")
     model = next(m for m in intake.get("/api/crm/templates").get_json()["automatic_email"] if m["id"] == "automatic-ssiap3")
     assert model["formation"] == "SSIAP3" and "SSIAP 3" in model["sujet"]
     assert app._crm_formation_code(contact) == "SSIAP3"
@@ -150,12 +152,13 @@ def test_crm_preview_uses_same_sections_as_level_one_and_shows_price_in_header(i
     ).replace(SSIAP_BOOKING_URL, SSIAP3_BOOKING_URL)
 
 
-def test_untagged_rescheduling_keeps_the_project_only_for_the_same_invitee(intake):
+@pytest.mark.parametrize("level", [2, 3])
+def test_untagged_rescheduling_keeps_the_project_only_for_the_same_invitee(intake, level):
     data = app.load_data()
     base = {"id": "one", "formation": "SSIAP 1", "prenom": "Camille", "nom": "Exemple",
             "telephone": "0600000000", "mail": "test@example.invalid", "statut": "Nouveaux"}
-    level3 = dict(base, id="three", formation="SSIAP 3", meta_course_root_id="one")
-    data["crm_contacts"] = [base, level3]
+    project = dict(base, id="project", formation=f"SSIAP {level}", meta_course_root_id="one")
+    data["crm_contacts"] = [base, project]
 
     def invitation(key):
         uri = "https://api.calendly.com/scheduled_events/" + key
@@ -166,14 +169,14 @@ def test_untagged_rescheduling_keeps_the_project_only_for_the_same_invitee(intak
                                     "start_time": "2099-10-15T10:00:00Z",
                                     "end_time": "2099-10-15T10:15:00Z"}}
 
-    initial = dict(invitation("first"), tracking={"utm_campaign": "ssiap3"})
+    initial = dict(invitation("first"), tracking={"utm_campaign": f"ssiap{level}"})
     app._crm_upsert_calendly_appointment(data, initial)
     moved = dict(invitation("second"), old_invitee=initial["uri"])
     appointment, contact = app._crm_upsert_calendly_appointment(data, moved)
-    assert appointment["booking_course"] == "ssiap3" and contact["id"] == "three"
+    assert appointment["booking_course"] == f"ssiap{level}" and contact["id"] == "project"
     replay, contact = app._crm_upsert_calendly_appointment(data, invitation("second"))
-    assert replay["id"] == appointment["id"] and contact["id"] == "three"
+    assert replay["id"] == appointment["id"] and contact["id"] == "project"
     unrelated = dict(invitation("another"), old_invitee=initial["uri"], email="other@example.invalid",
                      name="Autre Personne", questions_and_answers=[])
     other, _ = app._crm_upsert_calendly_appointment(data, unrelated)
-    assert not other.get("booking_course") and other.get("contact_id") != "three"
+    assert not other.get("booking_course") and other.get("contact_id") != "project"

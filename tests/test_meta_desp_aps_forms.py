@@ -3,6 +3,7 @@ import re
 import html5lib
 import pytest
 
+from booking_sms_helpers import booking_destination, sms_link
 import app as application
 from crm_external_access import contact_payload
 from test_meta_zapier_webhook import lead, post, setup_client
@@ -627,12 +628,13 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
     for message in emails[0][2:]:
         assert (url in message) == (score >= 30)
         assert "{{" not in message
-    assert url in sms[0][1] and "{{" not in sms[0][1]
+    assert booking_destination(client, sms[0][1]).split("?")[0] == url and "{{" not in sms[0][1]
 
 
 @pytest.mark.parametrize("form_id,route,course,label,slug", [
     ("1124725393644713", "VAE", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)", "dirigeant"),
     ("2007914916834027", "Formation initiale", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – initial)", "dirigeant"),
+    ("1124725393644713", "Je ne sais pas encore", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP)", "dirigeant"),
     ("1665286434987197", "", "APS", "Agent de prévention et de sécurité (APS)", "aps"),
     ("1031503583183780", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
     ("formulaire-inconnu", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
@@ -664,7 +666,8 @@ def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
     if route:
         payload["Quel parcours DESP souhaitez-vous ?"] = route
     assert post(client, payload).status_code == 201
-    expected = f"Bonjour Lina,\n{label}\n{url}"
+    assert booking_destination(client, sent[0][1]).split("?")[0] == url
+    expected = f"Bonjour Lina,\n{label}\n{sms_link(sent[0][1])}"
     assert sent == [(payload["Phone Number"], expected)]
     assert client.patch(model_url, json={"contenu": "Nouvelle invitation {{ prenom }}"}).status_code == 200
     assert post(client, payload).get_json()["result"] == "already_processed"
@@ -677,7 +680,8 @@ def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
 
 @pytest.mark.parametrize("course", ["APS", "A3P", "DESP"])
 @pytest.mark.parametrize("rdv_content", [None, "   ", "Invitation : {{ invitation_rdv }}"])
-def test_sms_only_invites_without_calculating_a_score(monkeypatch, course, rdv_content):
+def test_sms_only_invites_without_calculating_a_score(tmp_path, monkeypatch, course, rdv_content):
+    client = setup_client(tmp_path, monkeypatch)
     monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: pytest.fail("Scoring SMS"))
     sent = []
     monkeypatch.setattr(application, "send_sms", lambda number, body: sent.append(body) or True)
@@ -686,7 +690,8 @@ def test_sms_only_invites_without_calculating_a_score(monkeypatch, course, rdv_c
     with application.app.test_request_context("/"):
         delivery, journal = application._send_meta_information(contact, data)
     assert delivery["sms"] and len(sent) == 1 and sent[0].strip()
-    assert application._crm_calendly_url(contact) in sent[0] and "{{" not in sent[0]
+    assert booking_destination(client, sent[0]).split("?")[0] == application._crm_calendly_url(contact)
+    assert "{{" not in sent[0]
     if rdv_content and rdv_content.strip():
         assert sent[0].startswith("Invitation : ")
         assert journal[0]["title"] == "SMS automatique « SMS RDV » envoyé"
