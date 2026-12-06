@@ -251,7 +251,7 @@ def test_training_place_dates_and_cpf_tier_offer_explicit_choices():
 def test_meta_answers_are_visible_and_distinct_from_financial_confirmations():
     source = CRM_JS.read_text(encoding="utf-8")
     helpers = source[source.index("function metaFieldPlaceholder("):source.index("function selectField(")]
-    escape = next(line for line in source.splitlines() if line.startswith("const esc="))
+    escape = "\n".join(line for line in source.splitlines() if line.startswith(("const escapeHtml=", "const esc=")))
     script = escape + helpers + r"""
 const assert=require('node:assert/strict');
 global.window=global;

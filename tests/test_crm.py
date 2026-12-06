@@ -1791,11 +1791,7 @@ def test_tracking_card_can_expand_and_displays_secretariat_origin():
     assert '<label>Commentaires</label>' not in tracking
     assert 'name="commentaires"' not in tracking
     assert 'id="rephraseComments"' not in tracking
-    assert (
-        "const originField=page.querySelector('#trackingCard [name=\"origine\"]')?.closest('.field')"
-        in crm_js
-    )
-    assert "originField?.insertAdjacentHTML('afterend'" in crm_js
+    assert '${contactTrackingClickFields(c)}' in tracking
     assert "contact-origin-history" not in crm_js
     assert '#trackingCard textarea[name="commentaires"]' not in crm_js
 
@@ -2470,7 +2466,11 @@ def test_crm_contact_page_displays_google_ads_gclid():
 
     assert "'Google Ads','Google','Site internet'" in crm_js
     assert 'GCLID Google Ads' in crm_js
-    assert '${contactGclidHeader(c)}' in crm_js
+    header = crm_js.split("function contactHeaderEditor(", 1)[1].split("\n}", 1)[0]
+    tracking = crm_js.split('id="trackingCard"', 1)[1].split('</details>', 1)[0]
+    assert 'gclid' not in header.lower() and 'contactTrackingClickFields' not in header
+    assert '${contactTrackingClickFields(c)}' in tracking
+    assert crm_js.count('${contactTrackingClickFields(c)}') == 1
     assert 'aria-label="Copier le GCLID"' in crm_js
     assert 'Aucun GCLID enregistré' in crm_js
     helpers = crm_js[crm_js.index("function contactGoogleClickValue"):crm_js.index("function contactHeaderEditor")]
@@ -2479,14 +2479,16 @@ def test_crm_contact_page_displays_google_ads_gclid():
 const assert = require('node:assert/strict');
 const C = {external_meta: false};
 const click = 'AbC+rendez-vouss<&';
-assert.ok(contactGclidHeader({formulaire: {gclid:click}}).includes('data-copy-contact="AbC+rendez-vouss&lt;&amp;"'));
-assert.ok(contactGclidHeader({google_ads_identifier_type:'GCLID', google_ads_identifier:'Exact_1'}).includes('Exact_1'));
+assert.ok(contactTrackingClickFields({formulaire: {gclid:click}}).includes('data-copy-contact="AbC+rendez-vouss&lt;&amp;"'));
+assert.ok(contactTrackingClickFields({google_ads_identifier_type:'GCLID', google_ads_identifier:'Exact_1'}).includes('Exact_1'));
 const braid = {google_ads_identifier_type:'WBRAID', google_ads_identifier:'alternate', wbraid:'alternate'};
-assert.ok(contactGclidHeader(braid).includes('Aucun GCLID enregistré'));
-assert.equal(contactGoogleClickValue(braid,'wbraid'), 'alternate');
+assert.ok(contactTrackingClickFields(braid).includes('Aucun GCLID enregistré'));
+assert.match(contactTrackingClickFields(braid), /WBRAID Google Ads<.*value="alternate"/);
+assert.ok(!contactTrackingClickFields(braid).includes('data-copy-contact'));
+assert.ok(!contactTrackingClickFields({}).includes('data-copy-contact'));
 assert.equal(contactGoogleClickValue({gclid:'new', formulaire:{gclid:'old'}},'gclid'), 'new');
 C.external_meta = true;
-assert.equal(contactGclidHeader({gclid:click}), '');
+assert.equal(contactTrackingClickFields({gclid:click}), '');
 """
     subprocess.run(["node", "-e", script], check=True)
 
