@@ -624,9 +624,10 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
     assert "Dossier Lina" in emails[0][2] and "Dossier Lina" in emails[0][3]
     assert 'class="cover-art"' in emails[0][3] and emails[0][3].count(url) == int(score >= 30)
     assert "Cassandre MENARD" in emails[0][3] and sms[0][1].startswith("Projet Lina.")
-    for message in (*emails[0][2:], sms[0][1]):
+    for message in emails[0][2:]:
         assert (url in message) == (score >= 30)
         assert "{{" not in message
+    assert url in sms[0][1] and "{{" not in sms[0][1]
 
 
 @pytest.mark.parametrize("form_id,route,course,label,slug", [
@@ -636,12 +637,13 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
     ("1031503583183780", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
     ("formulaire-inconnu", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
 ])
+@pytest.mark.parametrize("score", [None, 0, 29, 30, 100])
 def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
-        tmp_path, monkeypatch, form_id, route, course, label, slug):
+        tmp_path, monkeypatch, form_id, route, course, label, slug, score):
     client = setup_client(tmp_path, monkeypatch)
     with client.session_transaction() as session:
         session["user_email"] = next(iter(application.USERS))
-    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": 30})
+    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": score})
     sent = []
     monkeypatch.setattr(application, "send_sms", lambda *args: sent.append(args) or True)
     model = client.post("/api/crm/templates", json={
@@ -654,13 +656,15 @@ def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
     course_sms = f"automatic-meta-{course.lower()}-sms"
     models = client.get("/api/crm/templates").get_json()
     assert models["meta_booking_sms_name"] == "SMS RDV"
-    assert "calendly.com" not in client.get(f"/api/crm/templates/{course_sms}/meta-preview").get_json()["contenu"]
+    url = f"https://calendly.com/integraleacademy/{slug}"
+    preview = client.get(f"/api/crm/templates/{course_sms}/meta-preview").get_json()["contenu"]
+    assert preview.startswith("Bonjour {{ prenom }},\n") and preview.endswith("\n" + url)
 
     payload = lead(form_id=form_id)
     if route:
         payload["Quel parcours DESP souhaitez-vous ?"] = route
     assert post(client, payload).status_code == 201
-    expected = f"Bonjour Lina,\n{label}\nhttps://calendly.com/integraleacademy/{slug}"
+    expected = f"Bonjour Lina,\n{label}\n{url}"
     assert sent == [(payload["Phone Number"], expected)]
     assert client.patch(model_url, json={"contenu": "Nouvelle invitation {{ prenom }}"}).status_code == 200
     assert post(client, payload).get_json()["result"] == "already_processed"
@@ -672,19 +676,23 @@ def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
 
 
 @pytest.mark.parametrize("course", ["APS", "A3P", "DESP"])
-@pytest.mark.parametrize("score,rdv_content", [(29, "Invitation réservée"), (60, "   ")])
-def test_other_meta_messages_keep_their_course_sms(monkeypatch, course, score, rdv_content):
-    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": score})
+@pytest.mark.parametrize("rdv_content", [None, "   ", "Invitation : {{ invitation_rdv }}"])
+def test_sms_only_invites_without_calculating_a_score(monkeypatch, course, rdv_content):
+    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: pytest.fail("Scoring SMS"))
     sent = []
     monkeypatch.setattr(application, "send_sms", lambda number, body: sent.append(body) or True)
-    data = {"crm_sms_templates": [{"nom": "SMS RDV", "contenu": rdv_content}]}
+    data = {"crm_sms_templates": [] if rdv_content is None else [{"nom": "SMS RDV", "contenu": rdv_content}]}
     contact = {"formation": course, "telephone": "0600000000"}
     with application.app.test_request_context("/"):
         delivery, journal = application._send_meta_information(contact, data)
     assert delivery["sms"] and len(sent) == 1 and sent[0].strip()
-    assert "Invitation réservée" not in sent[0]
-    assert ("calendly.com/" in sent[0]) == (score >= 30)
-    assert journal[0]["title"] == "SMS automatique envoyé" and journal[0]["detail"] == sent[0]
+    assert application._crm_calendly_url(contact) in sent[0] and "{{" not in sent[0]
+    if rdv_content and rdv_content.strip():
+        assert sent[0].startswith("Invitation : ")
+        assert journal[0]["title"] == "SMS automatique « SMS RDV » envoyé"
+    else:
+        assert journal[0]["title"] == "SMS automatique envoyé"
+    assert journal[0]["detail"] == sent[0]
 
 
 def test_new_course_lead_uses_only_its_submitted_coordinates_and_course(tmp_path, monkeypatch):

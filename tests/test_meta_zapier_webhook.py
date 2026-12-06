@@ -248,7 +248,7 @@ def test_new_a3p_meta_lead_receives_public_form_email_and_sms_without_quote(tmp_
     assert emails[0][1:] == expected
     assert "Télécharger mon devis détaillé" not in emails[0][3]
     assert "/plan/" not in emails[0][3]
-    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P", include_phone_booking=False))]
+    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P"))]
     titles = [activity["title"] for activity in contact["activities"]]
     assert "Devis détaillé créé" not in titles
     assert "E-mail automatique envoyé" in titles
@@ -283,7 +283,7 @@ def test_unmapped_meta_lead_still_receives_a3p_email_and_sms(tmp_path, monkeypat
     assert contact["lieu"] == "Côte d’Azur"
     assert submission["automatic_delivery"] == {"email": True, "sms": True}
     assert emails and "A3P" in emails[0][1]
-    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P", include_phone_booking=False))]
+    assert sms == [("+33 6 12 34 56 78", application.build_training_information_sms_text("A3P"))]
     assert {activity["title"] for activity in contact["activities"]} >= {
         "E-mail automatique envoyé", "SMS automatique envoyé",
     }
@@ -293,7 +293,7 @@ def test_unmapped_meta_lead_still_receives_a3p_email_and_sms(tmp_path, monkeypat
     (0, False), (29, False), (30, True), (58, True), (100, True),
     (None, False), ("indisponible", False),
 ])
-def test_every_meta_lead_gets_both_messages_but_booking_starts_at_30(
+def test_every_meta_lead_gets_sms_booking_and_email_booking_starts_at_30(
         tmp_path, monkeypatch, score, booking_allowed):
     client = setup_client(tmp_path, monkeypatch)
     emails, sms = [], []
@@ -310,10 +310,12 @@ def test_every_meta_lead_gets_both_messages_but_booking_starts_at_30(
     assert application.load_data()["crm_meta_lead_submissions"][0]["automatic_delivery"] == {
         "email": True, "sms": True,
     }
-    for content in (emails[0][2], emails[0][3], sms[0][1]):
+    for content in (emails[0][2], emails[0][3]):
         assert ("calendly.com/integraleacademy/apr" in content) is booking_allowed
         assert ("rendez-vous" in content.lower() or "rdv téléphonique" in content.lower()) is booking_allowed
         assert "score" not in content.lower()
+    assert "calendly.com/integraleacademy/apr" in sms[0][1]
+    assert "score" not in sms[0][1].lower()
     assert "Dossier de présentation" in emails[0][2]
     assert "4200" in emails[0][2]
     assert "formation" in sms[0][1]
@@ -365,7 +367,7 @@ def test_booking_uses_the_actual_score_after_meta_answers_are_applied(
     contact = application.load_data()["crm_contacts"][0]
     assert application.calculate_candidate_integration_score(contact)["score"] == expected_score
     assert ("calendly.com" in emails[0][3]) is booking_allowed
-    assert ("calendly.com" in sms[0][1]) is booking_allowed
+    assert "calendly.com/integraleacademy/apr" in sms[0][1]
 
 
 def test_score_failure_does_not_prevent_meta_email_and_sms(tmp_path, monkeypatch):
@@ -380,7 +382,8 @@ def test_score_failure_does_not_prevent_meta_email_and_sms(tmp_path, monkeypatch
     monkeypatch.setattr(application, "calculate_candidate_integration_score", unavailable)
     assert post(client, lead()).status_code == 201
     assert len(emails) == len(sms) == 1
-    assert "calendly.com" not in emails[0][3] + sms[0][1]
+    assert "calendly.com" not in emails[0][3]
+    assert "calendly.com/integraleacademy/apr" in sms[0][1]
 
 
 def test_booking_recomputes_score_with_cached_cnaps_instead_of_stored_score(monkeypatch):

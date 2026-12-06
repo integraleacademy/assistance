@@ -11339,7 +11339,7 @@ def _meta_phone_booking_allowed(contact, data_store=None):
     try:
         score = calculate_candidate_integration_score(contact, snapshot).get("score")
     except Exception:
-        app.logger.exception("Score META indisponible : messages envoyés sans invitation au rendez-vous")
+        app.logger.exception("Score META indisponible pour l’invitation au rendez-vous par e-mail")
         return False
     return isinstance(score, (int, float)) and META_PHONE_BOOKING_MIN_SCORE <= score <= 100
 
@@ -11517,17 +11517,33 @@ class _MetaEmailTextParser(_SecretariatWebsiteTextParser):
         return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
 
 
+def _meta_sms_message(recipient, data_store):
+    """Render the automatic Meta SMS for both delivery and the course preview."""
+    template = _meta_booking_sms_template(data_store)
+    if template:
+        title = f"SMS automatique « {template['nom']} » envoyé"
+    else:
+        title = "SMS automatique envoyé"
+        formation = recipient.get("formation") or "A3P"
+        if formation not in _META_INFORMATION_COURSES:
+            return title, build_training_information_sms_text("A3P")
+        template = _meta_information_template(data_store, formation, "sms")
+    body = _crm_resolve_message_variables(
+        template["contenu"], recipient, data_store=data_store, meta_booking=True,
+    )
+    return title, body.strip()
+
+
 def _send_meta_information(recipient, data_store):
     """Send the requested course and return the journal entries for this delivery."""
     journal = {"activities": []}
     formation = recipient.get("formation") or "A3P"
-    include_booking = _meta_phone_booking_allowed(recipient, data_store)
-    editable = formation in _META_INFORMATION_COURSES
     delivery = {"email": False, "sms": False}
     if recipient.get("mail"):
         subject, html = f"{formation} META", ""
         try:
-            if editable:
+            include_booking = _meta_phone_booking_allowed(recipient, data_store)
+            if formation in _META_INFORMATION_COURSES:
                 template = _meta_information_template(data_store, formation, "email")
                 subject = _crm_resolve_message_variables(
                     template["sujet"] or template["nom"], recipient, data_store=data_store,
@@ -11562,19 +11578,8 @@ def _send_meta_information(recipient, data_store):
         )
     if recipient.get("telephone"):
         sms_body = f"{formation} META"
-        sms_title = "SMS automatique envoyé"
         try:
-            booking_sms = _meta_booking_sms_template(data_store) if include_booking else None
-            if booking_sms or editable:
-                template = booking_sms or _meta_information_template(data_store, formation, "sms")
-                if booking_sms:
-                    sms_title = f"SMS automatique « {booking_sms['nom']} » envoyé"
-                sms_body = _crm_resolve_message_variables(
-                    template["contenu"], recipient, data_store=data_store,
-                    meta_booking=include_booking,
-                ).strip()
-            else:
-                sms_body = build_training_information_sms_text("A3P", include_phone_booking=include_booking)
+            sms_title, sms_body = _meta_sms_message(recipient, data_store)
             delivery["sms"] = bool(send_sms(recipient["telephone"], sms_body))
         except Exception:
             app.logger.exception("Échec du SMS automatique META %s", formation)
@@ -22075,25 +22080,20 @@ def crm_saved_email_preview(template_id):
 @login_required
 def crm_meta_template_preview(template_id):
     data = load_data()
-    if template_id == "automatic-meta-a3p-sms":
-        body = build_training_information_sms_text("A3P", include_phone_booking=not _meta_booking_sms_template(data))
-        return jsonify({"sujet": "", "contenu": body})
-    for formation in _META_INFORMATION_COURSES:
-        for kind in ("email", "sms"):
-            if template_id != f"automatic-meta-{formation.lower()}-{kind}":
-                continue
-            template = _meta_information_template(data, formation, kind)
-            # No recipient is selected in the library. Keep the variable in the preview and copied HTML.
-            contact = {"formation": formation, "prenom": "{{ prenom }}"}
+    for formation in ("A3P", *_META_INFORMATION_COURSES):
+        prefix = f"automatic-meta-{formation.lower()}-"
+        # A library preview keeps the recipient's first name as a placeholder.
+        contact = {"formation": formation, "prenom": "{{ prenom }}"}
+        if template_id == prefix + "sms":
+            _, body = _meta_sms_message(contact, data)
+            return jsonify({"sujet": "", "contenu": body})
+        if formation in _META_INFORMATION_COURSES and template_id == prefix + "email":
+            template = _meta_information_template(data, formation, "email")
             body = _crm_resolve_message_variables(
-                template["contenu"], contact, html=kind == "email", data_store=data,
-                # With a separate invitation, this SMS is only sent without booking.
-                meta_booking=kind != "sms" or not _meta_booking_sms_template(data),
+                template["contenu"], contact, html=True, data_store=data, meta_booking=True,
             )
             subject = _crm_resolve_message_variables(template["sujet"], contact, data_store=data)
-            if kind == "email":
-                body = _crm_email_html(body, contact, saved=True)
-            return jsonify({"sujet": subject, "contenu": body})
+            return jsonify({"sujet": subject, "contenu": _crm_email_html(body, contact, saved=True)})
     return jsonify({"error": "Modèle META introuvable."}), 404
 
 
