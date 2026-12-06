@@ -11381,12 +11381,11 @@ def _meta_information_subject(formation):
     return "Formation APS — prochaine session et financement"
 
 
-def _meta_booking_sms_template(data, formation):
-    """Find the saved invitation for DESP leads who are offered a phone appointment."""
-    if formation == "DESP":
-        template = _crm_named_template(data, "sms", "SMS RDV")
-        if template and str(template.get("contenu") or "").strip():
-            return template
+def _meta_booking_sms_template(data):
+    """Find the current SMS invitation shared by all Meta forms."""
+    template = _crm_named_template(data, "sms", "SMS RDV")
+    if template and str(template.get("contenu") or "").strip():
+        return template
     return None
 
 
@@ -11565,8 +11564,8 @@ def _send_meta_information(recipient, data_store):
         sms_body = f"{formation} META"
         sms_title = "SMS automatique envoyé"
         try:
-            if editable:
-                booking_sms = _meta_booking_sms_template(data_store, formation) if include_booking else None
+            booking_sms = _meta_booking_sms_template(data_store) if include_booking else None
+            if booking_sms or editable:
                 template = booking_sms or _meta_information_template(data_store, formation, "sms")
                 if booking_sms:
                     sms_title = f"SMS automatique « {booking_sms['nom']} » envoyé"
@@ -21160,12 +21159,10 @@ def _crm_templates_payload(data):
             "contenu": build_training_information_sms_text("A3P"),
         },
     ]
+    booking_sms = _meta_booking_sms_template(data)
     for formation in _META_INFORMATION_COURSES:
         for kind in ("email", "sms"):
-            template = _meta_information_template(data, formation, kind)
-            if kind == "sms" and (booking_sms := _meta_booking_sms_template(data, formation)):
-                template = {**template, "booking_template_name": booking_sms["nom"]}
-            automatic_meta.append(template)
+            automatic_meta.append(_meta_information_template(data, formation, kind))
     return {
         "email": [
             {**template, "contenu": _crm_refresh_email_signature(template.get("contenu"), saved=True)}
@@ -21174,6 +21171,7 @@ def _crm_templates_payload(data):
         "sms": [template for template in data["crm_sms_templates"] if not template.get("meta_information")],
         "automatic_email": automatic_email,
         "automatic_meta": automatic_meta,
+        "meta_booking_sms_name": booking_sms["nom"] if booking_sms else "",
         "email_starter": email_starter,
         "email_free_starter": email_free_starter,
     }
@@ -22077,6 +22075,9 @@ def crm_saved_email_preview(template_id):
 @login_required
 def crm_meta_template_preview(template_id):
     data = load_data()
+    if template_id == "automatic-meta-a3p-sms":
+        body = build_training_information_sms_text("A3P", include_phone_booking=not _meta_booking_sms_template(data))
+        return jsonify({"sujet": "", "contenu": body})
     for formation in _META_INFORMATION_COURSES:
         for kind in ("email", "sms"):
             if template_id != f"automatic-meta-{formation.lower()}-{kind}":
@@ -22087,7 +22088,7 @@ def crm_meta_template_preview(template_id):
             body = _crm_resolve_message_variables(
                 template["contenu"], contact, html=kind == "email", data_store=data,
                 # With a separate invitation, this SMS is only sent without booking.
-                meta_booking=kind != "sms" or not _meta_booking_sms_template(data, formation),
+                meta_booking=kind != "sms" or not _meta_booking_sms_template(data),
             )
             subject = _crm_resolve_message_variables(template["sujet"], contact, data_store=data)
             if kind == "email":

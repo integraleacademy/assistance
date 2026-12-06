@@ -629,7 +629,15 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
         assert "{{" not in message
 
 
-def test_desp_meta_booking_uses_the_current_sms_rdv_and_keeps_the_sent_text(tmp_path, monkeypatch):
+@pytest.mark.parametrize("form_id,route,course,label,slug", [
+    ("1124725393644713", "VAE", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)", "dirigeant"),
+    ("2007914916834027", "Formation initiale", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – initial)", "dirigeant"),
+    ("1665286434987197", "", "APS", "Agent de prévention et de sécurité (APS)", "aps"),
+    ("1031503583183780", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
+    ("formulaire-inconnu", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
+])
+def test_meta_invitation_uses_current_sms_rdv_and_keeps_sent_text(
+        tmp_path, monkeypatch, form_id, route, course, label, slug):
     client = setup_client(tmp_path, monkeypatch)
     with client.session_transaction() as session:
         session["user_email"] = next(iter(application.USERS))
@@ -643,15 +651,16 @@ def test_desp_meta_booking_uses_the_current_sms_rdv_and_keeps_the_sent_text(tmp_
     assert client.patch(model_url, json={
         "contenu": "Bonjour {{ prenom }},\n{{ formation }}\n{{ lien_rdv_calendly }}",
     }).status_code == 200
-    course_sms = "automatic-meta-desp-sms"
+    course_sms = f"automatic-meta-{course.lower()}-sms"
     models = client.get("/api/crm/templates").get_json()
-    assert next(t for t in models["automatic_meta"] if t["id"] == course_sms)["booking_template_name"] == "SMS RDV"
+    assert models["meta_booking_sms_name"] == "SMS RDV"
     assert "calendly.com" not in client.get(f"/api/crm/templates/{course_sms}/meta-preview").get_json()["contenu"]
 
-    payload = lead(**{"form_id": "1124725393644713", "Quel parcours DESP souhaitez-vous ?": "VAE"})
+    payload = lead(form_id=form_id)
+    if route:
+        payload["Quel parcours DESP souhaitez-vous ?"] = route
     assert post(client, payload).status_code == 201
-    expected = ("Bonjour Lina,\nDirigeant d’entreprise de sécurité privée (DESP – VAE)\n"
-                "https://calendly.com/integraleacademy/dirigeant")
+    expected = f"Bonjour Lina,\n{label}\nhttps://calendly.com/integraleacademy/{slug}"
     assert sent == [(payload["Phone Number"], expected)]
     assert client.patch(model_url, json={"contenu": "Nouvelle invitation {{ prenom }}"}).status_code == 200
     assert post(client, payload).get_json()["result"] == "already_processed"
@@ -662,12 +671,8 @@ def test_desp_meta_booking_uses_the_current_sms_rdv_and_keeps_the_sent_text(tmp_
     assert activity["detail"] == expected
 
 
-@pytest.mark.parametrize("course,score,rdv_content", [
-    ("DESP", 29, "Invitation réservée"),
-    ("APS", 60, "Invitation réservée"),
-    ("A3P", 60, "Invitation réservée"),
-    ("DESP", 60, "   "),
-])
+@pytest.mark.parametrize("course", ["APS", "A3P", "DESP"])
+@pytest.mark.parametrize("score,rdv_content", [(29, "Invitation réservée"), (60, "   ")])
 def test_other_meta_messages_keep_their_course_sms(monkeypatch, course, score, rdv_content):
     monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": score})
     sent = []

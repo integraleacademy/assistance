@@ -2971,12 +2971,14 @@ function templatesPage(){
   return withMessageTemplates(templatesPage);
  }
  const automatic=templates.automatic_email||[],automaticMeta=templates.automatic_meta||[];
+ const metaDeliveryHelp=templates.meta_booking_sms_name
+  ? `Les SMS d’information ci-dessous sont envoyés en dessous de 30/100. Dès 30/100, toutes les formations utilisent le modèle « ${esc(templates.meta_booking_sms_name)} » pour inviter à réserver un appel.`
+  : 'Chaque nouvelle piste reçoit les messages de sa formation. L’invitation à réserver un appel s’ajoute à partir de 30/100.';
  const automaticMetaSection=`<details class="card automatic-template-card" open><summary class="card-head"><div>
-  <h2>Messages automatiques META</h2><small>Chaque nouvelle piste reçoit les messages de sa formation. L’invitation à réserver un appel s’ajoute à partir de 30/100.</small></div>
+  <h2>Messages automatiques META</h2><small>${metaDeliveryHelp}</small></div>
   <span class="automatic-template-meta"><span class="automatic-template-count">${automaticMeta.length} messages</span><span class="automatic-template-chevron" aria-hidden="true">⌄</span></span></summary>
   <div class="template-list">${automaticMeta.map((t,i)=>`<div class="template-row"><div class="template-summary"><b>${esc(t.nom)}</b>
    <small>${t.type==='email'?esc(t.sujet):esc(t.contenu).slice(0,110)}</small><span class="automatic-template-badge">${t.type==='email'?'E-mail':'SMS'} automatique · META · ${esc(t.formation)}</span>
-   ${t.booking_template_name?`<small>Pour inviter à prendre rendez-vous, le CRM utilise « ${esc(t.booking_template_name)} ».</small>`:''}
    ${t.type==='email'?templateAttachmentBadge(t):''}</div><div class="template-actions">
    <button class="btn" data-preview-automatic-meta="${i}" aria-label="Prévisualiser ${t.type==='email'?'l’e-mail':'le SMS'} ${esc(t.nom)}">Prévisualiser</button>
    ${t.meta_information?`<button class="btn" data-edit-automatic-meta="${i}" aria-label="Modifier ${t.type==='email'?'l’e-mail':'le SMS'} ${esc(t.nom)}">Modifier</button>`:''}
@@ -2994,7 +2996,7 @@ function templatesPage(){
  document.querySelectorAll('[data-preview-automatic-meta]').forEach(button=>button.onclick=async()=>{
   const template=automaticMeta[Number(button.dataset.previewAutomaticMeta)];
   try{
-   const preview=template.meta_information?await api(`/api/crm/templates/${encodeURIComponent(template.id)}/meta-preview`):template;
+   const preview=template.meta_information||template.type==='sms'?await api(`/api/crm/templates/${encodeURIComponent(template.id)}/meta-preview`):template;
    if(template.type==='sms')previewModal(smsPreviewHtml(preview.contenu),false,null,{contenu:preview.contenu,destinataire:''});
    else previewModal(preview.contenu,true,{sujet:preview.sujet,contenu:preview.contenu,template_id:template.id});
   }catch(error){toast(error.message,true)}
