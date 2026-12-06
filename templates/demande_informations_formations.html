@@ -2,13 +2,13 @@
 <html lang="fr">
 <head>
 
-  <!-- Google Tag Manager -->
+  {% if not ads_disabled %}<!-- Google Tag Manager -->
 <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
 new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
 j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
 })(window,document,'script','dataLayer','GTM-PKTXJCXF');</script>
-<!-- End Google Tag Manager -->
+<!-- End Google Tag Manager -->{% endif %}
   
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -450,10 +450,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </head>
 <body>
 
-  <!-- Google Tag Manager (noscript) -->
+  {% if not ads_disabled %}<!-- Google Tag Manager (noscript) -->
 <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-PKTXJCXF"
 height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-<!-- End Google Tag Manager (noscript) -->
+<!-- End Google Tag Manager (noscript) -->{% endif %}
   
   <header class="academy-header">
     <div class="brand">
@@ -1161,13 +1161,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 
     function syncGoogleAdsAttribution(){
       const fromUrl = attributionFromUrl(window.location.href);
-      const fromReferrer = attributionFromUrl(document.referrer);
+      const clickKeys = ['gclid', 'wbraid', 'gbraid'];
+      const fromReferrer = clickKeys.some(key => fromUrl[key]) ? {} : attributionFromUrl(document.referrer);
       const captured = {};
       googleAdsAttributionNames.forEach((name) => {
         const value = fromUrl[name] || fromReferrer[name] || '';
         if (value) captured[name] = value;
       });
-      if (!captured.gclid) {
+      if (!clickKeys.some(key => captured[key])) {
         const cookieGclid = googleAdsCookieGclid();
         if (cookieGclid) captured.gclid = cookieGclid;
       }
@@ -1179,10 +1180,12 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         if (field) field.value = (values[name] || field.value || '').trim();
       });
     }
+    {% if not ads_disabled %}
     syncGoogleAdsAttribution();
     // Le conteneur Google Tag Manager est asynchrone et peut déposer _gcl_aw
     // juste après le rendu du formulaire lors d'un passage entre deux domaines.
     window.setTimeout(syncGoogleAdsAttribution, 1500);
+    {% endif %}
 
     cpfConsulte.addEventListener('change', () => {
       blocCpfMontant.classList.toggle('hidden', cpfConsulte.value !== 'OUI');
