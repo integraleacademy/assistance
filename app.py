@@ -7828,6 +7828,11 @@ def _hebergement_convention_from_form(reservation, form):
     return record
 
 
+def _hebergement_agreed_fee(reservation):
+    # Before the 2027 grid, every accepted booking was confirmed at 300 €.
+    return reservation.get("lodging_fee", A3P_LODGING_FEES[2026])
+
+
 def _hebergement_convention_context(reservation):
     convention = _hebergement_convention_record(reservation)
     fields = convention["fields"]
@@ -7844,7 +7849,7 @@ def _hebergement_convention_context(reservation):
 
     return {
         "contract_reference": f"HEB-CDA-{reference_suffix}",
-        "lodging_fee": reservation.get("lodging_fee", A3P_LODGING_FEES[2026]),
+        "lodging_fee": _hebergement_agreed_fee(reservation),
         "contract_version": "7 novembre 2026",
         "generated_on": _format_hebergement_date_fr(generated_on),
         "formation_label": "Agent de protection physique des personnes (A3P)",
@@ -8362,7 +8367,7 @@ def admin_hebergement_convention_editor(reservation_id):
         convention=record,
         fields=record["fields"],
         handover_checklist=HEBERGEMENT_HANDOVER_CHECKLIST,
-        lodging_fee=reservation.get("lodging_fee", A3P_LODGING_FEES[2026]),
+        lodging_fee=_hebergement_agreed_fee(reservation),
         session_options=session_options,
         session_schedule=session_schedule,
     )
@@ -8771,13 +8776,14 @@ def admin_hebergement():
         return render_template(
             "admin_hebergement_liste.html", hebergements=hebergements,
             selected_session=session_filter, search_query=q,
-            arrival_for=_hebergement_booking_arrival,
+            arrival_for=_hebergement_booking_arrival, agreed_fee=_hebergement_agreed_fee,
         )
 
     return render_template(
         "admin_hebergement.html",
         hebergements=hebergements,
-        sessions_disponibles=sessions_disponibles,
+        sessions_disponibles=sessions_disponibles, agreed_fee=_hebergement_agreed_fee,
+        fee_year=PUBLIC_FEE_YEAR, public_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
         selected_session=session_filter,
         search_query=request.args.get("q", ""),
         tri=tri,

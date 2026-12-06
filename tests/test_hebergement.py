@@ -966,3 +966,18 @@ def test_2027_reservation_confirmation_and_convention_use_new_fee(monkeypatch):
     assert application._hebergement_convention_context(reservation)["lodging_fee"] == 350
     del reservation["lodging_fee"]
     assert application._hebergement_convention_context(reservation)["lodging_fee"] == 300
+
+def test_admin_tarif_hebergement_et_liste_respectent_le_forfait_confirme(monkeypatch):
+    data = copy.deepcopy(application.DEFAULT_DATA)
+    data["hebergements"] = [
+        _reservation(id="archived", session="Du 19 janvier au 16 mars 2027"),
+        _reservation(id="new", lodging_fee=350),
+    ]
+    client, _, _, _ = _client(monkeypatch, data)
+    with client.session_transaction() as state:
+        state["user_email"] = "clement@integraleacademy.com"
+    admin = client.get("/admin_hebergement").get_data(as_text=True)
+    assert "350 € TTC pour le séjour" in admin
+    assert "Forfait convenu · 300 €" in admin and "Forfait convenu · 350 €" in admin
+    roster = client.get("/admin_hebergement?vue=liste").get_data(as_text=True)
+    assert "Non payé · 300 €" in roster and "Non payé · 350 €" in roster

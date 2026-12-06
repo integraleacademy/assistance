@@ -786,8 +786,8 @@
                 <p class="eyebrow">Opérations · Hébergement</p>
                 <h1 id="page-title">Pilotage des hébergements</h1>
                 <p class="hero-description">
-                    Suivez les réservations, les règlements et la restitution des clés depuis un espace unique.
-                    Chaque modification est enregistrée directement dans le dossier du stagiaire.
+                    Forfait {{ fee_year }} à Puget-sur-Argens · <strong>{{ public_fee }} € TTC pour le séjour</strong>.
+                    Chèque de caution de 200 € à remettre à l’arrivée.
                 </p>
             </div>
             <div class="hero-meta">
@@ -916,6 +916,7 @@
                                 <span class="editable session-editor" contenteditable="true" role="textbox" tabindex="0" spellcheck="false" title="Cliquer pour modifier la session" onblur="updateField('{{ h.id }}', 'session', this.innerText)">{{ h.session }}</span>
                             </td>
                             <td data-label="Paiement"><div class="cell-stack">
+                                <strong>Forfait convenu · {{ agreed_fee(h) }} €</strong>
                                 <div class="choice-group" aria-label="État du paiement de {{ h.prenom }} {{ h.nom }}">
                                     <button type="button" class="choice-button {% if h.paiement == 'Payé' %}is-active is-success{% endif %}" aria-pressed="{{ 'true' if h.paiement == 'Payé' else 'false' }}" onclick="updatePaiement('{{ h.id }}', 'Payé')">Payé</button>
                                     <button type="button" class="choice-button {% if h.paiement != 'Payé' %}is-active is-danger{% endif %}" aria-pressed="{{ 'true' if h.paiement != 'Payé' else 'false' }}" onclick="updatePaiement('{{ h.id }}', 'Non payé')">Non payé</button>

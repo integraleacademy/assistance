@@ -24,7 +24,7 @@ h2, header {break-after:avoid} thead {display:table-header-group} tr {break-insi
 <table><thead><tr><th scope="col">Nom et prénom</th><th scope="col">Arrivée</th><th scope="col">Téléphone</th><th scope="col">Paiement</th><th scope="col">Clé</th></tr></thead>
 <tbody>{% for h in group.list|sort(attribute='prenom')|sort(attribute='nom') %}
 {% set arrival = arrival_for(h) %}
-<tr><td><strong>{{ h.nom|upper }}</strong> {{ h.prenom }}</td><td>{{ arrival.strftime('%d/%m/%Y') if arrival else 'À préciser' }}</td><td>{{ h.telephone or '—' }}</td><td>{{ h.paiement or 'Non payé' }}</td>
+<tr><td><strong>{{ h.nom|upper }}</strong> {{ h.prenom }}</td><td>{{ arrival.strftime('%d/%m/%Y') if arrival else 'À préciser' }}</td><td>{{ h.telephone or '—' }}</td><td>{{ h.paiement or 'Non payé' }} · {{ agreed_fee(h) }} €</td>
 <td>{{ ('N° ' ~ h.cle_numero ~ ' · ') if h.cle_numero else '' }}{{ {'Donnee':'Donnée','Restituee':'Restituée'}.get(h.cle_etat,'À donner') }}</td></tr>
 {% endfor %}</tbody></table>
 {% else %}<p>Aucune personne hébergée pour ces filtres.</p>{% endfor %}
