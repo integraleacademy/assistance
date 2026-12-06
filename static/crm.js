@@ -2976,6 +2976,7 @@ function templatesPage(){
   <span class="automatic-template-meta"><span class="automatic-template-count">${automaticMeta.length} messages</span><span class="automatic-template-chevron" aria-hidden="true">⌄</span></span></summary>
   <div class="template-list">${automaticMeta.map((t,i)=>`<div class="template-row"><div class="template-summary"><b>${esc(t.nom)}</b>
    <small>${t.type==='email'?esc(t.sujet):esc(t.contenu).slice(0,110)}</small><span class="automatic-template-badge">${t.type==='email'?'E-mail':'SMS'} automatique · META · ${esc(t.formation)}</span>
+   ${t.booking_template_name?`<small>Pour inviter à prendre rendez-vous, le CRM utilise « ${esc(t.booking_template_name)} ».</small>`:''}
    ${t.type==='email'?templateAttachmentBadge(t):''}</div><div class="template-actions">
    <button class="btn" data-preview-automatic-meta="${i}" aria-label="Prévisualiser ${t.type==='email'?'l’e-mail':'le SMS'} ${esc(t.nom)}">Prévisualiser</button>
    ${t.meta_information?`<button class="btn" data-edit-automatic-meta="${i}" aria-label="Modifier ${t.type==='email'?'l’e-mail':'le SMS'} ${esc(t.nom)}">Modifier</button>`:''}

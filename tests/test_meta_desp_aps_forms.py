@@ -629,6 +629,59 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
         assert "{{" not in message
 
 
+def test_desp_meta_booking_uses_the_current_sms_rdv_and_keeps_the_sent_text(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    with client.session_transaction() as session:
+        session["user_email"] = next(iter(application.USERS))
+    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": 30})
+    sent = []
+    monkeypatch.setattr(application, "send_sms", lambda *args: sent.append(args) or True)
+    model = client.post("/api/crm/templates", json={
+        "type": "sms", "nom": "SMS RDV", "contenu": "Première version",
+    }).get_json()
+    model_url = f"/api/crm/templates/{model['id']}"
+    assert client.patch(model_url, json={
+        "contenu": "Bonjour {{ prenom }},\n{{ formation }}\n{{ lien_rdv_calendly }}",
+    }).status_code == 200
+    course_sms = "automatic-meta-desp-sms"
+    models = client.get("/api/crm/templates").get_json()
+    assert next(t for t in models["automatic_meta"] if t["id"] == course_sms)["booking_template_name"] == "SMS RDV"
+    assert "calendly.com" not in client.get(f"/api/crm/templates/{course_sms}/meta-preview").get_json()["contenu"]
+
+    payload = lead(**{"form_id": "1124725393644713", "Quel parcours DESP souhaitez-vous ?": "VAE"})
+    assert post(client, payload).status_code == 201
+    expected = ("Bonjour Lina,\nDirigeant d’entreprise de sécurité privée (DESP – VAE)\n"
+                "https://calendly.com/integraleacademy/dirigeant")
+    assert sent == [(payload["Phone Number"], expected)]
+    assert client.patch(model_url, json={"contenu": "Nouvelle invitation {{ prenom }}"}).status_code == 200
+    assert post(client, payload).get_json()["result"] == "already_processed"
+    assert len(sent) == 1
+    contact = application.load_data()["crm_contacts"][0]
+    activity, = [a for a in contact["activities"] if a["kind"] == "sms"]
+    assert activity["title"] == "SMS automatique « SMS RDV » envoyé"
+    assert activity["detail"] == expected
+
+
+@pytest.mark.parametrize("course,score,rdv_content", [
+    ("DESP", 29, "Invitation réservée"),
+    ("APS", 60, "Invitation réservée"),
+    ("A3P", 60, "Invitation réservée"),
+    ("DESP", 60, "   "),
+])
+def test_other_meta_messages_keep_their_course_sms(monkeypatch, course, score, rdv_content):
+    monkeypatch.setattr(application, "calculate_candidate_integration_score", lambda *args: {"score": score})
+    sent = []
+    monkeypatch.setattr(application, "send_sms", lambda number, body: sent.append(body) or True)
+    data = {"crm_sms_templates": [{"nom": "SMS RDV", "contenu": rdv_content}]}
+    contact = {"formation": course, "telephone": "0600000000"}
+    with application.app.test_request_context("/"):
+        delivery, journal = application._send_meta_information(contact, data)
+    assert delivery["sms"] and len(sent) == 1 and sent[0].strip()
+    assert "Invitation réservée" not in sent[0]
+    assert ("calendly.com/" in sent[0]) == (score >= 30)
+    assert journal[0]["title"] == "SMS automatique envoyé" and journal[0]["detail"] == sent[0]
+
+
 def test_new_course_lead_uses_only_its_submitted_coordinates_and_course(tmp_path, monkeypatch):
     client = setup_client(tmp_path, monkeypatch)
     emails, sms = [], []
