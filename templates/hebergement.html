@@ -781,7 +781,7 @@
 
         <section class="quick-facts" aria-label="Informations principales">
             <article class="fact-card">
-                <span class="fact-icon" aria-hidden="true">300 €</span>
+                <span class="fact-icon" aria-hidden="true"><span data-lodging-fee>{{ default_fee }}</span> €</span>
                 <div>
                     <strong>Participation unique</strong>
                     <span>À verser impérativement dès l’arrivée, lors de la remise des clés et de la signature du contrat d’hébergement.</span>
@@ -834,13 +834,13 @@
                         <span class="section-icon" aria-hidden="true">02</span>
                         <div>
                             <h2 id="payment-title">Participation financière et caution</h2>
-                            <p>Les 300 € sont à verser et le chèque de caution de 200 € est à remettre impérativement dès votre arrivée.</p>
+                            <p>Les <span data-lodging-fee>{{ default_fee }}</span> € sont à verser et le chèque de caution de 200 € est à remettre impérativement dès votre arrivée.</p>
                         </div>
                     </div>
 
                     <div class="money-grid">
                         <article class="money-card">
-                            <span class="amount">300 €</span>
+                            <span class="amount"><span data-lodging-fee>{{ default_fee }}</span> €</span>
                             <h3>Participation à l’hébergement</h3>
                             <p><strong>À verser impérativement dès votre arrivée, lors de la remise des clés et de la signature du contrat d’hébergement.</strong> Paiement par chèque ou en espèces, dans une enveloppe portant vos nom et prénom.</p>
                         </article>
@@ -964,7 +964,7 @@
                                 <select id="session" name="session" aria-describedby="selected-arrival" required {% if not hebergement_sessions %}disabled{% endif %}>
                                     <option value="" disabled {% if not form_values.get('session') %}selected{% endif %}>Sélectionnez votre session</option>
                                     {% for session_option in hebergement_sessions %}
-                                    <option value="{{ session_option.label }}" data-arrival="{{ session_option.arrival_label }}" {% if form_values.get('session') == session_option.label %}selected{% endif %}>{{ session_option.label }}</option>
+                                    <option data-fee="{{ session_option.fee }}" value="{{ session_option.label }}" data-arrival="{{ session_option.arrival_label }}" {% if form_values.get('session') == session_option.label %}selected{% endif %}>{{ session_option.label }}</option>
                                     {% endfor %}
                                 </select>
                                 {% if not hebergement_sessions %}
@@ -976,7 +976,7 @@
 
                         <div class="form-financials" aria-label="Montants à prévoir">
                             <div class="form-financial">
-                                <strong>300 €</strong>
+                                <strong><span data-lodging-fee>{{ default_fee }}</span> €</strong>
                                 <span>À verser dès l’arrivée</span>
                             </div>
                             <div class="form-financial">
@@ -1013,6 +1013,9 @@
         function updateSelectedArrival() {
             if (!sessionSelect || !selectedArrival) return;
             const selectedOption = sessionSelect.options[sessionSelect.selectedIndex];
+            document.querySelectorAll('[data-lodging-fee]').forEach(label => {
+                label.textContent = selectedOption?.dataset.fee || {{ default_fee|tojson }};
+            });
             const arrival = selectedOption ? selectedOption.dataset.arrival : "";
             if (!arrival) {
                 selectedArrival.textContent = "";

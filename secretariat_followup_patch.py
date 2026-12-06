@@ -115,7 +115,7 @@ def register_secretariat_followup_patch(app_module):
 
     def training_price(code, entry):
         try:
-            return int(app_module.get_formation_tarif(code, entry))
+            return int(app_module._secretariat_call_price(entry))
         except Exception:
             return int(app_module.PLAN_TARIFS.get(code, 0) or 0)
 
@@ -501,6 +501,8 @@ def register_secretariat_followup_patch(app_module):
     def build_email(entry, contact, logo_src=""):
         code = _text(entry.get("formation")).upper()
         config = app_module._secretariat_formation_config(code)
+        if code in app_module.SESSION_FEES:
+            config = {**config, "price": app_module._eur_display(training_price(code, entry))}
         displayed_first_name = first_name(contact.get("prenom") or _text(entry.get("nom")).split(" ")[0])
         backup = fallback(entry)
         centre_code, centre, city, session = split_session(entry.get("formation_date_souhaitee"))

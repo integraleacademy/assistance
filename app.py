@@ -428,6 +428,9 @@ def get_formation_tarif(formation_code: str, formation_details=None, *, dates=""
         allowed = SST_FEES.values() if formation_code == "SSIAP" else SESSION_FEES.get(formation_code, {}).values()
         if saved_fee in allowed:
             return saved_fee
+    if details.get("source_secretariat_id") and formation_code in SESSION_FEES:
+        # Quotes issued before the desk recorded the selected price used the 2026 grid.
+        return SESSION_FEES[formation_code][2026]
     if formation_code == "SSIAP" and details.get("ssiap_formule") in ("ssiap-1", "ssiap-1-sst"):
         return SST_FEES["avec" if details["ssiap_formule"] == "ssiap-1-sst" else "sans"]
     if formation_code in SESSION_FEES:
@@ -438,12 +441,26 @@ def get_formation_tarif(formation_code: str, formation_details=None, *, dates=""
     return PLAN_TARIFS.get(formation_code, 0)
 
 
+def _issued_quote_fee(quote, details):
+    course = details.get("formation")
+    fee = quote.get("quoted_fee_euros")
+    if type(fee) is int and fee >= 0:
+        return fee
+    if not quote.get("source_secretariat_id") and course in SESSION_FEES:
+        # Older public quotes did not store their total. The 2027 grid went live
+        # on 6 December at 21:42:52 Paris time. Issue times are saved to the minute.
+        issued = _parse_datetime_paris(quote.get("date"))
+        if issued and issued < datetime.datetime(2026, 12, 6, 21, 43):
+            return SESSION_FEES[course][2026]
+    return get_formation_tarif(course, details)
+
+
 def build_devis_context(
     formation_code: str,
     formation_label: str,
     dates_txt: str,
     sequence: int = 1,
-    formation_details=None,
+    formation_details=None, *, quoted_fee=None,
 ):
     """
     Retourne un dict prêt à injecter dans plan_financement.html :
@@ -460,7 +477,7 @@ def build_devis_context(
 
     # Lignes selon formation
     lignes = []
-    total = get_formation_tarif(formation_code, formation_details, dates=dates_txt)
+    total = quoted_fee if quoted_fee is not None else get_formation_tarif(formation_code, formation_details, dates=dates_txt)
 
     if formation_code == "A3P":
         lignes = [
@@ -2545,6 +2562,9 @@ def build_abandoned_training_email_html(prenom: str, formation_code: str, devis_
     config = _abandoned_training_config(formation_code)
     fee = get_formation_tarif(formation_code, details)
     price = _eur_display(fee) if fee else "Tarif transmis sur demande"
+    if formation_code == "SSIAP":
+        fields = details or {}
+        price, _ = _ssiap_email_pricing(fee, fields.get("ssiap_formule"), fields.get("dates"), fields.get("ssiap_secourisme_valide"))
     learning_items_html = "".join(f"<li>{html.escape(item)}</li>" for item in config["learning"])
     return _render_email_template(
         "abandoned_training.html",
@@ -2567,6 +2587,9 @@ def build_abandoned_training_email_plain(prenom: str, formation_code: str, devis
     config = _abandoned_training_config(formation_code)
     fee = get_formation_tarif(formation_code, details)
     price = _eur_display(fee) if fee else "Tarif transmis sur demande"
+    if formation_code == "SSIAP":
+        fields = details or {}
+        price, _ = _ssiap_email_pricing(fee, fields.get("ssiap_formule"), fields.get("dates"), fields.get("ssiap_secourisme_valide"))
     return (
         f"Bonjour {prenom},\n\n"
         f"Vous aviez commencé une demande d’informations concernant notre formation {config['formation_name']}, mais votre demande n’a pas été finalisée.\n\n"
@@ -3095,6 +3118,20 @@ def _ssiap_first_aid_note(certificate, formula):
     return "Tarif applicable avec un certificat SST valide ou un PSC1 de moins de 2 ans."
 
 
+def _ssiap_email_pricing(tuition, formula, dates, certificate):
+    if not formula:
+        if re.search(r"\bsans SST\b", dates or "", re.I):
+            formula = "ssiap-1"
+        elif re.search(r"\bavec SST\b", dates or "", re.I):
+            formula = "ssiap-1-sst"
+    if not formula and _session_fee_year(dates) == PUBLIC_FEE_YEAR:
+        price = f"{_eur_display(SST_FEES['sans'])} sans SST ou {_eur_display(SST_FEES['avec'])} avec SST"
+        return price, "La formule sans SST nécessite un justificatif de secourisme valide."
+    if tuition is None:
+        tuition = get_formation_tarif("SSIAP", {"ssiap_formule": formula}, dates=dates)
+    return _eur_display(tuition), _ssiap_first_aid_note(certificate, formula)
+
+
 def build_ssiap1_email_html(
     prenom: str,
     dates_txt: str,
@@ -3104,13 +3141,9 @@ def build_ssiap1_email_html(
     data_store=None, *, tuition=None, formula=None,
 ):
     centre_label, centre_address = _centre_label_and_address(centre_code)
-    tarif = tuition if tuition is not None else get_formation_tarif(
-        "SSIAP",
-        {"ssiap_secourisme_valide": ssiap_secourisme_valide},
-    )
     labels = _upcoming_session_labels(centre_code, "SSIAP", data_store)
     session_html = _format_upcoming_sessions_for_email(centre_code, "SSIAP", selected=dates_txt, labels=labels)
-    secourisme_info = _ssiap_first_aid_note(ssiap_secourisme_valide, formula)
+    tarif, secourisme_info = _ssiap_email_pricing(tuition, formula, dates_txt, ssiap_secourisme_valide)
     return _render_training_email(
         "training/ssiap1.html",
         prenom=prenom or "",
@@ -3118,7 +3151,7 @@ def build_ssiap1_email_html(
         summary_place=TRAINING_VENUES[_normalize_centre_code(centre_code)]["city"],
         centre_label=centre_label,
         centre_address=centre_address,
-        tarif_display=_eur_display(tarif),
+        tarif_display=tarif,
         secourisme_info=secourisme_info,
         devis_url=devis_url,
     )
@@ -5582,6 +5615,7 @@ def demande_informations_formations():
             "id": devis_id,
             "token_plan": token_plan,
             "source_demande_infos_id": demande_id,
+            "quoted_fee_euros": get_formation_tarif(devis_payload["formation"], devis_payload),
             "nom": devis_payload["nom"],
             "prenom": devis_payload["prenom"],
             "telephone": devis_payload["telephone"],
@@ -5658,7 +5692,9 @@ def demande_informations_formations():
             email_subject = _training_email_subject("APS", form_data.get("centre"))
         elif form_data.get("formation") == "SSIAP":
             tarif_ssiap = get_formation_tarif("SSIAP", form_data)
-            secourisme_info = _ssiap_first_aid_note(form_data.get("ssiap_secourisme_valide"), form_data.get("ssiap_formule"))
+            tarif_display, secourisme_info = _ssiap_email_pricing(
+                tarif_ssiap, form_data.get("ssiap_formule"), form_data.get("dates"), form_data.get("ssiap_secourisme_valide"),
+            )
             centre_label, centre_address = _centre_label_and_address(form_data.get("centre"))
             upcoming = _upcoming_session_labels(form_data.get("centre", ""), "SSIAP", data_store)
             session_date = _match_requested_session(upcoming, form_data.get("dates", ""))
@@ -5668,7 +5704,7 @@ def demande_informations_formations():
                 + (f"Session demandée : {session_date}\n" if session_date else "")
                 + ("Prochaines sessions :\n" + "\n".join(upcoming) + "\n" if upcoming else "")
                 + f"Lieu : {centre_label} — {centre_address}\n"
-                f"Tarif : {tarif_ssiap} € TTC. {secourisme_info}\n\n"
+                f"Tarif : {tarif_display}. {secourisme_info}\n\n"
                 f"Devis détaillé : {devis_url}\n"
                 "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/ssiap1\n"
                 "Contact : 04 22 47 07 68\n\n"
@@ -5855,6 +5891,7 @@ def demande_informations_formations():
         "demande_informations_formations.html",
         website_choice=website_choice, preselected_formation=requested_formation,
         ssiap3=SECRETARIAT_FORMATIONS["SSIAP3"],
+        lodging_fees=A3P_LODGING_FEES,
         ssiap_fees={"ssiap-1": _eur_display(SST_FEES["sans"]), "ssiap-1-sst": _eur_display(SST_FEES["avec"])},
         website_choice_unavailable=bool(session_id and not website_choice),
         centres={key: {**details, "formations": [code for code in details["formations"]
@@ -7589,6 +7626,7 @@ def _hebergement_sessions_for_template(data_store=None, today=None, *, include_p
             continue
         options[label] = {
             "label": label,
+            "fee": _a3p_lodging_fee(label),
             "start_date": start_date,
             "end_date": end_date,
             "arrival_label": _format_hebergement_date_fr(
@@ -7806,6 +7844,7 @@ def _hebergement_convention_context(reservation):
 
     return {
         "contract_reference": f"HEB-CDA-{reference_suffix}",
+        "lodging_fee": reservation.get("lodging_fee", A3P_LODGING_FEES[2026]),
         "contract_version": "7 novembre 2026",
         "generated_on": _format_hebergement_date_fr(generated_on),
         "formation_label": "Agent de protection physique des personnes (A3P)",
@@ -7874,6 +7913,7 @@ def _build_hebergement_convention_pdf(reservation):
 
 
 def _hebergement_confirmation_email(prenom, session):
+    lodging_fee = _a3p_lodging_fee(session)
     arrival_label = _hebergement_arrival_label(session)
     safe_prenom = html_module.escape(prenom or "")
     safe_session = html_module.escape(session or "")
@@ -7898,7 +7938,7 @@ def _hebergement_confirmation_email(prenom, session):
         "propres moyens une solution d’hébergement pour cette nuit et vous présenter au "
         "centre le lendemain matin, à l’heure indiquée sur votre convocation.\n\n"
         "À REMETTRE IMPÉRATIVEMENT DÈS VOTRE ARRIVÉE\n"
-        "- Participation financière : 300 €, à verser impérativement dès votre arrivée, "
+        f"- Participation financière : {lodging_fee} €, à verser impérativement dès votre arrivée, "
         "lors de la remise des clés et de la signature du contrat d’hébergement. Le règlement "
         "s’effectue par chèque ou en espèces, dans une enveloppe portant vos nom et prénom.\n"
         "- Dépôt de garantie : un chèque de caution distinct de 200 €, à remettre "
@@ -7953,7 +7993,7 @@ def _hebergement_confirmation_email(prenom, session):
 
         <h2 style="margin:24px 0 10px;color:#172033;font-size:18px;">Paiement et caution à remettre dès l’arrivée</h2>
         <div style="margin:0 0 10px;padding:14px 16px;border:1px solid #dce3ef;border-radius:9px;">
-          <p style="margin:0 0 4px;color:#172033;font-weight:700;">Participation financière — 300 €</p>
+          <p style="margin:0 0 4px;color:#172033;font-weight:700;">Participation financière — {lodging_fee} €</p>
           <p style="margin:0;color:#475467;"><strong>À verser impérativement dès votre arrivée, lors de la remise des clés et de la signature du contrat d’hébergement.</strong> Le règlement s’effectue par chèque ou en espèces, dans une enveloppe portant vos nom et prénom. Le montant couvre toute la durée de la formation, week-ends et jours fériés inclus.</p>
         </div>
         <div style="margin:0 0 20px;padding:14px 16px;border:1px solid #dce3ef;border-radius:9px;">
@@ -8108,7 +8148,7 @@ def hebergement():
             return render_template(
                 "hebergement.html",
                 erreur_session="Cette session n’est plus disponible. Sélectionnez une session à venir.",
-                hebergement_sessions=hebergement_sessions,
+                hebergement_sessions=hebergement_sessions, default_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
                 form_values=request.form,
             )
 
@@ -8122,7 +8162,7 @@ def hebergement():
             return render_template(
                 "hebergement.html",
                 erreur_session="Notre hébergement est complet pour cette session (10 places réservées sur 10).",
-                hebergement_sessions=hebergement_sessions,
+                hebergement_sessions=hebergement_sessions, default_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
                 form_values=request.form,
             )
 
@@ -8133,6 +8173,7 @@ def hebergement():
             "prenom": prenom,
             "telephone": telephone,
             "session": session,
+            "lodging_fee": _a3p_lodging_fee(session),
             "mail": mail,
             "cle_numero": "",
             "cle_etat": "A donner",
@@ -8168,7 +8209,7 @@ def hebergement():
 
     return render_template(
         "hebergement.html",
-        hebergement_sessions=hebergement_sessions,
+        hebergement_sessions=hebergement_sessions, default_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
         form_values={},
     )
 
@@ -8181,6 +8222,7 @@ def hebergement_confirmation():
         "hebergement_confirmation.html",
         session=session,
         arrival_label=_hebergement_arrival_label(session),
+        lodging_fee=_a3p_lodging_fee(session),
     )
 
 
@@ -8320,6 +8362,7 @@ def admin_hebergement_convention_editor(reservation_id):
         convention=record,
         fields=record["fields"],
         handover_checklist=HEBERGEMENT_HANDOVER_CHECKLIST,
+        lodging_fee=reservation.get("lodging_fee", A3P_LODGING_FEES[2026]),
         session_options=session_options,
         session_schedule=session_schedule,
     )
@@ -9056,6 +9099,7 @@ def demande_devis():
         data_store["demandes"].append({
             "id": str(uuid.uuid4()),
             "token_plan": uuid.uuid4().hex,
+            "quoted_fee_euros": tarif,
             "nom": data.get("nom"),
             "prenom": data.get("prenom"),
             "telephone": data.get("telephone"),
@@ -9223,18 +9267,18 @@ def plan_financement_devis(devis_id):
     formation = infos.get("formation")
 
     formation_label = PLAN_FORMATIONS.get(formation, formation)
+    tarif = _issued_quote_fee(devis, infos)
 
     devis_ctx = build_devis_context(
         formation_code=formation,
         formation_label=formation_label,
         dates_txt=infos.get("dates", ""),
         sequence=1,
-        formation_details=infos,
+        formation_details=infos, quoted_fee=tarif,
     )
 
     if formation == "SSIAP2":
         return render_template("ssiap2_quote_request.html", dates=infos.get("dates", ""))
-    tarif = get_formation_tarif(formation, infos)
 
     try:
         cpf = int(float(infos.get("cpf_montant", 0)))
@@ -9577,18 +9621,18 @@ def plan_public(token):
     formation = infos.get("formation")
 
     formation_label = PLAN_FORMATIONS.get(formation, formation)
+    tarif = _issued_quote_fee(devis, infos)
 
     devis_ctx = build_devis_context(
         formation_code=formation,
         formation_label=formation_label,
         dates_txt=infos.get("dates", ""),
         sequence=1,
-        formation_details=infos,
+        formation_details=infos, quoted_fee=tarif,
     )
 
     if formation == "SSIAP2":
         return render_template("ssiap2_quote_request.html", dates=infos.get("dates", ""))
-    tarif = get_formation_tarif(formation, infos)
 
     try:
         cpf = int(float(infos.get("cpf_montant", 0)))
@@ -9673,7 +9717,7 @@ def plan_simulation_public(token):
         formation_label=formation_label,
         dates_txt=simulation.get("dates", ""),
         sequence=1,
-        formation_details=simulation,
+        formation_details=simulation, quoted_fee=simulation.get("tarif"),
     )
     centre_code = _normalize_centre_code(simulation.get("centre"))
     centre_label, centre_address = _centre_label_and_address(centre_code)
@@ -14409,7 +14453,7 @@ def _secretariat_automatic_information_template(data, entry, contact):
         subject = _training_email_subject("SSIAP", centre_code)
         body = build_ssiap1_email_html(
             prenom, dates, centre_code, devis_url,
-            entry.get("ssiap_secourisme_valide", ""), data, tuition=tuition,
+            entry.get("ssiap_secourisme_valide", ""), data, tuition=tuition, formula=entry.get("ssiap_formule"),
         )
     elif formation_code == "SSIAP3":
         template_id = "automatic-ssiap3"
@@ -21208,6 +21252,26 @@ def crm_generate_message(contact_id):
         return jsonify({"error": "La génération est momentanément indisponible"}), 502
 
 
+def _crm_model_prices(dates="", contact=None):
+    """Values used in the model catalogue and in each recipient's message."""
+    values = {f"tarif_{code.lower()}": _eur_display(get_formation_tarif(code, dates=dates))
+              for code in SESSION_FEES}
+    vae = get_formation_tarif("DESP_VAE", dates=dates)
+    deposit = round(vae * 0.30)
+    values.update({
+        "hebergement_a3p": _eur_display(_a3p_lodging_fee(dates)),
+        "acompte_desp_vae": _eur_display(deposit).removesuffix(" TTC"),
+        "solde_desp_vae": _eur_display(vae - deposit).removesuffix(" TTC"),
+    })
+    details = (contact or {}).get("formulaire") or {}
+    if not isinstance(details, dict):
+        details = {}
+    values["tarif_ssiap1"], values["precision_ssiap1"] = _ssiap_email_pricing(
+        None, details.get("ssiap_formule"), dates, details.get("ssiap_secourisme_valide"),
+    )
+    return values
+
+
 def _crm_templates_payload(data):
     """Construit la bibliothèque de modèles depuis un instantané existant."""
     email_free_starter = render_template(
@@ -21304,6 +21368,13 @@ def _crm_templates_payload(data):
         },
     ]
     booking_sms = _training_booking_sms_template(data)
+    automatic_meta[1]["message_source"] = booking_sms["contenu"] if booking_sms else TRAINING_BOOKING_SMS
+    # Keep readable prices in the catalogue. When composing, use variables so
+    # two contacts selected for one mailing can receive different session rates.
+    public_prices = _crm_model_prices()
+    for model in [*automatic_email, automatic_meta[0]]:
+        model["fee_variables"] = {amount: "{{ " + name + " }}" for name, amount in public_prices.items()
+                                  if amount in model["contenu"]}
     for formation in _META_INFORMATION_COURSES:
         for kind in ("email", "sms"):
             automatic_meta.append(_meta_information_template(data, formation, kind))
@@ -22189,6 +22260,8 @@ def _crm_resolve_message_variables(content, contact, html=False, data_store=None
         "lien_rdv_calendly": booking_url or _crm_calendly_url(contact),
         **_crm_today_appointment_variables(contact, data_store=data_store),
     }
+    if re.search(r"\{\{\s*(?:tarif_|hebergement_a3p|acompte_desp_vae|solde_desp_vae|precision_ssiap1)", resolved):
+        variables.update(_crm_model_prices(contact.get("dates_formation"), contact))
     for name, value in variables.items():
         value = str(value or "")
         if html:

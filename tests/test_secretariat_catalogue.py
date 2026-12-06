@@ -75,7 +75,7 @@ def test_selected_tariff_matches_quote_and_automatic_email(monkeypatch, course, 
         assert app.get_formation_tarif(course, details) == expected
         assert app.build_devis_context(course, course, date, formation_details=details)["devis_total"] == f"{expected} €"
         assert app.get_formation_tarif(course, {"source_secretariat_id": "legacy"}) == legacy
-        assert app.get_formation_tarif(course, {"secretariat_fee_euros": expected}) == legacy
+        assert app.get_formation_tarif(course, {"secretariat_fee_euros": expected}) == app.get_formation_tarif(course)
         mail = app._secretariat_automatic_information_template(data, entry, contact)["contenu"]
         assert app._eur_display(expected) in mail
         assert "{tuition}" not in mail and "{lodging}" not in mail and "{deposit}" not in mail

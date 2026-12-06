@@ -64,7 +64,6 @@ _AIRCALL_TRAINING_OVERRIDES = {
     "A3P": {"duration": "327 h · 9 semaines"},
     "SSIAP": {
         "duration": "70 h · 2 semaines (84 h avec SST)",
-        "price": "1 230 € TTC",
     },
     "DESP_VAE": {"duration": "3 semaines d’accompagnement"},
     "VTC": {

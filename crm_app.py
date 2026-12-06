@@ -48,6 +48,7 @@ from crm_salesforce_tasks_status_guardrails import (
     install_salesforce_tasks_status_guardrails,
 )
 from crm_salesforce_transaction_guardrails import serialize_salesforce_writes
+from crm_template_fees import price_inventory
 from secretariat_followup_patch import register_secretariat_followup_patch
 from secretariat_message_pages import register_secretariat_message_pages
 from secretariat_booking import register_secretariat_booking
@@ -65,7 +66,6 @@ legacy_app._crm_repair_ft_funding_at_startup()
 legacy_app._crm_repair_meta_courses_at_startup()
 legacy_app._crm_register_dossier_email_once()
 legacy_app._crm_register_training_booking_sms_once()
-from crm_template_fees import price_inventory
 print("CRM tarifs modèles 2027 — inventaire", price_inventory(legacy_app._load_data_snapshot()), flush=True)
 register_salesforce_import(app)
 install_salesforce_migration_guardrails(salesforce_migration)

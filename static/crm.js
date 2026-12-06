@@ -2768,6 +2768,11 @@ function metaTemplatesForContact(contact,type){
   (meta||formation==='A3P')
  );
 }
+function templateMessageBody(template){
+ let body=template.message_source??template.contenu;
+ for(const [amount,variable] of Object.entries(template.fee_variables||{}))body=body.replaceAll(amount,variable);
+ return body;
+}
 function messageTemplateOptions(list,formation,showOthers=false){
  const name=String(formation||'').trim(),needle=name.toLocaleLowerCase('fr-FR'),isMetaTemplate=x=>String(x.id||'').startsWith('automatic-meta-'),isRelaunch=x=>x.relance_choice==='appointment'||String(x.nom||'').trim().toLocaleLowerCase('fr-FR')==='relance';
  const meta=list.filter(isMetaTemplate),common=list.filter(x=>!isMetaTemplate(x)&&isRelaunch(x)),matching=needle?list.filter(x=>!isMetaTemplate(x)&&!isRelaunch(x)&&String(x.nom||'').toLocaleLowerCase('fr-FR').includes(needle)):[],others=list.filter(x=>!meta.includes(x)&&!common.includes(x)&&!matching.includes(x)),option=x=>`<option value="${esc(x.id)}">${esc(x.nom)}</option>`;
@@ -2847,8 +2852,19 @@ function messageModal(c,type,draft={}){
  const destroyVoiceDictation=bindVoiceDictation(messageField,voiceButton,voiceStatus),pauseVoiceDictation=()=>{if(voiceButton.getAttribute('aria-pressed')==='true')voiceButton.click()};
  document.querySelector('.close').onclick=()=>{destroyVoiceDictation();closeModal()};
  generateButton.onclick=async()=>{pauseVoiceDictation();generateButton.disabled=true;generateButton.textContent='Génération…';try{messageField.value=(await api(`/api/crm/contacts/${c.id}/generer-message`,{method:'POST',body:JSON.stringify({type,instructions:messageField.value})})).texte;syncEmailLayout()}catch(e){toast(e.message,true)}finally{generateButton.disabled=false;generateButton.textContent='✦ Générer avec l’IA'}};
- templateSelect.onchange=()=>{pauseVoiceDictation();if(templateSelect.value==='__other_templates__'){templateSelect.innerHTML=messageTemplateOptions(list,c.formation,true);templateSelect.value='';renderAttachmentState();return}const t=list.find(x=>x.id===templateSelect.value);includeTemplateAttachment=true;if(t){messageField.value=t.contenu;if(isMail)subjectField.value=t.sujet}renderAttachmentState()};
- previewButton.onclick=async()=>{pauseVoiceDictation();previewButton.disabled=true;const draftState={contenu:messageField.value,sujet:isMail?subjectField.value:'',template_id:templateSelect.value};draftState.email_layout=emailLayoutValues();draftState.attachments=[...manualAttachments];draftState.include_template_attachment=includeTemplateAttachment;try{if(isMail){const result=await api(`/api/crm/contacts/${c.id}/message-preview`,{method:'POST',body:JSON.stringify({contenu:messageContent()})});destroyVoiceDictation();previewModal(result.html,true,null,null,()=>messageModal(c,type,draftState))}else{destroyVoiceDictation();previewModal(smsPreviewHtml(messageField.value),false,null,{contenu:messageField.value,destinataire:c.telephone},()=>messageModal(c,type,draftState))}}catch(e){toast(e.message,true)}finally{previewButton.disabled=false}};
+ templateSelect.onchange=()=>{pauseVoiceDictation();if(templateSelect.value==='__other_templates__'){templateSelect.innerHTML=messageTemplateOptions(list,c.formation,true);templateSelect.value='';renderAttachmentState();return}const t=list.find(x=>x.id===templateSelect.value);includeTemplateAttachment=true;if(t){messageField.value=templateMessageBody(t);if(isMail)subjectField.value=t.sujet}renderAttachmentState()};
+ previewButton.onclick=async()=>{
+  pauseVoiceDictation();previewButton.disabled=true;
+  const draftState={contenu:messageField.value,sujet:isMail?subjectField.value:'',template_id:templateSelect.value,email_layout:emailLayoutValues(),attachments:[...manualAttachments],include_template_attachment:includeTemplateAttachment};
+  try{
+   const payload={type,contenu:isMail?messageContent():messageField.value,sujet:draftState.sujet,template_id:draftState.template_id};
+   const result=await api(`/api/crm/contacts/${c.id}/message-preview`,{method:'POST',body:JSON.stringify(payload)});
+   destroyVoiceDictation();
+   const back=()=>messageModal(c,type,draftState);
+   if(isMail)previewModal(result.html,true,null,null,back);
+   else previewModal(smsPreviewHtml(result.contenu),false,null,{contenu:result.contenu,destinataire:c.telephone},back);
+  }catch(e){toast(e.message,true)}finally{previewButton.disabled=false}
+ };
  sendButton.onclick=async()=>{pauseVoiceDictation();sendButton.disabled=true;try{let options;if(isMail){const formData=new FormData();formData.append('type',type);formData.append('contenu',messageContent());formData.append('sujet',subjectField.value);formData.append('template_id',templateSelect.value);formData.append('include_template_attachment',String(includeTemplateAttachment));manualAttachments.forEach(file=>formData.append('attachment',file,file.name));options={method:'POST',headers:{},body:formData}}else{options={method:'POST',body:JSON.stringify({type,contenu:messageField.value,sujet:'',template_id:templateSelect.value})}}Object.assign(c,await api(`/api/crm/contacts/${c.id}/message`,options));destroyVoiceDictation();closeModal();showContact(c.id);toast(`${isMail?'E-mail':'SMS'} envoyé`)}catch(e){toast(e.message,true);sendButton.disabled=false}}
 }
 function bulkMessageRecipients(type,selected,deduplicate=false){
@@ -2889,7 +2905,7 @@ function bulkMessageModal(type,options={}){
  const messagePayload=()=>({type,contenu:messageContent(),sujet:subjectField?.value||'',template_id:selectedReminder()?'':templateSelect.value});
  const draftKey=()=>JSON.stringify(messagePayload());
  const hideBulkPreview=()=>{bulkPreviewRequest+=1;previewedDraft='';previewRoot.hidden=true;previewRoot.setAttribute('aria-busy','false');if(isReminder)sendButton.disabled=true};
- templateSelect.onchange=()=>{const template=selectedReminder()||list.find(item=>String(item.id)===String(templateSelect.value));if(template){messageField.value=template.contenu;if(isMail)subjectField.value=template.sujet}hideBulkPreview()};
+ templateSelect.onchange=()=>{const template=selectedReminder()||list.find(item=>String(item.id)===String(templateSelect.value));if(template){messageField.value=templateMessageBody(template);if(isMail)subjectField.value=template.sujet}hideBulkPreview()};
  messageField.addEventListener('input',hideBulkPreview);subjectField?.addEventListener('input',hideBulkPreview);recipientSelect?.addEventListener('change',hideBulkPreview);
  previewButton.onclick=async()=>{
   if(!messageField.value.trim())return toast('Le message ne peut pas être vide',true);

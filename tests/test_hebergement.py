@@ -493,7 +493,7 @@ def test_admin_hebergement_generates_a_prefilled_pdf_convention(monkeypatch):
     assert context["occupant"]["nom"] == "MARTIN"
     assert context["key_number"] == "12"
 
-    assert "300 € doit être versée dès l'arrivée" in contract_generator.PARTICIPATION_COPY
+    assert "300 € doit être versée dès l'arrivée" in contract_generator.PARTICIPATION_COPY.format(fee=300)
     assert "chèque de caution distinct de 200 € doit être remis dès l'arrivée" in contract_generator.DEPOSIT_COPY
     assert "par ses propres moyens une solution d'hébergement" in contract_generator.ARRIVAL_LATE_COPY
     assert "sommes à verser" in contract_generator.FINAL_ACKNOWLEDGEMENT_COPY
@@ -947,3 +947,22 @@ def test_arrival_reminder_introduces_host_and_only_requests_outstanding_items(pa
     assert 'href="tel:+33487830615"' in markup and 'href="mailto:aurelie@integraleacademy.com"' in markup
     assert 'static/messaging/aurelie.png' in markup and "Chargée des relations clients" in markup
     assert "maps/dir/?api=1&amp;destination=" in markup
+
+
+def test_2027_reservation_confirmation_and_convention_use_new_fee(monkeypatch):
+    training_session = "Du 19 janvier au 16 mars 2027"
+    data = copy.deepcopy(application.DEFAULT_DATA)
+    data["formation_sessions"] = {"cote_azur": {"A3P": [{"label": training_session}]}}
+    client, data, _, deliveries = _client(monkeypatch, data)
+    response = client.post("/hebergement", data={
+        "nom": "Martin", "prenom": "Lina", "telephone": "06 00 00 00 00",
+        "email": "lina@example.com", "session": training_session,
+    })
+    assert response.status_code == 302
+    assert "350 € à verser" in client.get(response.location).get_data(as_text=True)
+    assert "350 €" in deliveries[0][2] and "350 €" in deliveries[0][3]
+    assert "200 €" in deliveries[0][2]
+    reservation = data["hebergements"][0]
+    assert application._hebergement_convention_context(reservation)["lodging_fee"] == 350
+    del reservation["lodging_fee"]
+    assert application._hebergement_convention_context(reservation)["lodging_fee"] == 300

@@ -46,14 +46,14 @@ ARRIVAL_LATE_COPY = (
     "convocation. Le Centre ne prend pas en charge le coût de cette nuit extérieure."
 )
 PARTICIPATION_COPY = (
-    "La participation forfaitaire de 300 € doit être versée dès l'arrivée, au "
+    "La participation forfaitaire de {fee} € doit être versée dès l'arrivée, au "
     "moment de la signature de la convention et de la remise des clés. Aucun accès "
     "à l'hébergement ne peut être accordé tant que cette somme n'a pas été remise."
 )
 DEPOSIT_COPY = (
     "Un chèque de caution distinct de 200 € doit être remis dès l'arrivée, au "
     "moment de la signature de la convention et de la remise des clés. Il ne peut "
-    "pas être remplacé par le règlement de la participation de 300 €."
+    "pas être remplacé par le règlement de la participation de {fee} €."
 )
 FINAL_ACKNOWLEDGEMENT_COPY = (
     "J'ai pris connaissance des sommes à verser, du matériel à apporter et de "
@@ -364,6 +364,7 @@ def _draw_header_footer(canvas, doc, contract_reference):
 
 def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) -> bytes:
     """Construit une convention préremplie et retourne ses octets PDF."""
+    fee = context.get("lodging_fee", 300)
     styles = _styles()
     output = io.BytesIO()
     reference = str(context.get("contract_reference") or "HEB-CDA")
@@ -439,7 +440,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
 
     metric_data = [
         ("ARRIVÉE", f"{_safe(arrival)}<br/>08h00 - 17h00"),
-        ("PARTICIPATION", "300 €<br/>à verser dès l'arrivée"),
+        ("PARTICIPATION", f"{fee} €<br/>à verser dès l'arrivée"),
         ("CAUTION", "Chèque de 200 €<br/>à remettre dès l'arrivée"),
         ("CALME", "Aucun bruit<br/>après 22h00"),
     ]
@@ -469,7 +470,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
         _callout(
             "Condition préalable à l'accès",
             "La présente convention doit être lue et signée au premier jour "
-            "d'occupation, avant toute remise de clé. La participation de 300 € et "
+            f"d'occupation, avant toute remise de clé. La participation de {fee} € et "
             "le chèque de caution de 200 € sont remis impérativement au même moment.",
             styles,
         ),
@@ -573,8 +574,8 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
 
     story.extend([
         *_chapter("Règlement du séjour", styles),
-        _heading("5. Participation financière de 300 €", styles),
-        _callout("Versement impératif dès l'arrivée", PARTICIPATION_COPY, styles),
+        _heading(f"5. Participation financière de {fee} €", styles),
+        _callout("Versement impératif dès l'arrivée", PARTICIPATION_COPY.format(fee=fee), styles),
         _body(
             "La participation couvre la mise à disposition de l'hébergement collectif "
             "pendant toute la période convenue, y compris les week-ends et jours fériés "
@@ -604,7 +605,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
         ], styles),
         *_chapter("Le chèque de caution", styles),
         _heading("6. Dépôt de garantie - chèque de caution de 200 €", styles),
-        _callout("Remise impérative dès l'arrivée", DEPOSIT_COPY, styles),
+        _callout("Remise impérative dès l'arrivée", DEPOSIT_COPY.format(fee=fee), styles),
         _body("Le chèque de caution garantit notamment :", styles),
     ])
     _bullets(story, [
@@ -931,7 +932,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
             ("Clé d’entrée n°", key_number),
             ("Agent d’accueil présent", _safe(reception_agent, "________________________________")),
         ], styles),
-        _heading("A. Participation financière - 300 €", styles),
+        _heading(f"A. Participation financière - {fee} €", styles),
         _body(
             "À la remise des clés, cochez la case ci-dessous pour confirmer le règlement.",
             styles,
@@ -946,7 +947,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
     receipt = context.get("receipt_issued")
     payment_rows = [
         ("Mode de règlement", f"{cash} Espèces &nbsp;&nbsp;&nbsp; {cheque} Chèque"),
-        ("Participation reçue", f"{checkbox(context.get('payment_status') == 'Payé')} 300 € &nbsp;&nbsp; le {_safe(context.get('payment_date'), '____ / ____ / ______')}"),
+        ("Participation reçue", f"{checkbox(context.get('payment_status') == 'Payé')} {fee} € &nbsp;&nbsp; le {_safe(context.get('payment_date'), '____ / ____ / ______')}"),
     ]
     if payment_method != "Espèces":
         payment_rows.append((
@@ -1029,7 +1030,7 @@ def build_hebergement_contract_pdf(context: dict, logo_path: str | None = None) 
     ))
     acknowledgements = [
         ("Arrivée et signature", f"Je me présente le {arrival}, entre 08h00 et 17h00. Je signe la convention avant la remise des clés. Aucun accès n'est possible après 17h00."),
-        ("Participation de 300 €", "Je verse impérativement les 300 € dès mon arrivée, lors de la signature de la convention et de la remise des clés, par chèque ou en espèces dans une enveloppe à mon nom."),
+        (f"Participation de {fee} €", f"Je verse impérativement les {fee} € dès mon arrivée, lors de la signature de la convention et de la remise des clés, par chèque ou en espèces dans une enveloppe à mon nom."),
         ("Caution de 200 €", "Je remets impérativement dès mon arrivée un chèque de caution distinct de 200 € destiné notamment à couvrir les dégradations, pertes de clés et matériels manquants."),
         ("Matériel personnel", "J'apporte mon sac de couchage ou ma couverture, mon oreiller, mes produits d'hygiène, ma lessive ainsi que les consommables d'appoint nécessaires."),
         ("Propreté", "Je maintiens mon espace et les parties communes propres et rangés et je nettoie les équipements après utilisation."),

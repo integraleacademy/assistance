@@ -2073,7 +2073,9 @@ def test_form_delivers_the_previewed_training_email(tmp_path, monkeypatch, model
 
 
 def test_crm_templates_include_meta_email_and_sms_for_each_formation(tmp_path, monkeypatch):
-    response = client(tmp_path, monkeypatch).get("/api/crm/templates")
+    from booking_sms_helpers import booking_destination
+    browser = client(tmp_path, monkeypatch)
+    response = browser.get("/api/crm/templates")
 
     assert response.status_code == 200
     automatic_meta = response.get_json()["automatic_meta"]
@@ -2089,7 +2091,7 @@ def test_crm_templates_include_meta_email_and_sms_for_each_formation(tmp_path, m
     assert email["contenu"].count("https://calendly.com/integraleacademy/apr") == 1
     assert sms["contenu"].startswith("Bonjour {{ prenom }}, c’est Cassandre d’Intégrale Academy.")
     assert "Agent de protection physique des personnes (A3P)" in sms["contenu"]
-    assert "https://calendly.com/integraleacademy/apr" in sms["contenu"]
+    assert booking_destination(browser, sms["contenu"]) == "https://calendly.com/integraleacademy/apr"
 
 
 def test_crm_templates_page_displays_automatic_emails_as_read_only():
@@ -4117,3 +4119,48 @@ def test_crm_creation_survives_salesforce_failure_for_abandoned_form(tmp_path, m
     assert len(data["crm_contacts"]) == 1
     assert data["crm_contacts"][0]["origine"] == "Formulaire abandonné"
     assert "Salesforce indisponible" in data["formulaires_abandonnes"][0]["salesforce_abandoned_error"]
+
+
+def test_training_template_prices_follow_each_recipient_session(tmp_path, monkeypatch):
+    browser = client(tmp_path, monkeypatch)
+    catalogue = browser.get("/api/crm/templates").get_json()
+    models = {item["id"]: item for item in catalogue["automatic_email"] + catalogue["automatic_meta"]}
+    assert "{{ lien_rdv_calendly }}" in models["automatic-meta-a3p-sms"]["message_source"]
+    checks = {
+        "automatic-a3p": ("4 250 € TTC", "4 200 € TTC", "350 € TTC", "300 € TTC"),
+        "automatic-meta-a3p-email": ("4 250 € TTC", "4 200 € TTC"),
+        "automatic-aps": ("1 700 € TTC", "1 650 € TTC"),
+        "automatic-desp-initial": ("4 350 € TTC", "4 300 € TTC"),
+        "automatic-desp-initial-paris": ("4 350 € TTC", "4 300 € TTC"),
+        "automatic-desp-vae": ("3 850 € TTC", "3 800 € TTC", "1 155 €", "1 140 €", "2 695 €", "2 660 €"),
+    }
+    for model_id, toggles in checks.items():
+        template = models[model_id]
+        source = template["contenu"]
+        for amount, variable in template["fee_variables"].items():
+            source = source.replace(amount, variable)
+        with application.app.test_request_context():
+            archived_session = application._crm_resolve_message_variables(
+                source, {"formation": template["formation"], "dates_formation": "Du 9 novembre 2026 au 19 janvier 2027"},
+                html=True, data_store={},
+            )
+            current_session = application._crm_resolve_message_variables(source, {}, html=True, data_store={})
+        for current, old in zip(toggles[::2], toggles[1::2]):
+            assert current in template["contenu"] and current in current_session
+            assert old in archived_session and current not in archived_session
+    assert "980 € TTC sans SST" in models["automatic-ssiap1"]["contenu"]
+    assert "1 230 € TTC avec SST" in models["automatic-ssiap1"]["contenu"]
+    assert "3 900 €" in models["automatic-ssiap3"]["contenu"]
+    assert "1 500 € TTC" in models["automatic-vtc"]["contenu"]
+
+
+def test_published_template_inventory_checks_visible_active_text_only():
+    from crm_template_fees import price_inventory
+    data = {"crm_email_templates": [
+        {"nom": "Programme", "contenu": '<p width="300">4&nbsp;200 euros</p>', "versions": [{"contenu": "1650"}]},
+        {"sujet": "4300 TTC", "contenu": "<style>.message{width:300px}</style>"},
+    ], "crm_sms_templates": [{"contenu": "A3P 4 250 € TTC"}]}
+    assert price_inventory(data) == {
+        "email": {"modeles": 2, "anciens_montants": {4200: 1, 4300: 1}},
+        "sms": {"modeles": 1, "anciens_montants": {}},
+    }

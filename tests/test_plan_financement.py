@@ -40,3 +40,12 @@ def test_custom_quote_session_end_produces_monthly_payments(monkeypatch):
     ]
     assert sum(float(payment["montant"]) for payment in simulation["echeances"]) == 4200
     assert simulation["echeancier_message"] == ""
+
+
+def test_public_quote_preserves_its_issued_fee_across_the_new_tariff():
+    details = {"formation": "A3P", "dates": "Du 19 janvier au 16 mars 2027"}
+    assert application._issued_quote_fee({"date": "01/12/2026 10:00"}, details) == 4200
+    assert application._issued_quote_fee({"date": "07/12/2026 10:00"}, details) == 4250
+    assert application._issued_quote_fee({"quoted_fee_euros": 4200}, details) == 4200
+    context = application.build_devis_context("A3P", "A3P", details["dates"], quoted_fee=4200)
+    assert context["devis_total"] == "4200 €" and context["devis_lignes"][0]["total"] == "4200 €"

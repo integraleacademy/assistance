@@ -479,12 +479,12 @@
                             </div>
                             <div class="card-body">
                                 <div class="money-banner">
-                                    <div class="money-item is-gold"><strong>Participation · 300 €</strong>À verser dès l’arrivée, lors de la remise des clés et de la signature de la convention.</div>
+                                    <div class="money-item is-gold"><strong>Participation · {{ lodging_fee }} €</strong>À verser dès l’arrivée, lors de la remise des clés et de la signature de la convention.</div>
                                     <div class="money-item"><strong>Caution · chèque de 200 €</strong>À remettre impérativement dès l’arrivée, distinctement de la participation.</div>
                                 </div>
 
                                 <div class="subsection">
-                                    <h3 class="subsection-title">Participation financière de 300 €</h3>
+                                    <h3 class="subsection-title">Participation financière de {{ lodging_fee }} €</h3>
                                     <div class="form-grid">
                                         <div class="field span-3"><label class="field-label" for="payment_status">Statut</label><select class="control progress-field" id="payment_status" name="payment_status"><option value="Non payé" {% if fields.payment_status != 'Payé' %}selected{% endif %}>Non payé</option><option value="Payé" {% if fields.payment_status == 'Payé' %}selected{% endif %}>Payé</option></select></div>
                                         <div class="field span-3"><label class="field-label" for="payment_method">Mode</label><select class="control progress-field" id="payment_method" name="payment_method"><option value="">À renseigner</option><option value="Chèque" {% if fields.payment_method == 'Chèque' %}selected{% endif %}>Chèque</option><option value="Espèces" {% if fields.payment_method == 'Espèces' %}selected{% endif %}>Espèces</option></select></div>
