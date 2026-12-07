@@ -5392,7 +5392,7 @@ def inscriptions_vtc():
 
 
 TRAINING_ADS_CHOICE = "accord_mesure_google_ads"
-TRAINING_ADS_NOTICE_VERSION = "2026-12-07"
+TRAINING_ADS_NOTICE_VERSION = "2026-12-07.2"
 
 
 def _training_form_without_ad_measurement(fields):
@@ -5412,15 +5412,22 @@ def demande_informations_formations():
 
     if request.method == "POST":
         form_data = request.form.to_dict()
-        # The public checkbox only authorises measurement of this completed request's click.
-        is_desk = request.args.get("secretariat") == "1" or form_data.get("source_secretariat") == "1"
-        choice = request.form.getlist(TRAINING_ADS_CHOICE) == ["oui"] and not is_desk
-        form_data.pop(TRAINING_ADS_CHOICE, None)
-        for key in ("mesure_clic_acceptee_le", "version_accord_mesure", "google_ads_ad_user_data_consent"):
+        is_desk = request.args.get("secretariat") == "1"
+        form_data["source_secretariat"] = "1" if is_desk else ""
+        confirmation = request.form.getlist("accord_transmission")
+        if not is_desk and confirmation not in (["sans_mesure"], ["avec_mesure"]):
+            message = "Cochez la case de transmission au-dessus d’« Envoyer » pour confirmer votre demande."
+            if request.accept_mimetypes.best == "application/json":
+                return jsonify(error=message), 422
+            abort(422, description=message)
+        choice = not is_desk and not ads_disabled and confirmation == ["avec_mesure"]
+        for key in (TRAINING_ADS_CHOICE, "accord_transmission", "mesure_clic_acceptee_le",
+                    "version_accord_mesure", "google_ads_ad_user_data_consent"):
             form_data.pop(key, None)
-        if not choice or ads_disabled:
+        if not choice:
             _training_form_without_ad_measurement(form_data)
         if not is_desk:
+            form_data["accord_transmission"] = "oui"
             form_data[TRAINING_ADS_CHOICE] = "oui" if choice else "non"
             form_data["version_accord_mesure"] = TRAINING_ADS_NOTICE_VERSION
             if choice:
@@ -5904,7 +5911,7 @@ def autosave_demande_informations_formations():
 
     # Autosaves and abandonment are distinct from an explicitly submitted choice.
     _training_form_without_ad_measurement(cleaned_fields)
-    for key in (TRAINING_ADS_CHOICE, "version_accord_mesure", "mesure_clic_acceptee_le", "google_ads_ad_user_data_consent"):
+    for key in ("accord_transmission", TRAINING_ADS_CHOICE, "version_accord_mesure", "mesure_clic_acceptee_le", "google_ads_ad_user_data_consent"):
         cleaned_fields.pop(key, None)
 
     if cleaned_fields.get("centre") and str(cleaned_fields["centre"]) not in INFORMATION_FORM_CENTRES:

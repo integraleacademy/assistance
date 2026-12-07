@@ -275,13 +275,14 @@
       border-top: 1px solid var(--academy-line);
       background: #fcfbf8;
     }
-    .submission-choice { margin-top: 20px; color: var(--academy-muted); font-size: 13px; line-height: 1.55; }
-    .submission-choice p { margin: 0 0 10px; }
-    .submission-choice label { display: flex; align-items: flex-start; gap: 10px; margin: 0; cursor: pointer; font-size: 14px; line-height: 1.5; }
-    .submission-choice input { flex: 0 0 18px; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--academy-navy); }
+    .submission-choice { margin-top: 16px; color: #485047; font-size: .79rem; line-height: 1.5; }
+    .submission-choice label { display: flex; align-items: flex-start; gap: 9px; margin: 0; cursor: pointer; color: inherit; font: inherit; }
+    .submission-choice input { flex: 0 0 16px; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--academy-navy); }
     .submission-choice input:focus-visible { outline: 2px solid var(--academy-navy); outline-offset: 3px; }
-    .submission-choice a, .draft-notice a { color: var(--academy-navy); text-decoration: underline; }
-    .submission-choice a { display: inline-block; margin: 4px 0 0 28px; }
+    .submission-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin-left: 25px; }
+    .submission-links a, .submission-links button, .draft-notice a { color: var(--academy-navy); text-decoration: underline; }
+    .submission-links a, .submission-links button { display: inline-flex; align-items: center; min-height: 26px; }
+    .submission-links button { padding: 0; border: 0; background: none; font: inherit; text-align: left; }
     .draft-notice { margin: 16px 0 0; color: var(--academy-muted); font-size: 13px; line-height: 1.55; }
     .close-btn, .retry-btn, .submit, .btn-secondary {
       display: inline-flex;
@@ -304,9 +305,10 @@
     .close-btn:disabled { color: #92958e; border-color: #e7e7e1; }
     .retry-btn, .submit { background: var(--academy-gold); color: #231e10; box-shadow: 0 5px 12px rgba(196,146,20,.12); }
     [data-nav="next"]::after { content: "→"; font-size: 20px; line-height: 1; }
-    .retry-btn:hover, .submit:hover { background: #f6c749; box-shadow: 0 7px 20px rgba(196,146,20,.22); transform: translateY(-1px); }
+    .retry-btn:hover, .submit:hover:not(:disabled) { background: #f6c749; box-shadow: 0 7px 20px rgba(196,146,20,.22); transform: translateY(-1px); }
     .retry-btn:active, .submit:active { transform: translateY(0); }
     .submit { flex: 1; }
+    .submit:disabled { background: #e6e5df; color: #575951; box-shadow: none; }
     .yn-choice { display: flex; gap: 12px; margin: 18px 0 12px; }
     .yn-btn {
       flex: 1;
@@ -766,12 +768,14 @@
         </div>
         {% if not secretariat %}
         <div id="submissionChoice" class="submission-choice hidden">
-          <p>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour que son équipe réponde à ma demande de formation.</p>
-          <label for="googleClickConsent">
-            <input id="googleClickConsent" name="accord_mesure_google_ads" type="checkbox" value="oui" aria-describedby="submissionPrivacy">
-            <span>J’accepte aussi de joindre à ma demande l’identifiant de mon clic publicitaire, s’il est disponible, pour qu’Intégrale Academy puisse mesurer avec Google l’efficacité de ses publicités (facultatif).</span>
+          <label for="requestConsent">
+            <input id="requestConsent" name="accord_transmission" type="checkbox" value="avec_mesure" required autocomplete="off">
+            <span>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour que son équipe réponde à ma demande de formation. <span id="googleClickNotice">J’accepte aussi de joindre à ma demande l’identifiant de mon clic publicitaire, s’il est disponible, pour qu’Intégrale Academy puisse mesurer avec Google l’efficacité de ses publicités.</span></span>
           </label>
-          <a id="submissionPrivacy" href="https://integraleacademy.com/politique-confidentialite#cookies" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a>
+          <div class="submission-links">
+            <button type="button" id="changeClickChoice" aria-controls="requestConsent googleClickNotice">Je confirme sans mesure publicitaire</button>
+            <a href="https://integraleacademy.com/politique-confidentialite#cookies" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a>
+          </div>
         </div>
         {% endif %}
       </section>
@@ -779,7 +783,7 @@
       <div class="nav-actions form-actions">
         <button type="button" class="close-btn" data-nav="prev">Retour</button>
         <button type="button" class="retry-btn" data-nav="next">Continuer ma demande</button>
-        <button class="submit hidden" data-nav="submit" type="submit">ENVOYER ✉️</button>
+        <button class="submit hidden" data-nav="submit" type="submit"{% if not secretariat %} disabled{% endif %}>ENVOYER ✉️</button>
       </div>
 
       </div>
@@ -863,7 +867,7 @@
       const summary = document.getElementById('websiteChoiceSummary');
       if (summary) summary.hidden = !active;
     }
-    const googleClickConsent = document.getElementById('googleClickConsent');
+    const requestConsent = document.getElementById('requestConsent');
     const submissionChoice = document.getElementById('submissionChoice');
     const googleAdsAttributionNames = [
       'gclid', 'wbraid', 'gbraid', 'gad_source', 'gad_campaignid',
@@ -975,7 +979,7 @@
       const data = Object.fromEntries(new FormData(form).entries());
       delete data.mail_confirm;
       delete data.draft_form_id;
-      delete data.accord_mesure_google_ads;
+      delete data.accord_transmission;
       for (const name of googleAdsAttributionNames) {
         if (googleAdsAttributionFields[name].hasAttribute('data-ad-measurement')) delete data[name];
       }
@@ -1118,7 +1122,7 @@
     let centreFrameTimeout = null;
 
     function prepareGoogleClickForSubmission() {
-      const allow = googleClickConsent?.checked && {{ (not ads_disabled and not secretariat)|tojson }};
+      const allow = requestConsent?.checked && requestConsent.value === 'avec_mesure' && {{ (not ads_disabled and not secretariat)|tojson }};
       const params = allow ? new URLSearchParams(location.search) : null;
       for (const name of googleAdsAttributionNames) {
         const input = googleAdsAttributionFields[name];
@@ -1130,7 +1134,7 @@
 
     {% if not ads_disabled and not secretariat %}
     function startSubmittedClickMeasurement() {
-      if (!googleClickConsent.checked || !['gclid', 'wbraid', 'gbraid'].some(name => googleAdsAttributionFields[name].value)) return;
+      if (!['gclid', 'wbraid', 'gbraid'].some(name => googleAdsAttributionFields[name].value)) return;
       if (document.getElementById('submittedGoogleTag')) return;
       window.dataLayer = window.dataLayer || [];
       function gtag() { window.dataLayer.push(arguments); }
@@ -1665,10 +1669,33 @@
       chooseLocation(targetRadio);
     });
 
+    function updateSubmitButtons() {
+      submitBtns.forEach(btn => { btn.disabled = hasSubmitted || !!(requestConsent && !requestConsent.checked); });
+    }
+
+    if (requestConsent) {
+      const changeChoice = document.getElementById('changeClickChoice');
+      const googleNotice = document.getElementById('googleClickNotice');
+      const withGoogle = googleNotice.textContent;
+      const confirmWithoutGoogle = changeChoice.textContent;
+      requestConsent.addEventListener('change', updateSubmitButtons);
+      changeChoice.addEventListener('click', () => {
+        const confirmingWithoutGoogle = requestConsent.value === 'avec_mesure';
+        requestConsent.value = confirmingWithoutGoogle ? 'sans_mesure' : 'avec_mesure';
+        // The alternative explicitly confirms transmission only. Opting back into
+        // measurement always requires a fresh tick on the full notice.
+        requestConsent.checked = confirmingWithoutGoogle;
+        googleNotice.textContent = confirmingWithoutGoogle ? 'Aucun identifiant de clic publicitaire ne sera joint à ma demande.' : withGoogle;
+        changeChoice.textContent = confirmingWithoutGoogle ? 'Revoir le choix avec mesure publicitaire' : confirmWithoutGoogle;
+        updateSubmitButtons();
+        requestConsent.focus();
+      });
+    }
+
     function resetSendingState() {
       hasSubmitted = false;
       form.removeAttribute('aria-busy');
-      submitBtns.forEach((btn) => { btn.disabled = false; });
+      updateSubmitButtons();
       if (sendingDialog.open) sendingDialog.close();
     }
 
@@ -1681,7 +1708,7 @@
     });
 
     form.addEventListener('submit', async (e) => {
-      if (hasSubmitted) {
+      if (hasSubmitted || (requestConsent && !requestConsent.checked)) {
         e.preventDefault();
         return;
       }
@@ -1758,7 +1785,7 @@
       } catch {
         hasSubmitted = false;
         form.removeAttribute('aria-busy');
-        submitBtns.forEach((btn) => { btn.disabled = false; });
+        updateSubmitButtons();
         sendingDialog.classList.add('sending-error');
         sendingTitle.textContent = 'Envoi non confirmé';
         sendingDescription.textContent = 'Nous n’avons pas pu confirmer la réception de votre demande. Vos réponses sont conservées à l’écran. En cas de doute, appelez notre équipe au 04 22 47 07 68.';

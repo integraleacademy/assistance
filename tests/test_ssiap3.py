@@ -29,6 +29,7 @@ def test_form_contact_quote_and_followup(intake):
     assert [r["date_examen"] for r in rows] == ["2027-06-03", "2027-12-02"]
     assert all("SSIAP3" not in app.get_formation_sessions({})[centre] for centre in ("paris", "auvergne"))
     response = intake.post("/demande-informations-formations", data={
+        "accord_transmission": "sans_mesure",
         "prenom": "Camille", "nom": "Exemple", "mail": "test@example.invalid",
         "telephone": "0600000000", "formation": "SSIAP3", "centre": "cote_azur",
         "dates": rows[1]["label"], "date_examen": rows[1]["date_examen"],
@@ -88,7 +89,9 @@ def test_unavailable_centre_is_rejected_before_contact_or_message(intake, monkey
         pytest.fail("Une demande SSIAP 3 pour Paris a déclenché un envoi")
     for name in ("creer_piste_salesforce", "send_email_html", "send_sms"):
         monkeypatch.setattr(app, name, unexpected_delivery)
-    assert intake.post("/demande-informations-formations", data={"centre": "paris", "formation": "SSIAP3"}).status_code == 400
+    assert intake.post("/demande-informations-formations", data={
+        "accord_transmission": "sans_mesure", "centre": "paris", "formation": "SSIAP3",
+    }).status_code == 400
     assert intake.post("/api/secretariat/demandes", json={
         "type": "formation", "formation": "SSIAP3", "formation_centre": "paris",
     }).status_code == 400

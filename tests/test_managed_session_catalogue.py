@@ -183,6 +183,7 @@ def test_unavailable_catalogue_does_not_restore_private_dates_from_crm_or_a_cach
 def test_stale_form_requires_a_new_explicit_choice_before_any_lead_or_email(monkeypatch,tmp_path):
     row=source(managed=True,edited=True)
     selected=dict(formation="APS",centre="cote_azur",dates="Du 5 février 2098 au 12 mars 2098",date_examen=row["exam"],catalogue_session_id=row["id"])
+    selected["accord_transmission"] = "sans_mesure"
     monkeypatch.setattr(app,"DATA_FILE",str(tmp_path/"form.json"))
     monkeypatch.setitem(app.app.config,"CRM_USE_PUBLIC_CALENDAR",False)
     monkeypatch.setattr(app,"creer_piste_salesforce",lambda *_: (_ for _ in ()).throw(AssertionError("envoi externe")))
@@ -219,6 +220,7 @@ def test_current_website_only_ssiap_formula_is_accepted_on_post(monkeypatch,tmp_
     native=dict(id=row["id"],formation="SSIAP",formula="ssiap-1",label=label,date_examen=row["exam"])
     data=dict(formation="SSIAP",centre="cote_azur",dates=label,date_examen=row["exam"],
               ssiap_formule="ssiap-1",catalogue_session_id=row["id"],ssiap_session_id=row["id"])
+    data["accord_transmission"] = "sans_mesure"
     monkeypatch.setattr(managed,"read",lambda:[row])
     monkeypatch.setattr(app,"DATA_FILE",str(tmp_path/"test.json"))
     monkeypatch.setattr(app.crm_public_sessions,"website_ssiap_selection", lambda *args:native)
