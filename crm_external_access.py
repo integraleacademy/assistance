@@ -1,4 +1,4 @@
-"""Accounts and server-side scope for the external META reception desk."""
+"""Accounts and server-side scope for the external reception desk."""
 
 import fcntl
 import hashlib
@@ -17,7 +17,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 ROLE = "external_secretariat"
 HOME = "/crm/pistes"
-VERSION = "20261108-desk-access"
+VERSION = "20261207-secretariat"
 _ACCOUNT_LOCK = threading.RLock()
 EDIT_FIELDS = {
     "prenom", "nom", "telephone", "mail", "formation", "lieu", "dates_formation",
@@ -38,18 +38,31 @@ YES_NO_FIELDS = {
 }
 
 
-def account_path(data_file):
-    return Path(data_file).parent / "crm_external_users.json"
+def account_path(data_file, *, desk_only=False):
+    filename = "crm_desk_users.json" if desk_only else "crm_external_users.json"
+    return Path(data_file).parent / filename
 
 
-def read_accounts(data_file):
+def _read_account_file(path):
     try:
-        records = json.loads(account_path(data_file).read_text(encoding="utf-8"))
+        records = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     if not isinstance(records, dict):
         raise ValueError("Invalid external account store")
     return records
+
+
+def read_accounts(data_file):
+    accounts = _read_account_file(account_path(data_file))
+    # Older releases grant META access to every account in the original file.
+    desk_accounts = _read_account_file(account_path(data_file, desk_only=True))
+    accounts.update({email: {**record, "desk_only": True} for email, record in desk_accounts.items()})
+    return accounts
+
+
+def home_for(user):
+    return "/secretariat" if user.get("desk_only") else HOME
 
 
 def find_user(email, data_file):
@@ -85,8 +98,12 @@ def _save_account(data_file, email, update):
     with _ACCOUNT_LOCK, open(str(path) + ".lock", "a", encoding="utf-8") as lock:
         os.chmod(lock.name, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        records = read_accounts(data_file)
-        record = update(records.get(email))
+        previous = read_accounts(data_file).get(email)
+        record = update(previous)
+        if record is previous:
+            return record
+        path = account_path(data_file, desk_only=record.get("desk_only") is True)
+        records = _read_account_file(path)
         records[email] = record
         fd, temporary = tempfile.mkstemp(prefix=".crm-external-", dir=path.parent)
         try:
@@ -103,7 +120,39 @@ def _save_account(data_file, email, update):
 
 def public_account(email, record):
     return {"email": email, "name": record["name"],
-            "enabled": bool(record.get("enabled")), "desk_access": record.get("desk_access") is True, "role": ROLE}
+            "enabled": bool(record.get("enabled")), "desk_access": record.get("desk_access") is True,
+            "desk_only": record.get("desk_only") is True, "role": ROLE}
+
+
+def _valid_login_email(email):
+    return len(email) <= 254 and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)
+
+
+def provision_initial_desk_account(legacy):
+    """Create the configured desk login once. Admin resets and revocations take precedence."""
+    setting = os.environ.get("CRM_INITIAL_DESK_ACCOUNT")
+    if not setting:
+        return
+    try:
+        config = json.loads(setting)
+        email = config["email"].strip().lower()
+        name = config["name"].strip()
+        password_hash = config["password_hash"]
+        if (not _valid_login_email(email) or email in legacy.USERS or not 1 <= len(name) <= 120
+                or not re.fullmatch(r"scrypt:32768:8:1\$[A-Za-z0-9]{16}\$[a-f0-9]{128}", password_hash)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError):
+        legacy.app.logger.error("Configuration du compte initial de secrétariat invalide.")
+        return
+
+    def create(previous):
+        if previous is not None:
+            return previous
+        return {"name": name, "password_hash": password_hash, "enabled": True,
+                "desk_access": True, "desk_only": True, "session_version": secrets.token_urlsafe(24),
+                "updated_by": "configuration", "updated_at": legacy._crm_now()}
+
+    _save_account(legacy.DATA_FILE, email, create)
 
 
 def is_new_meta(contact):
@@ -166,6 +215,7 @@ def treatment_statuses(legacy, data):
 
 def install(legacy):
     app = legacy.app
+    provision_initial_desk_account(legacy)
 
     @app.before_request
     def restrict_external_account():
@@ -200,15 +250,21 @@ def install(legacy):
                 return jsonify(error="Identifiant d’appel requis."), 400
             return None
         if request.endpoint == "static" and request.method in {"GET", "HEAD"}:
-            allowed_assets = {"logo.png", "iaconnectcrm.png", "favicon_32x32.png",
-                              "crm_external.css", "crm_external.js", "favicon-crm.svg",
-                              "crm.css", "crm_workspace.css", "crm_dashboard_origins.css",
-                              "crm_title.js", "crm_sidebar_state.js", "crm_appointment_state.js",
-                              "crm_workspace.js", "crm.js", "crm_external_contact.js",
-                              "crm_external_contact.css", "secretariat.css", "secretariat_message.css",
-                              "secretariat_message.js", "secretariat-team.svg", "variante_couleur.png"}
-            if (request.view_args or {}).get("filename") in allowed_assets:
+            asset = (request.view_args or {}).get("filename")
+            if asset in {"logo.png", "favicon_32x32.png", "variante_couleur.png", "secretariat-team.svg",
+                         "secretariat.css", "secretariat_message.css", "secretariat_message.js"}:
                 return None
+            crm_assets = {"iaconnectcrm.png", "crm_external.css", "crm_external.js", "favicon-crm.svg",
+                          "crm.css", "crm_workspace.css", "crm_dashboard_origins.css", "crm_title.js",
+                          "crm_sidebar_state.js", "crm_appointment_state.js", "crm_workspace.js", "crm.js",
+                          "crm_external_contact.js", "crm_external_contact.css"}
+            if not user.get("desk_only") and asset in crm_assets:
+                return None
+        if user.get("desk_only"):
+            message = "Ce compte est limité au secrétariat."
+            if request.path.startswith("/api/"):
+                return jsonify(error=message), 403
+            return message, 403
         if request.endpoint in {"crm", "crm_uppercase"} and request.method in {"GET", "HEAD"}:
             section = (request.view_args or {}).get("section")
             if request.path != HOME or section != "pistes":
@@ -353,10 +409,10 @@ def install(legacy):
                             sorted(read_accounts(legacy.DATA_FILE).items())])
         _require_csrf()
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or set(payload) - {"email", "name", "password", "enabled", "desk_access"}:
+        if not isinstance(payload, dict) or set(payload) - {"email", "name", "password", "enabled", "desk_access", "desk_only"}:
             return jsonify({"error": "Paramètres de compte invalides."}), 400
         email = str(payload.get("email") or "").strip().lower()
-        if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        if not _valid_login_email(email):
             return jsonify({"error": "Renseignez une adresse e-mail valide."}), 400
         if email in legacy.USERS:
             return jsonify({"error": "Cette adresse appartient déjà à un compte interne."}), 409
@@ -365,6 +421,8 @@ def install(legacy):
             return jsonify({"error": "Le mot de passe doit contenir entre 12 et 256 caractères."}), 400
         if "desk_access" in payload and not isinstance(payload["desk_access"], bool):
             return jsonify(error="Autorisation de prise d’appel invalide."), 400
+        if "desk_only" in payload and (request.method != "POST" or not isinstance(payload["desk_only"], bool)):
+            return jsonify(error="Le profil se choisit à la création du compte."), 400
         if "enabled" in payload and not isinstance(payload["enabled"], bool):
             return jsonify({"error": "Le statut du compte est invalide."}), 400
         name = str(payload.get("name") or "").strip()
@@ -380,9 +438,13 @@ def install(legacy):
             if creating and (not name or not password):
                 abort(400, description="Le nom et un mot de passe d’au moins 12 caractères sont requis.")
             record = dict(previous or {})
+            if record.get("desk_only") and payload.get("desk_access") is False:
+                abort(make_response(jsonify(error="Désactivez ce compte pour retirer l’accès au secrétariat."), 400))
             if name:
                 record["name"] = name
             record["desk_access"] = payload.get("desk_access", record.get("desk_access", False))
+            if creating and payload.get("desk_only"):
+                record.update(desk_only=True, desk_access=True)
             record["enabled"] = payload.get("enabled", record.get("enabled", True))
             if password:
                 record["password_hash"] = generate_password_hash(password)

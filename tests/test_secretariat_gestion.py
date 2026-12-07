@@ -686,7 +686,8 @@ def test_desk_calendar_accepts_local_aps_periods_and_preserves_older_records(des
     assert data["formation_sessions"]["cote_azur"]["APS"][0]["inPersonEndDate"] == "2099-03-11"
 
 
-def test_verified_desk_history_preserves_private_notes_and_call_outcomes(desk):
+@pytest.mark.parametrize("desk_only", [False, True])
+def test_verified_desk_history_preserves_private_notes_and_call_outcomes(desk, desk_only):
     client, data = desk
     contact = data["crm_contacts"][0]
     contact["dates_formation"] = "A3P janvier 2027"
@@ -709,11 +710,13 @@ def test_verified_desk_history_preserves_private_notes_and_call_outcomes(desk):
     assert [row["status_label"] for row in summary["appointment_history"]] == ["Prévu", "N’a pas répondu", "A répondu"]
     assert {row["text"] for row in summary["call_history"]} == {"Précision partagée", "Précision privée"}
     assert summary["internal_notes"][0]["text"] == "confidentiel"
-    account = {"name": "Accueil historique", "email": "historique@example.test", "password": "Test-password-7820", "desk_access": True}
+    account = {"name": "Accueil historique", "email": "historique@example.test", "password": "Test-password-7820",
+               "desk_access": True, "desk_only": desk_only}
     assert client.post("/api/crm/external-accounts", json=account, headers=headers).status_code == 201
     operator = app.app.test_client()
     operator.post("/login?next=/secretariat/gestion", data={"email": account["email"], "password": account["password"]})
-    external = operator.post("/api/secretariat/crm-contact", json=payload).json["summary"]
+    token = operator.get("/api/secretariat/session").json["csrf"]
+    external = operator.post("/api/secretariat/crm-contact", json=payload, headers={"X-CSRF-Token": token}).json["summary"]
     assert len(external["appointment_history"]) == 3
     assert [row["text"] for row in external["call_history"]] == ["Précision partagée"]
     assert external["internal_notes"] == []

@@ -342,6 +342,65 @@ def test_admin_menu_has_account_management_but_commercial_menu_does_not(clients)
     assert b'href="/crm/acces-secretariat"' not in commercial.get("/crm").data
 
 
+def test_desk_only_login_serves_the_desk_and_denies_the_crm(clients):
+    admin, _, headers, _ = clients
+    login = {"email": "reception@example.test", "password": PASSWORD}
+    account = {**login, "name": "Accueil", "desk_only": True}
+    created = admin.post("/api/crm/external-accounts", json=account, headers=headers)
+    assert created.status_code == 201 and created.json["desk_only"] and created.json["desk_access"]
+    assert login["email"] not in json.loads(access.account_path(legacy.DATA_FILE).read_text())
+    assert admin.post("/api/crm/external-accounts", json={**account, "desk_only": False}, headers=headers).status_code == 409
+    desk = legacy.app.test_client()
+    assert desk.post("/login?next=/crm/pistes", data=login).location == "/secretariat"
+    assert desk.get("/login").location == "/secretariat"
+    assert desk.get("/login?next=/secretariat/gestion").location == "/secretariat/gestion"
+    for path in ("/secretariat", "/secretariat/gestion", "/secretariat/message", "/api/secretariat/agenda",
+                 "/static/secretariat.css"):
+        assert desk.get(path).status_code == 200, path
+    token = desk.get("/api/secretariat/session").json["csrf"]
+    for path in ("/crm/pistes", "/crm/pistes?fiche=new-meta", "/api/crm/external-meta",
+                 "/api/crm/external-meta/new-meta", "/api/crm/external-meta/new-meta/calendly/types",
+                 "/api/crm/contacts", "/api/crm/external-accounts", "/admin"):
+        assert desk.get(path).status_code == 403, path
+    assert desk.patch("/api/crm/external-meta/new-meta", json={"statut": "En cours"},
+                      headers={"X-CSRF-Token": token}).status_code == 403
+    assert desk.post("/api/secretariat/crm-contact", json={}).status_code == 403
+    assert admin.patch("/api/crm/external-accounts", json={"email": login["email"], "desk_only": False},
+                       headers=headers).status_code == 400
+    assert admin.patch("/api/crm/external-accounts", json={"email": login["email"], "enabled": False},
+                       headers=headers).status_code == 200
+    assert desk.get("/api/secretariat/session").status_code == 401
+
+
+def test_initial_desk_account_never_overwrites_an_existing_login(clients, monkeypatch):
+    admin, _, headers, _ = clients
+    original = access.read_accounts(legacy.DATA_FILE)[EMAIL]
+    setting = {"name": "Accueil", "email": EMAIL, "password_hash": access.generate_password_hash(PASSWORD)}
+    monkeypatch.setenv("CRM_INITIAL_DESK_ACCOUNT", json.dumps(setting))
+    access.provision_initial_desk_account(legacy)
+    assert access.read_accounts(legacy.DATA_FILE)[EMAIL] == original
+    assert not access.account_path(legacy.DATA_FILE, desk_only=True).exists()
+
+    setting["email"] = "operator@example.test"
+    monkeypatch.setenv("CRM_INITIAL_DESK_ACCOUNT", json.dumps(setting))
+    access.provision_initial_desk_account(legacy)
+    desk = legacy.app.test_client()
+    login = {"email": setting["email"], "password": PASSWORD}
+    assert desk.post("/login?next=/secretariat", data=login).location == "/secretariat"
+    assert desk.get("/api/secretariat/session").status_code == 200
+    assert desk.get("/api/crm/external-meta").status_code == 403
+    assert setting["email"] not in json.loads(access.account_path(legacy.DATA_FILE).read_text())
+    disk = access.account_path(legacy.DATA_FILE, desk_only=True)
+    assert disk.stat().st_mode & 0o777 == 0o600 and PASSWORD not in disk.read_text()
+    assert admin.patch("/api/crm/external-accounts", json={"email": setting["email"], "enabled": False,
+                       "password": "Replacement-password-2026"}, headers=headers).status_code == 200
+    saved = disk.read_bytes()
+    access.provision_initial_desk_account(legacy)
+    assert disk.read_bytes() == saved
+    assert desk.get("/api/secretariat/session").status_code == 401
+    assert desk.post("/login?next=/secretariat", data=login).status_code == 401
+
+
 def test_unknown_old_session_cannot_fall_through_legacy_api(clients):
     stale = legacy.app.test_client()
     with stale.session_transaction() as state:

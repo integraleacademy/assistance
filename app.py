@@ -3697,6 +3697,8 @@ def login():
     if session.get("user_email"):
         if desk_next in desk_paths and _secretariat_role():
             return redirect(desk_next)
+        if session.get("user_role") == crm_external_access.ROLE:
+            return redirect(crm_external_access.home_for(current_user() or {}))
         return redirect(url_for("crm"))
 
     if request.method == "POST":
@@ -3730,7 +3732,7 @@ def login():
 
             if desk_next in desk_paths and (not external or user.get("desk_access") is True):
                 return redirect(desk_next)
-            next_url = (crm_external_access.HOME if external else
+            next_url = (crm_external_access.home_for(user) if external else
                         _safe_next_url(request.args.get("next")) or url_for("crm"))
             return redirect(next_url)
 

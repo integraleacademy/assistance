@@ -13,13 +13,31 @@
   }
   async function load() {
     const accounts = await api();
-    root.innerHTML = accounts.map((account,index) => `<article class="account" data-email="${esc(account.email)}"><div class="account-title"><div><b>${esc(account.name)}</b><small>${esc(account.email)}</small></div><span class="state ${account.enabled ? '' : 'disabled'}">${account.enabled ? 'Actif' : 'Désactivé'}</span></div><div class="account-actions"><button type="button" data-desk-access="${!account.desk_access}">${account.desk_access?'Retirer la prise d’appel':'Autoriser la prise d’appel'}</button><button type="button" data-enable="${!account.enabled}" class="${account.enabled ? 'danger' : ''}">${account.enabled ? 'Désactiver' : 'Réactiver'}</button><form class="reset-form"><label for="reset-${index}">Nouveau mot de passe pour ${esc(account.name)}</label><input id="reset-${index}" name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="Nouveau mot de passe"><button type="submit">Réinitialiser</button></form></div></article>`).join('') || '<p class="muted">Aucun accès externe pour le moment.</p>';
+    root.innerHTML = accounts.map((account, index) => {
+      const profile = account.desk_only ? 'Secrétariat uniquement'
+        : (account.desk_access ? 'Secrétariat et nouvelles pistes Meta' : 'Nouvelles pistes Meta uniquement');
+      const deskButton = account.desk_only ? '' : `<button type="button" data-desk-access="${!account.desk_access}">${account.desk_access ? 'Retirer la prise d’appel' : 'Autoriser la prise d’appel'}</button>`;
+      return `<article class="account" data-email="${esc(account.email)}">
+        <div class="account-title"><div><b>${esc(account.name)}</b><small>${esc(account.email)}</small><small>${profile}</small></div>
+          <span class="state ${account.enabled ? '' : 'disabled'}">${account.enabled ? 'Actif' : 'Désactivé'}</span></div>
+        <div class="account-actions">${deskButton}
+          <button type="button" data-enable="${!account.enabled}" class="${account.enabled ? 'danger' : ''}">${account.enabled ? 'Désactiver' : 'Réactiver'}</button>
+          <form class="reset-form"><label for="reset-${index}">Nouveau mot de passe pour ${esc(account.name)}</label>
+            <input id="reset-${index}" name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="Nouveau mot de passe">
+            <button type="submit">Réinitialiser</button></form></div></article>`;
+    }).join('') || '<p class="muted">Aucun accès externe pour le moment.</p>';
   }
   document.querySelector('#createAccount').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget, button = form.querySelector('[type=submit]');
     button.disabled = true;
-    try { await api('POST', {...Object.fromEntries(new FormData(form)), desk_access:form.elements.desk_access.checked}); form.reset(); notify('Accès créé. Le compte peut se connecter au CRM et accéder aux nouvelles demandes META.'); await load(); }
+    const {profile, ...account} = Object.fromEntries(new FormData(form));
+    try {
+      await api('POST', {...account, desk_only: profile === 'desk', desk_access: profile !== 'meta'});
+      form.reset();
+      notify('Accès créé.');
+      await load();
+    }
     catch (error) { notify(error.message, true); }
     finally { button.disabled = false; }
   });
