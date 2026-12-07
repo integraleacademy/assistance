@@ -768,9 +768,10 @@
         </div>
         {% if not secretariat %}
         <div id="submissionChoice" class="submission-choice hidden">
+          <input type="hidden" name="version_accord_mesure" value="{{ training_ads_notice_version }}">
           <label for="requestConsent">
             <input id="requestConsent" name="accord_transmission" type="checkbox" value="avec_mesure" required autocomplete="off">
-            <span>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour que son équipe réponde à ma demande de formation. <span id="googleClickNotice">J’accepte aussi de joindre à ma demande l’identifiant de mon clic publicitaire, s’il est disponible, pour qu’Intégrale Academy puisse mesurer avec Google l’efficacité de ses publicités.</span></span>
+            <span>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour répondre à ma demande d'informations. <span id="googleClickNotice">Conformément à la politique de confidentialité, j’autorise Intégrale Academy à vérifier avec Google si l’une de ses publicités m’a amené à remplir ce formulaire.</span></span>
           </label>
           <div class="submission-links">
             <button type="button" id="changeClickChoice" aria-controls="requestConsent googleClickNotice">Je confirme sans mesure publicitaire</button>
@@ -980,6 +981,7 @@
       delete data.mail_confirm;
       delete data.draft_form_id;
       delete data.accord_transmission;
+      delete data.version_accord_mesure;
       for (const name of googleAdsAttributionNames) {
         if (googleAdsAttributionFields[name].hasAttribute('data-ad-measurement')) delete data[name];
       }

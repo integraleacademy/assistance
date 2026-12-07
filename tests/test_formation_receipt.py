@@ -1,4 +1,3 @@
-import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -116,7 +115,14 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         playwright.expect(choice).to_be_visible()
         assert not choice.is_checked() and choice.get_attribute("required") is not None
         playwright.expect(submit).to_be_disabled()
-        playwright.expect(choice).to_have_accessible_name(re.compile("En cliquant.*J’accepte aussi"))
+        full_notice = (
+            "En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy "
+            "pour répondre à ma demande d'informations. Conformément à la politique de confidentialité, "
+            "j’autorise Intégrale Academy à vérifier avec Google si l’une de ses publicités m’a amené à remplir ce formulaire."
+        )
+        playwright.expect(choice).to_have_accessible_name(full_notice)
+        privacy = page.locator('#submissionChoice').get_by_role("link", name="Politique de confidentialité")
+        playwright.expect(privacy).to_have_attribute("href", "https://integraleacademy.com/politique-confidentialite#cookies")
         assert page.locator('#step5 input[type="checkbox"]').count() == 1
         for width in (390, 1440):
             page.set_viewport_size({"width": width, "height": 844})
@@ -151,14 +157,16 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         page.get_by_role("button", name="Revoir le choix avec mesure publicitaire").click()
         playwright.expect(submit).to_be_disabled()
         playwright.expect(choice).not_to_be_checked()
+        playwright.expect(choice).to_have_accessible_name(full_notice)
         choice.check()
         assert not google_requests
         submit.click()
         playwright.expect(dialog).to_be_visible()
         assert parse_qs(pending[1].request.post_data)["gclid"] == ["Test+Case="]
         assert parse_qs(pending[1].request.post_data)["accord_transmission"] == ["avec_mesure"]
+        assert parse_qs(pending[1].request.post_data)["version_accord_mesure"] == [application.TRAINING_ADS_NOTICE_VERSION]
         assert not urlsplit(pending[1].request.url).query
-        assert all("gclid" not in draft and "accord_transmission" not in draft for draft in drafts)
+        assert all(not {"gclid", "accord_transmission", "version_accord_mesure"}.intersection(draft) for draft in drafts)
         pending[1].fulfill(json={"confirmation_url": RECEIPT + "?formation=DESP_INIT"})
         page.wait_for_url("**" + RECEIPT + "*")
         fireworks = page.locator("#receiptFireworks")

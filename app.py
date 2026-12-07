@@ -5392,7 +5392,7 @@ def inscriptions_vtc():
 
 
 TRAINING_ADS_CHOICE = "accord_mesure_google_ads"
-TRAINING_ADS_NOTICE_VERSION = "2026-12-07.2"
+TRAINING_ADS_NOTICE_VERSION = "2026-12-07.3"
 
 
 def _training_form_without_ad_measurement(fields):
@@ -5420,7 +5420,12 @@ def demande_informations_formations():
             if request.accept_mimetypes.best == "application/json":
                 return jsonify(error=message), 422
             abort(422, description=message)
-        choice = not is_desk and not ads_disabled and confirmation == ["avec_mesure"]
+        # Forms already open before the wording change had no version field.
+        versions = request.form.getlist("version_accord_mesure")
+        notice_version = "2026-12-07.2" if not versions else None
+        if versions == [TRAINING_ADS_NOTICE_VERSION]:
+            notice_version = TRAINING_ADS_NOTICE_VERSION
+        choice = not is_desk and not ads_disabled and confirmation == ["avec_mesure"] and notice_version is not None
         for key in (TRAINING_ADS_CHOICE, "accord_transmission", "mesure_clic_acceptee_le",
                     "version_accord_mesure", "google_ads_ad_user_data_consent"):
             form_data.pop(key, None)
@@ -5429,7 +5434,8 @@ def demande_informations_formations():
         if not is_desk:
             form_data["accord_transmission"] = "oui"
             form_data[TRAINING_ADS_CHOICE] = "oui" if choice else "non"
-            form_data["version_accord_mesure"] = TRAINING_ADS_NOTICE_VERSION
+            if notice_version:
+                form_data["version_accord_mesure"] = notice_version
             if choice:
                 form_data["mesure_clic_acceptee_le"] = _crm_now()
         if form_data.get("centre") and form_data["centre"] not in INFORMATION_FORM_CENTRES:
@@ -5872,6 +5878,7 @@ def demande_informations_formations():
         formations=PLAN_FORMATIONS,
         secretariat=request.args.get("secretariat") == "1",
         ads_disabled=ads_disabled, google_campaign=google_campaign,
+        training_ads_notice_version=TRAINING_ADS_NOTICE_VERSION,
         **campaign_labels,
     )
 

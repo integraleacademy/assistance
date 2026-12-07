@@ -2531,16 +2531,22 @@ def test_training_request_requires_one_current_confirmation(tmp_path, monkeypatc
     send.assert_not_called()
 
 
-@pytest.mark.parametrize(("confirmation", "opt_out", "expected"), [
-    ("sans_mesure", False, ""), ("avec_mesure", True, ""), ("avec_mesure", False, "MiXeD+123="),
+@pytest.mark.parametrize(("confirmation", "opt_out", "version", "expected"), [
+    ("sans_mesure", False, application.TRAINING_ADS_NOTICE_VERSION, ""),
+    ("avec_mesure", True, application.TRAINING_ADS_NOTICE_VERSION, ""),
+    ("avec_mesure", False, application.TRAINING_ADS_NOTICE_VERSION, "MiXeD+123="),
+    ("avec_mesure", False, None, "MiXeD+123="),
+    ("avec_mesure", False, "forged", ""),
 ])
-def test_training_request_choice_gates_all_click_handoffs(tmp_path, monkeypatch, confirmation, opt_out, expected):
+def test_training_request_choice_gates_all_click_handoffs(tmp_path, monkeypatch, confirmation, opt_out, version, expected):
     browser = client(tmp_path, monkeypatch)
     fields = {
         "prenom": "Test", "nom": "Formulaire", "formation": "APS", "mail": "choix@example.invalid",
         "telephone": "0600000000", "gclid": "MiXeD+123=", "mesure_clic_acceptee_le": "forged",
-        "version_accord_mesure": "forged", "accord_mesure_google_ads": "oui", "accord_transmission": confirmation,
+        "accord_mesure_google_ads": "oui", "accord_transmission": confirmation,
     }
+    if version is not None:
+        fields["version_accord_mesure"] = version
     path = "/demande-informations-formations" + ("?ia_ads=off" if opt_out else "")
     with patch.object(application, "creer_piste_salesforce") as salesforce, \
          patch.object(application, "send_email_html", return_value=True), \
@@ -2556,7 +2562,8 @@ def test_training_request_choice_gates_all_click_handoffs(tmp_path, monkeypatch,
     assert contact["training_request_ads_click"] == ({"gclid": expected} if expected else {})
     assert details["accord_transmission"] == "oui"
     assert details["accord_mesure_google_ads"] == ("oui" if expected else "non")
-    assert details["version_accord_mesure"] == application.TRAINING_ADS_NOTICE_VERSION
+    expected_version = None if version == "forged" else (version or "2026-12-07.2")
+    assert details.get("version_accord_mesure") == expected_version
     assert bool(details.get("mesure_clic_acceptee_le")) == bool(expected)
     assert details.get("mesure_clic_acceptee_le") != "forged"
 

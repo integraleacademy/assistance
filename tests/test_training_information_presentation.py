@@ -73,7 +73,8 @@ def test_visual_layout_preserves_submission_fields_and_conditional_modes(secreta
     if secretariat:
         fields |= {"rdv_telephonique", "commentaires_secretariat"}
     else:
-        fields.add("accord_transmission")
+        fields.update({"accord_transmission", "version_accord_mesure"})
+        assert form.fields["version_accord_mesure"][0]["value"] == application.TRAINING_ADS_NOTICE_VERSION
         checkbox, = form.fields["accord_transmission"]
         assert checkbox["type"] == "checkbox" and "checked" not in checkbox and "required" in checkbox
     assert set(form.fields) == fields
