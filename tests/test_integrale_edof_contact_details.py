@@ -70,3 +70,40 @@ for (const [solicitations, expected] of [
 }
 """
     subprocess.run(["node", "-e", script], cwd=root, check=True)
+
+
+def test_edof_panel_preserves_chronology_and_uses_first_folder_for_both_badges():
+    root = Path(__file__).resolve().parents[1]
+    script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm');
+const source = fs.readFileSync('static/crm.js','utf8');
+const panel = {}, badges = {};
+const env = {URL, C:{is_admin:false}, esc:String, relativeSync:()=>'',
+  document:{querySelector:s=>({'#contactWedofPanel':panel,'#fundingBadges':badges}[s])}};
+vm.runInNewContext(source.slice(source.indexOf('const wedofLabels='),source.indexOf('const wedofContactIsCurrent=')),env);
+const make = (id, time, source, state, status, latest=false) => ({
+  stable_id:id, is_latest:latest, folder_date:{source,value:'2026-12-02T'+time+':00+01:00'},
+  synced_at:'2026-12-06T15:00:00Z', payload:{state,
+    trainingActionInfo:{solicitations:status?[{fundingType:9,status}]:[]}}
+});
+const resources=[make('example-current','14:24','filed','waitingAcceptation','pending',true),
+  make('example-cancelled','14:20','updated','cancelled','refused'),
+  make('example-training','08:00','created','inTraining','')];
+const contact = {financement_ft:'OUI',statut_demande_financement_ft:'refusee'};
+env.renderWedof(contact,{resources});
+const cards=panel.innerHTML.split('<details class="wedof-folder ').slice(1);
+assert.equal(cards.length,3);
+for(let i=0;i<cards.length;i++) {
+  const summary=cards[i].split('</summary>')[0];
+  assert.ok(summary.includes(resources[i].stable_id));
+  assert.equal(summary.includes('open>'),i===0);
+  assert.ok(summary.includes(['Déposé le','Mis à jour le','Créé le'][i]));
+  assert.ok(summary.includes(['14:24','14:20','08:00'][i]));
+}
+assert.equal(env.contactWedofStatusDetails(resources,contact).state,'ft-pending');
+env.updateFundingBadges(contact,resources);
+assert.match(badges.innerHTML,/Demande FT en cours d’instruction/);
+assert.doesNotMatch(badges.innerHTML,/refusée/);
+"""
+    subprocess.run(["node", "-e", script], cwd=root, check=True)

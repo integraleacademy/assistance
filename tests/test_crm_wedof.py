@@ -996,6 +996,71 @@ def test_newer_ft_instruction_wins_over_an_older_refused_folder(
     assert result["statut_secondaire"] == "Financement FT en cours"
 
 
+@pytest.mark.parametrize("with_filing_date", [False, True])
+def test_edof_current_folder_agrees_across_card_funding_and_refresh(
+        tmp_path, monkeypatch, with_filing_date):
+    client = authenticated_client(tmp_path, monkeypatch)
+    contact = create_contact(client, email="dossiers@example.test")
+    base = f"/api/crm/contacts/{contact['id']}"
+    older = folder("200", contact["mail"])
+    older.update(state="cancelled", createdAt="2026-12-02T14:20:00+01:00",
+                 updatedAt="2026-12-02T14:20:00+01:00")
+    set_ft_decision(older, "refused")
+    application._wedof_store_page([older], application.load_data(), 1)
+
+    pending = folder("100", contact["mail"])
+    pending.update(provider="integrale_edof", state="waitingAcceptation",
+                   updatedAt="2026-12-02T14:24:00+01:00")
+    del pending["createdAt"]
+    if with_filing_date:
+        pending["edofFiledAt"] = "2026-12-02T13:24:00Z"
+        pending["createdAt"] = "2026-11-30"
+        older["updatedAt"] = "2026-12-06T11:00:00+01:00"
+    set_ft_decision(pending, "inProgress")
+    application._wedof_store_page([pending, older], application.load_data(), 2)
+
+    resources = client.get(base + "/integrale-edof").get_json()["resources"]
+    assert [(r["stable_id"], r["is_latest"]) for r in resources] == [
+        ("100", True), ("200", False)]
+    assert resources[0]["folder_date"] == (
+        {"source": "filed", "value": pending["edofFiledAt"]} if with_filing_date
+        else {"source": "updated", "value": pending["updatedAt"]})
+    assert application._wedof_latest_linked_resource(contact["id"])["stable_id"] == "100"
+    assert application._wedof_funding_statuses_by_contact(
+        application.load_data(), include_cpf=True) == (
+            {contact["id"]: "en_cours_instruction"}, {contact["id"]: "waitingacceptation"})
+
+    calls = []
+    monkeypatch.setattr(application, "_wedof_request",
+                        lambda path, **kwargs: calls.append(path) or (pending, {}))
+    refreshed = client.post(base + "/integrale-edof/refresh").get_json()
+    assert calls == ["/dossiers/100"]
+    assert refreshed["contact"]["statut_demande_financement_ft"] == "en_cours_instruction"
+    assert refreshed["contact"]["statut_secondaire"] == "Financement FT en cours"
+    assert not any(item.get("source") == "wedof_ft_refusal" and item["status"] == "scheduled"
+                   for item in refreshed["contact"]["relances"])
+    listed = next(c for c in client.get("/api/crm/contacts").get_json() if c["id"] == contact["id"])
+    assert listed["statut_secondaire"] == "Financement FT en cours"
+
+
+def test_edof_order_uses_source_precision_and_keeps_sync_only_folders_last():
+    day = {"createdAt": "inconnue", "edofFiledAt": "2026-12-02"}
+    row = {"stable_id": "300", "remote_date": "2026-12-02T14:24:00+01:00",
+           "synced_at": "2026-12-06T18:00:00Z"}
+    key, date = application._wedof_folder_chronology(day, row)
+    assert date == {"source": "updated", "value": row["remote_date"]}
+    earlier, _ = application._wedof_folder_chronology(
+        {"createdOn": "2026-12-02T13:20:00Z"}, row)
+    synced, date = application._wedof_folder_chronology({}, dict(row, remote_date=""))
+    assert date == {"source": "synced", "value": row["synced_at"]}
+    assert key > earlier > synced
+    _, date = application._wedof_folder_chronology(day, dict(row, remote_date=row["synced_at"]))
+    assert date == {"source": "filed", "value": "2026-12-02"}
+    midnight, date = application._wedof_folder_chronology(day, dict(row, remote_date="2026-12-01T23:24:00Z"))
+    assert date == {"source": "updated", "value": "2026-12-01T23:24:00Z"}
+    assert key > midnight > synced
+
+
 def test_six_hour_ft_reconciliation_reads_only_latest_in_progress_folder(
         tmp_path, monkeypatch):
     client = authenticated_client(tmp_path, monkeypatch)

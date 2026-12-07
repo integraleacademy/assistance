@@ -9815,7 +9815,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261206-gclid-suivi"
+CRM_ASSET_VERSION = "20261207-edof-chronologie"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -16132,10 +16132,8 @@ def _wedof_latest_linked_resource(contact_id):
                 resources.append({**dict(row), "payload": json.loads(row["payload_json"])})
             except (TypeError, ValueError):
                 continue
-    return max(resources, key=lambda item: _wedof_folder_recency_key(
-        item["payload"], fallback=item["remote_date"] or item["synced_at"],
-        stable_id=item["stable_id"],
-    ), default={})
+    return max(resources, key=lambda item: _wedof_folder_chronology(item["payload"], item)[0],
+               default={})
 
 
 def _crm_repair_unconfirmed_ft_refusal(contact, live_status=None):
@@ -16171,7 +16169,7 @@ def _crm_repair_unconfirmed_ft_refusal(contact, live_status=None):
         contact["statut_demande_financement_ft"] = "" if excluded else (live_status or "")
         contact.pop("statut_demande_financement_ft_source", None)
     if wrong_secondary:
-        contact["statut_secondaire"] = ""
+        contact["statut_secondaire"] = "" if excluded else CRM_FT_SECONDARY_BY_STATUS.get(live_status, "")
         contact.pop("statut_secondaire_source", None)
     if wrong_relances:
         contact["relances"] = [item for item in contact["relances"] if item not in wrong_relances]
@@ -16543,11 +16541,7 @@ def _wedof_ft_watchlist(data=None):
                 payload = json.loads(row["payload_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-            recency = _wedof_folder_recency_key(
-                payload,
-                fallback=row["remote_date"] or row["synced_at"],
-                stable_id=row["stable_id"],
-            )
+            recency, _ = _wedof_folder_chronology(payload, row)
             previous = latest_by_contact.get(contact_id)
             if previous is None or recency > previous[0]:
                 latest_by_contact[contact_id] = (
@@ -16873,26 +16867,16 @@ def _wedof_contact_resources(contact_id, data=None):
             if not directly_linked:
                 _, _, attendee_id = _wedof_attendee_values(payload)
                 match_method = "name"
-            resources.append({
+            recency, folder_date = _wedof_folder_chronology(payload, row)
+            resources.append((recency, {
                 "type": row["resource_type"], "stable_id": row["stable_id"],
                 "payload": payload, "remote_date": row["remote_date"],
                 "synced_at": row["synced_at"], "attendee_id": attendee_id,
-                "match_method": match_method,
-            })
-    # Toutes les vues CPF/FT doivent partager la même source de vérité : le
-    # dossier créé le plus récemment. Les autres restent consultables comme
-    # historique, mais ne doivent jamais participer aux statuts calculés.
-    resources.sort(
-        key=lambda resource: _wedof_folder_recency_key(
-            resource["payload"],
-            fallback=resource.get("remote_date") or resource.get("synced_at"),
-            stable_id=resource.get("stable_id"),
-        ),
-        reverse=True,
-    )
-    for index, resource in enumerate(resources):
-        resource["is_latest"] = index == 0
-    return resources
+                "match_method": match_method, "folder_date": folder_date,
+            }))
+    resources.sort(key=lambda item: item[0], reverse=True)
+    return [{**resource, "is_latest": index == 0}
+            for index, (_, resource) in enumerate(resources)]
 
 
 def _wedof_refresh_contact_resource(contact_id, data=None, *, automatic=False):
@@ -17037,35 +17021,44 @@ def _wedof_france_travail_status(payload, previous_status=""):
     return decision["status"] if decision else ""
 
 
-def _wedof_folder_recency_key(payload, *, fallback="", stable_id=""):
-    """Classe un dossier par sa création, jamais par sa dernière modification."""
-    raw_created = next((payload.get(key) for key in (
-        "createdAt", "createdOn", "dateCreated", "creationDate",
-    ) if payload.get(key)), None)
-
-    def timestamp(value):
-        try:
-            parsed = datetime.datetime.fromisoformat(
-                str(value or "").strip().replace("Z", "+00:00")
-            )
-        except (TypeError, ValueError):
-            return None
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-        return parsed.timestamp()
-
-    created_at = timestamp(raw_created)
-    fallback_at = timestamp(fallback)
-    raw_id = str(stable_id or "")
-    numeric_id = int(raw_id) if raw_id.isdigit() else -1
-    return (
-        1 if created_at is not None else 0,
-        created_at if created_at is not None else (
-            fallback_at if fallback_at is not None else float("-inf")
-        ),
-        numeric_id,
-        raw_id,
+def _wedof_folder_chronology(payload, row):
+    """Return one ordering key and the corresponding date to show on the card."""
+    candidates = (
+        ("filed", payload.get("edofFiledAt")),
+        *(("created", payload.get(field)) for field in
+          ("createdAt", "createdOn", "dateCreated", "creationDate")),
+        ("updated", row["remote_date"]),
+        ("updated", _wedof_modified_at(payload)),
     )
+    source, value, instant = "", "", None
+    for kind, raw in candidates:
+        if not raw:
+            continue
+        candidate = str(raw).strip()
+        try:
+            when = datetime.datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            zone = CALENDAR_PARIS if len(candidate) == 10 else datetime.timezone.utc
+            when = when.replace(tzinfo=zone)
+        # EDOF sometimes supplies only a French calendar day for the filing.
+        # Refine it only with an event on that day, even across a UTC day boundary.
+        if value and (len(candidate) <= 10 or when.astimezone(CALENDAR_PARIS).date().isoformat() != value):
+            continue
+        source, value, instant = kind, candidate, when.timestamp()
+        if len(value) > 10:
+            break
+
+    dated_by_edof = instant is not None
+    if not dated_by_edof:
+        value = str(row["synced_at"] or "").strip()
+        instant = _funding_timestamp(value)
+        source = "synced" if instant is not None else ""
+    stable_id = str(row["stable_id"] or "")
+    numeric_id = int(stable_id) if stable_id.isdecimal() else -1
+    key = (dated_by_edof, instant if instant is not None else float("-inf"), numeric_id, stable_id)
+    return key, {"source": source, "value": value if source else ""}
 
 
 def _wedof_effective_funding_status(
@@ -17156,11 +17149,7 @@ def _wedof_build_funding_statuses(data, *, include_cpf=False):
                 payload.get("state") or payload.get("status")
                 or payload.get("registrationState")
             )
-            recency = _wedof_folder_recency_key(
-                payload,
-                fallback=row["remote_date"] or row["synced_at"],
-                stable_id=row["stable_id"],
-            )
+            recency, _ = _wedof_folder_chronology(payload, row)
             target_ids = set()
             linked_contact_id = str(row["linked_contact_id"] or "")
             if linked_contact_id in known_contact_ids:
