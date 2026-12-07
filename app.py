@@ -7521,6 +7521,7 @@ def rappel():
 
 HEBERGEMENT_MAIL_LOGO = "https://assistance-alw9.onrender.com/static/logo.png"
 HEBERGEMENT_ADDRESS = "Intégrale Academy, 54 chemin du Carreou, 83480 Puget-sur-Argens"
+HEBERGEMENT_CAPACITY = 10
 _HEBERGEMENT_WEEKDAYS = (
     "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
 )
@@ -7588,6 +7589,28 @@ def _format_hebergement_date_fr(value):
     )
 
 
+def _hebergement_session_label(value):
+    """Give equivalent booking periods one label, preserving free-text entries."""
+    label = " ".join(str(value or "").split())
+    start, end = _session_date_range(label, full_match=True)
+    if not start or not end or end < start:
+        return label
+    first = "1er" if start.day == 1 else str(start.day)
+    last = "1er" if end.day == 1 else str(end.day)
+    if (start.year, start.month) != (end.year, end.month):
+        first += f" {_HEBERGEMENT_MONTHS[start.month - 1]}"
+    if start.year != end.year:
+        first += f" {start.year}"
+    return f"Du {first} au {last} {_HEBERGEMENT_MONTHS[end.month - 1]} {end.year}"
+
+
+def _hebergement_session_full(bookings, session_label, *, previous_session=None):
+    if not session_label or session_label == _hebergement_session_label(previous_session):
+        return False
+    places = sum(_hebergement_session_label(h.get("session")) == session_label for h in bookings)
+    return places >= HEBERGEMENT_CAPACITY
+
+
 def _hebergement_sessions_for_template(data_store=None, today=None, *, include_past=False):
     """Use the on-site A3P calendar, keeping booking labels without exam details."""
     sessions = (
@@ -7606,6 +7629,7 @@ def _hebergement_sessions_for_template(data_store=None, today=None, *, include_p
         start_date, end_date = _hebergement_session_dates(label)
         if not start_date or not end_date:
             continue
+        label = _hebergement_session_label(label)
         options[label] = {
             "label": label,
             "fee": _a3p_lodging_fee(label),
@@ -8019,7 +8043,9 @@ def _hebergement_arrival_fields(reservation):
     session = reservation.get("session")
     convention = reservation.get("convention_hebergement") or {}
     fields = convention.get("fields", {}) if isinstance(convention, dict) else {}
-    if isinstance(fields, dict) and fields.get("session", session) == session:
+    if isinstance(fields, dict) and (
+        _hebergement_session_label(fields.get("session", session)) == _hebergement_session_label(session)
+    ):
         return fields
     return {}
 
@@ -8129,7 +8155,7 @@ def hebergement():
         prenom = request.form.get("prenom", "").strip()
         telephone = request.form.get("telephone", "").strip()
         mail = request.form.get("email", "").strip()
-        session = request.form.get("session", "").strip()
+        session = _hebergement_session_label(request.form.get("session"))
 
         if session not in {option["label"] for option in hebergement_sessions}:
             return render_template(
@@ -8139,21 +8165,6 @@ def hebergement():
                 form_values=request.form,
             )
 
-        # 🚫 LIMITE DE 10 PLACES PAR SESSION (SÉCURISÉ CÔTÉ SERVEUR)
-        nb_places_session = len([
-            h for h in data.get("hebergements", [])
-            if h.get("session") == session
-        ])
-
-        if nb_places_session >= 10:
-            return render_template(
-                "hebergement.html",
-                erreur_session="Notre hébergement est complet pour cette session (10 places réservées sur 10).",
-                hebergement_sessions=hebergement_sessions, default_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
-                form_values=request.form,
-            )
-
-        # ✅ ENREGISTREMENT
         new_resa = {
             "id": str(uuid.uuid4()),
             "nom": nom,
@@ -8170,8 +8181,23 @@ def hebergement():
             "date_paiement": ""
         }
 
-        data["hebergements"].append(new_resa)
-        save_data(data)
+        # Vérifier et attribuer la dernière place dans la même section critique.
+        with _DATA_WRITE_LOCK:
+            data = load_data()
+            full = _hebergement_session_full(data["hebergements"], session)
+            if not full:
+                data["hebergements"].append(new_resa)
+                save_data(data)
+        if full:
+            return render_template(
+                "hebergement.html",
+                erreur_session=(
+                    "Notre hébergement est complet pour cette session "
+                    f"({HEBERGEMENT_CAPACITY} places réservées sur {HEBERGEMENT_CAPACITY})."
+                ),
+                hebergement_sessions=hebergement_sessions, default_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
+                form_values={**request.form, "session": session},
+            )
 
         # --- Mail candidat ---
         subject, plain, html = _hebergement_confirmation_email(prenom, session)
@@ -8298,19 +8324,27 @@ def _sync_hebergement_reservation_from_convention(reservation, record):
 )
 @login_required
 def admin_hebergement_convention_editor(reservation_id):
-    data = load_data()
-    reservation = _find_hebergement_reservation(data, reservation_id)
-    if reservation is None:
-        abort(404)
-
     if request.method == "POST":
         action = request.form.get("editor_action") or "save"
         if action not in {"save", "preview"}:
             abort(400, description="Action indisponible. Rechargez la page de la convention.")
 
-        record = _hebergement_convention_from_form(reservation, request.form)
-        _sync_hebergement_reservation_from_convention(reservation, record)
-        save_data(data)
+        with _DATA_WRITE_LOCK:
+            data = load_data()
+            reservation = _find_hebergement_reservation(data, reservation_id)
+            if reservation is None:
+                abort(404)
+            record = _hebergement_convention_from_form(reservation, request.form)
+            previous = reservation.get("session")
+            label = _hebergement_session_label(record["fields"].get("session"))
+            if _hebergement_session_full(data["hebergements"], label, previous_session=previous):
+                abort(409, description="Cette session d’hébergement est complète.")
+            if previous and label == _hebergement_session_label(previous):
+                record["fields"]["session"] = previous
+            else:
+                record["fields"]["session"] = label
+            _sync_hebergement_reservation_from_convention(reservation, record)
+            save_data(data)
 
         if action == "preview":
             return redirect(url_for(
@@ -8324,12 +8358,17 @@ def admin_hebergement_convention_editor(reservation_id):
             reservation_id=reservation_id,
         ))
 
+    data = load_data()
+    reservation = _find_hebergement_reservation(data, reservation_id)
+    if reservation is None:
+        abort(404)
     record = _hebergement_convention_record(reservation)
+    fields = {**record["fields"], "session": _hebergement_session_label(record["fields"].get("session"))}
     session_options = [
         option["label"]
         for option in _hebergement_sessions_for_template(data, include_past=True)
     ]
-    for saved_label in (reservation.get("session"), record["fields"].get("session")):
+    for saved_label in (_hebergement_session_label(reservation.get("session")), fields["session"]):
         if saved_label and saved_label not in session_options:
             session_options.append(saved_label)
     session_schedule = {}
@@ -8347,7 +8386,7 @@ def admin_hebergement_convention_editor(reservation_id):
         "admin_hebergement_convention_editor.html",
         reservation=reservation,
         convention=record,
-        fields=record["fields"],
+        fields=fields,
         handover_checklist=HEBERGEMENT_HANDOVER_CHECKLIST,
         lodging_fee=_hebergement_agreed_fee(reservation),
         session_options=session_options,
@@ -8649,126 +8688,91 @@ def admin_hebergement_convention(reservation_id):
     return response
 
 
+def _update_hebergement_booking(data, form):
+    booking = _find_hebergement_reservation(data, form.get("id"))
+    if booking is None:
+        return None
+    action = form.get("action")
+    value = form.get("value", "")
+    if action == "delete":
+        data["hebergements"].remove(booking)
+        save_data(data)
+        return redirect(url_for("admin_hebergement"))
+    if action == "update_field":
+        field = form.get("field")
+        if field not in {"nom", "prenom", "telephone", "mail", "session"}:
+            return "Champ non autorisé", 400
+        value = value.strip()
+        if field == "session":
+            value = _hebergement_session_label(value)
+            if value == _hebergement_session_label(booking.get("session")):
+                return "", 204
+            if _hebergement_session_full(data["hebergements"], value):
+                return "Cette session d’hébergement est complète.", 409
+        booking[field] = value
+    elif action == "paiement":
+        booking["paiement"] = value
+        booking["date_paiement"] = (
+            datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M")
+            if value == "Payé" else ""
+        )
+    elif action in {"cle_numero", "cle_etat", "mode"}:
+        booking["mode_paiement" if action == "mode" else action] = value
+    else:
+        return None
+    save_data(data)
+    return "", 204
+
+
 @app.route("/admin_hebergement", methods=["GET", "POST"])
 @login_required
 def admin_hebergement():
-    data = load_data()
-    all_hebergements = data.get("hebergements", [])
-    hebergements = list(all_hebergements)
+    if request.method == "POST":
+        with _DATA_WRITE_LOCK:
+            response = _update_hebergement_booking(load_data(), request.form)
+        if response is not None:
+            return response
 
-    sessions_disponibles = sorted({
-        (h.get("session") or "").strip()
-        for h in all_hebergements
-        if (h.get("session") or "").strip()
-    })
+    hebergements = [
+        {**h, "session_label": _hebergement_session_label(h.get("session"))}
+        for h in load_data().get("hebergements", [])
+    ]
+    session_options = {
+        h["session_label"].casefold(): h["session_label"] for h in hebergements if h["session_label"]
+    }
+    session_filter = _hebergement_session_label(request.args.get("session_filter"))
+    session_occupancy = None
+    if session_filter:
+        session_filter = session_options.get(session_filter.casefold(), session_filter)
+        hebergements = [h for h in hebergements if h["session_label"].casefold() == session_filter.casefold()]
+        session_occupancy = len(hebergements)
 
-    # 🔍 Recherche
-    q = request.args.get("q", "").strip().lower()
+    search_query = request.args.get("q", "")
+    q = _hebergement_session_label(search_query).casefold()
     if q:
         hebergements = [
             h for h in hebergements
-            if q in h.get("nom", "").lower()
-            or q in h.get("prenom", "").lower()
-            or q in h.get("mail", "").lower()
-            or q in h.get("session", "").lower()
+            if any(q in (h.get(field) or "").casefold()
+                   for field in ("nom", "prenom", "mail", "session", "session_label"))
         ]
 
-    session_filter = " ".join((request.args.get("session_filter") or "").split())
-    if session_filter:
-        session_filter_lower = session_filter.lower()
-        hebergements = [
-            h for h in hebergements
-            if " ".join((h.get("session") or "").split()).lower() == session_filter_lower
-        ]
-
-    # 🔽 Tri
     tri = request.args.get("tri")
     if tri == "session":
-        hebergements = sorted(hebergements, key=lambda x: x.get("session", ""))
-
-    # ------------------------------------------------------------------
-    # 🟢 MISE À JOUR DES RÉSERVATIONS (POST)
-    # ------------------------------------------------------------------
-    if request.method == "POST":
-        action = request.form.get("action")
-        resa_id = request.form.get("id")
-
-        # On parcourt TOUS les hébergements (pas filtrés)
-        for h in data["hebergements"]:
-            if h["id"] == resa_id:
-
-                # 🔑 Numéro de clé
-                if action == "cle_numero":
-                    h["cle_numero"] = request.form.get("value", "")
-                    save_data(data)
-                    return "", 204
-
-                # 🔑 État de clé
-                if action == "cle_etat":
-                    h["cle_etat"] = request.form.get("value", "")
-                    save_data(data)
-                    return "", 204
-
-                # 🗑️ Supprimer
-                if action == "delete":
-                    data["hebergements"].remove(h)
-                    save_data(data)
-                    return redirect(url_for("admin_hebergement"))
-
-                # 💵 Paiement (Payé / Non payé)
-                if action == "paiement":
-                    h["paiement"] = request.form.get("value")
-                    if h["paiement"] == "Payé":
-                        paris_tz = pytz.timezone("Europe/Paris")
-                        h["date_paiement"] = datetime.datetime.now(paris_tz).strftime("%d/%m/%Y %H:%M")
-                    else:
-                        h["date_paiement"] = ""
-                    save_data(data)
-                    return "", 204
-
-                # 💳 Mode de paiement
-                if action == "mode":
-                    h["mode_paiement"] = request.form.get("value")
-                    save_data(data)
-                    return "", 204
-
-                # ✏️ Mise à jour générique (nom, prénom, téléphone, mail, session…)
-                if action == "update_field":
-                    field = request.form.get("field")
-                    value = request.form.get("value", "").strip()
-
-                    # Champs autorisés à être modifiés
-                    allowed = {"nom", "prenom", "telephone", "mail", "session"}
-
-                    if field not in allowed:
-                        return "Champ non autorisé", 400
-
-                    h[field] = value
-                    save_data(data)
-                    return "", 204
-
-
-        save_data(data)
-
-
-
-    # ------------------------------------------------------------------
+        hebergements.sort(key=lambda h: h["session_label"])
 
     if request.method == "GET" and request.args.get("vue") == "liste":
         return render_template(
             "admin_hebergement_liste.html", hebergements=hebergements,
-            selected_session=session_filter, search_query=q,
+            selected_session=session_filter, search_query=search_query,
             arrival_for=_hebergement_booking_arrival, agreed_fee=_hebergement_agreed_fee,
         )
 
     return render_template(
-        "admin_hebergement.html",
-        hebergements=hebergements,
-        sessions_disponibles=sessions_disponibles, agreed_fee=_hebergement_agreed_fee,
+        "admin_hebergement.html", hebergements=hebergements, agreed_fee=_hebergement_agreed_fee,
+        sessions_disponibles=sorted(session_options.values()), selected_session=session_filter,
+        session_occupancy=session_occupancy, capacity=HEBERGEMENT_CAPACITY,
         fee_year=PUBLIC_FEE_YEAR, public_fee=A3P_LODGING_FEES[PUBLIC_FEE_YEAR],
-        selected_session=session_filter,
-        search_query=request.args.get("q", ""),
-        tri=tri,
+        search_query=search_query, tri=tri,
     )
 
 
@@ -9737,7 +9741,7 @@ def lookup_hebergement():
     email = (request.args.get("email") or request.args.get("mail") or "").strip().lower()
     nom = (request.args.get("nom") or "").strip().lower()
     prenom = (request.args.get("prenom") or "").strip().lower()
-    session_txt = " ".join((request.args.get("session") or "").split())
+    session_txt = _hebergement_session_label(request.args.get("session")).casefold()
 
     if not email and not (nom and prenom):
         return {"ok": False, "error": "missing email or (nom+prenom)"}, 400, {
@@ -9774,8 +9778,7 @@ def lookup_hebergement():
 
         # 3) session optionnelle
         if session_txt:
-            hs = norm(h.get("session"))
-            return hs == norm(session_txt)
+            return _hebergement_session_label(h.get("session")).casefold() == session_txt
 
         return True
 

@@ -806,7 +806,15 @@
                         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
                     </svg>
                 </div>
-                <div class="stat-copy"><strong class="stat-value">{{ hebergements|length }}</strong><span class="stat-label">Réservations affichées</span></div>
+                <div class="stat-copy">
+                    {% if session_occupancy is not none %}
+                    <strong class="stat-value">{{ session_occupancy }} / {{ capacity }}</strong>
+                    <span class="stat-label">Places réservées pour la session</span>
+                    {% else %}
+                    <strong class="stat-value">{{ hebergements|length }}</strong>
+                    <span class="stat-label">Réservations affichées</span>
+                    {% endif %}
+                </div>
             </article>
             <article class="stat-card is-success">
                 <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></div>
@@ -913,7 +921,7 @@
                                 </div>
                             </td>
                             <td data-label="Session">
-                                <span class="editable session-editor" contenteditable="true" role="textbox" tabindex="0" spellcheck="false" title="Cliquer pour modifier la session" onblur="updateField('{{ h.id }}', 'session', this.innerText)">{{ h.session }}</span>
+                                <span class="editable session-editor" contenteditable="true" role="textbox" tabindex="0" spellcheck="false" title="Cliquer pour modifier la session" data-saved="{{ h.session_label }}" onblur="updateSession('{{ h.id }}', this)">{{ h.session_label }}</span>
                             </td>
                             <td data-label="Paiement"><div class="cell-stack">
                                 <strong>Forfait convenu · {{ agreed_fee(h) }} €</strong>
@@ -1043,17 +1051,25 @@ function postUpdate(fields, reloadPage = true) {
     Object.entries(fields).forEach(([key, value]) => fd.append(key, value));
 
     return fetch("/admin_hebergement", { method: "POST", body: fd })
-        .then(response => {
-            if (!response.ok) throw new Error("Erreur d’enregistrement");
+        .then(async response => {
+            if (!response.ok) {
+                if (response.status === 409) {
+                    showSaveToast(await response.text(), true);
+                    return false;
+                }
+                throw new Error("Erreur d’enregistrement");
+            }
             if (reloadPage) {
                 location.reload();
             } else {
                 showSaveToast("Modification enregistrée");
             }
+            return true;
         })
         .catch(error => {
             console.error(error);
             showSaveToast("La modification n’a pas pu être enregistrée", true);
+            return false;
         });
 }
 
@@ -1063,6 +1079,13 @@ function updateCleNumero(id, value) { return postUpdate({ action: "cle_numero", 
 function updateCleEtat(id, value) { return postUpdate({ action: "cle_etat", id, value }); }
 function updateField(id, field, value) {
     return postUpdate({ action: "update_field", id, field, value: value.trim() }, false);
+}
+async function updateSession(id, editor) {
+    const value = editor.innerText.trim();
+    if (value === editor.dataset.saved) return;
+    if (!await postUpdate({ action: "update_field", id, field: "session", value })) {
+        editor.textContent = editor.dataset.saved;
+    }
 }
 </script>
 </body>

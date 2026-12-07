@@ -19,8 +19,8 @@ h2, header {break-after:avoid} thead {display:table-header-group} tr {break-insi
 <header><small>INTÉGRALE ACADEMY · ACCUEIL DE PUGET-SUR-ARGENS</small><h1>Liste des personnes hébergées</h1>
 <p>{{ selected_session or 'Toutes les sessions' }} · {{ hebergements|length }} personne{% if hebergements|length > 1 %}s{% endif %}</p>
 {% if search_query %}<p>Recherche · {{ search_query }}</p>{% endif %}</header>
-{% for group in hebergements|groupby('session', default='Session non renseignée') %}
-<h2>{{ group.grouper }}</h2>
+{% for group in hebergements|groupby('session_label') %}
+<h2>{{ group.grouper or 'Session non renseignée' }}</h2>
 <table><thead><tr><th scope="col">Nom et prénom</th><th scope="col">Arrivée</th><th scope="col">Téléphone</th><th scope="col">Paiement</th><th scope="col">Clé</th></tr></thead>
 <tbody>{% for h in group.list|sort(attribute='prenom')|sort(attribute='nom') %}
 {% set arrival = arrival_for(h) %}

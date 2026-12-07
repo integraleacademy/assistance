@@ -5,6 +5,8 @@ import io
 import shutil
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -13,6 +15,8 @@ import hebergement_contract as contract_generator
 
 
 SESSION = "Du 9 novembre 2026 au 19 janvier 2027"
+JANUARY = "Du 19 janvier au 16 mars 2027"
+JANUARY_LONG = "Du 19 janvier 2027 au 16 mars 2027"
 
 
 @pytest.fixture(autouse=True)
@@ -398,6 +402,93 @@ def test_full_session_keeps_the_form_and_sends_no_email(monkeypatch):
     assert len(data_store["hebergements"]) == 10
     assert saved == []
     assert deliveries == []
+
+
+@pytest.mark.parametrize("old_link", [JANUARY, JANUARY_LONG])
+def test_january_aliases_show_one_filter_one_roster_and_total_occupancy(monkeypatch, old_link):
+    client, data, saved, deliveries = _client(monkeypatch)
+    data["formation_sessions"] = {"cote_azur": {"A3P": [{"label": JANUARY_LONG}, {"label": JANUARY}]}}
+    data["hebergements"] = [
+        _reservation(id="a", nom="Ancienne", session=JANUARY_LONG, convention_hebergement={
+            "fields": {"session": JANUARY_LONG, "arrival_date": "2027-01-17"}}),
+        _reservation(id="b", nom="Recente", session=JANUARY, lodging_fee=350),
+        _reservation(id="c", nom="Autre", session="Du 19 janvier au 17 mars 2027"),
+        _reservation(id="d", nom="Archive", session="Dates à préciser"),
+    ]
+    original = copy.deepcopy(data)
+    params = {"session_filter": old_link}
+    with client.session_transaction() as state:
+        state["user_email"] = "clement@integraleacademy.com"
+    admin = client.get("/admin_hebergement", query_string=params).text
+    assert admin.count(f'<option value="{JANUARY}" selected>') == 1
+    assert JANUARY_LONG not in admin and "Dates à préciser" in admin
+    assert 'id="row-a"' in admin and 'id="row-b"' in admin and 'id="row-c"' not in admin
+    assert "2 / 10" in admin
+    search = client.get("/admin_hebergement", query_string={**params, "q": "Recente"}).text
+    assert 'id="row-a"' not in search and 'id="row-b"' in search and "2 / 10" in search
+    roster = client.get("/admin_hebergement", query_string={**params, "vue": "liste"}).text
+    assert roster.count("<h2>") == 1 and f"<h2>{JANUARY}</h2>" in roster
+    assert "ANCIENNE" in roster and "RECENTE" in roster and "AUTRE" not in roster
+    assert "17/01/2027" in roster and "300 €" in roster and "350 €" in roster
+    public = client.get("/hebergement").text
+    assert public.count(f'value="{JANUARY}"') == 1 and JANUARY_LONG not in public
+    editor = client.get("/admin_hebergement/a/convention/preparer").text
+    assert editor.count(f'<option value="{JANUARY}" selected>') == 1
+    assert client.get("/lookup_hebergement.json", query_string={
+        "nom": "Ancienne", "prenom": "Lina", "session": JANUARY,
+    }).json["reserved"]
+    assert data == original and saved == deliveries == []
+
+
+def test_mixed_labels_share_last_bed_even_with_simultaneous_submissions(monkeypatch):
+    _, store, _, deliveries = _client(monkeypatch)
+    store["formation_sessions"] = {"cote_azur": {"A3P": [{"label": JANUARY_LONG}]}}
+    store["hebergements"] = [
+        _reservation(id=str(i), session=JANUARY if i < 5 else JANUARY_LONG) for i in range(9)
+    ] + [_reservation(id="other", session="Du 19 janvier au 17 mars 2027")]
+    original = copy.deepcopy(store["hebergements"])
+    monkeypatch.setattr(application, "load_data", lambda: copy.deepcopy(store))
+    monkeypatch.setattr(application, "save_data", lambda data: store.update(copy.deepcopy(data)))
+    both_loaded = Barrier(2)
+    sessions_for_template = application._hebergement_sessions_for_template
+
+    def concurrent_calendar(data):
+        options = sessions_for_template(data)
+        both_loaded.wait(timeout=5)
+        return options
+
+    monkeypatch.setattr(application, "_hebergement_sessions_for_template", concurrent_calendar)
+
+    def submit(label):
+        with application.app.test_client() as client:
+            response = client.post("/hebergement", data={"session": label, "email": "test@example.com"})
+            return response.status_code, response.text
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, [JANUARY, JANUARY_LONG]))
+    assert sorted(status for status, _ in results) == [200, 302]
+    assert any("10 places réservées sur 10" in body for _, body in results)
+    assert store["hebergements"][:-1] == original
+    assert store["hebergements"][-1]["session"] == JANUARY
+    assert len(deliveries) == 2  # one confirmation for the guest and one for the team
+
+
+def test_full_session_blocks_transfers_and_keeps_all_existing_bookings(monkeypatch):
+    client, data, saved, _ = _client(monkeypatch)
+    data["hebergements"] = [
+        _reservation(id=str(i), session=JANUARY_LONG if i < 5 else JANUARY) for i in range(11)
+    ] + [_reservation(id="other", session=SESSION)]
+    with client.session_transaction() as state:
+        state["user_email"] = "clement@integraleacademy.com"
+    before = copy.deepcopy(data["hebergements"])
+    admin = client.get("/admin_hebergement", query_string={"session_filter": JANUARY}).text
+    assert "11 / 10" in admin and admin.count('id="row-') == 11
+    move = {"action": "update_field", "field": "session", "id": "other", "value": JANUARY_LONG}
+    assert client.post("/admin_hebergement", data=move).status_code == 409
+    convention = {**_complete_convention_form(), "session": JANUARY}
+    assert client.post("/admin_hebergement/other/convention/preparer", data=convention).status_code == 409
+    assert client.post("/admin_hebergement", data={**move, "id": "0", "value": JANUARY}).status_code == 204
+    assert data["hebergements"] == before and not saved
 
 
 def test_admin_hebergement_displays_modern_dashboard_and_row_actions(monkeypatch):

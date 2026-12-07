@@ -85,7 +85,7 @@ _FRENCH_MONTH_NUMBERS = {
 }
 
 
-def _session_date_range(label):
+def _session_date_range(label, *, full_match=False):
     """Extract the training range from the French label used by the admin."""
     normalized = (
         unicodedata.normalize("NFKD", str(label or ""))
@@ -110,7 +110,7 @@ def _session_date_range(label):
         r"(?:\s+(?P<year>\d{4}))?",
         remainder,
     )
-    if not end:
+    if not end or (full_match and remainder[end.end():].strip()):
         return None, None
     if not month_name and end:
         month_name = end.group("month")
