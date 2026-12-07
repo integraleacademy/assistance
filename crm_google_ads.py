@@ -326,8 +326,19 @@ def build_click_conversion(
             "Configuration Google Ads incomplète : " + ", ".join(missing)
         )
 
-    identifier_type, identifier_value = _click_identifier(contact)
-    user_identifiers = _build_user_identifiers(contact, config)
+    # The training form offers consent for one advertising click, never enhanced
+    # matching via the applicant's email or phone. Older and other channels keep
+    # their own consent rules.
+    form_click = contact.get("training_request_ads_click")
+    if isinstance(form_click, Mapping):
+        identifier_type, identifier_value = _click_identifier(form_click)
+        if not identifier_value:
+            raise GoogleAdsContactDataError("Aucun clic Google Ads autorisé pour cette demande de formation.")
+        user_identifiers = []
+    else:
+        identifier_type, identifier_value = _click_identifier(contact)
+        user_identifiers = _build_user_identifiers(contact, config)
+    consent = _contact_consent(contact, config)
     if config.require_click_id and not identifier_value:
         raise GoogleAdsContactDataError(
             "Aucun GCLID, GBRAID ou WBRAID n’est enregistré sur cette fiche."
@@ -352,7 +363,6 @@ def build_click_conversion(
         or contact.get("created_at")
     )
     conversion_datetime = format_google_ads_datetime(converted_at)
-    consent = _contact_consent(contact, config)
 
     conversion: dict[str, Any] = {
         "conversionAction": config.conversion_action_resource,
@@ -524,6 +534,10 @@ def queue_google_ads_conversion(
     current = contact.get(GOOGLE_ADS_STATE_KEY)
     state = dict(current) if isinstance(current, Mapping) else {}
     if state.get("status") == "sent":
+        return False
+    if contact.get("training_request_ads_click") == {}:
+        if force:
+            raise GoogleAdsContactDataError("Aucun clic Google Ads autorisé pour cette demande de formation.")
         return False
     if state.get("status") == "pending" and not force:
         return False
