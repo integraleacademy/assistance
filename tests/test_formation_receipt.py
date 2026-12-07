@@ -1,3 +1,4 @@
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -23,7 +24,8 @@ def test_ajax_receipt_is_returned_after_submission(monkeypatch, formation, hot, 
     monkeypatch.setattr(application, "envoyer_sms_demande_infos_formation", lambda *_: True)
     monkeypatch.setattr(application, "get_upcoming_formation_sessions", lambda *args, **kwargs: {})
     client = application.app.test_client()
-    fields = {"formation": formation, "souhaite_devis": "OUI", "mail": "prospect@example.invalid"}
+    fields = {"formation": formation, "souhaite_devis": "OUI", "mail": "prospect@example.invalid",
+              "accord_transmission": "sans_mesure"}
     if hot:
         fields.update(cpf_consulte="OUI", france_travail="NON", financement_perso="OUI", identite_numerique="OUI")
     response = client.post(FORM, data=fields, headers={"Accept": "application/json"})
@@ -86,7 +88,7 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         page.locator("#infosForm").evaluate("(form) => form.requestSubmit()")
         playwright.expect(dialog).to_be_hidden()
         assert not pending and not google_requests
-        choice = page.locator('#googleClickConsent')
+        choice = page.locator('#requestConsent')
         playwright.expect(choice).to_be_hidden()
         next_step = page.locator('[data-nav="next"]:visible')
         for field, value in (
@@ -112,13 +114,24 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         answer("souhaiteDevis", "NON")
         submit = page.locator('[data-nav="submit"]:visible')
         playwright.expect(choice).to_be_visible()
-        assert not choice.is_checked() and choice.get_attribute("required") is None
+        assert not choice.is_checked() and choice.get_attribute("required") is not None
+        playwright.expect(submit).to_be_disabled()
+        playwright.expect(choice).to_have_accessible_name(re.compile("En cliquant.*J’accepte aussi"))
         assert page.locator('#step5 input[type="checkbox"]').count() == 1
         for width in (390, 1440):
             page.set_viewport_size({"width": width, "height": 844})
             assert choice.bounding_box()["y"] < submit.bounding_box()["y"]
             assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#infosForm").evaluate("(form) => form.requestSubmit()")
+        assert not pending and not google_requests
+        choice.check()
+        playwright.expect(submit).to_be_enabled()
+        choice.uncheck()
+        playwright.expect(submit).to_be_disabled()
+        page.get_by_role("button", name="Je confirme sans mesure publicitaire").click()
+        playwright.expect(choice).to_be_checked()
+        playwright.expect(submit).to_be_enabled()
         submit.click()
         playwright.expect(dialog).to_be_visible()
         playwright.expect(submit).to_be_disabled()
@@ -128,20 +141,24 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         assert len(pending) == 1
         assert parse_qs(pending[0].request.post_data)["formation"] == ["DESP_INIT"]
         assert "gclid" not in parse_qs(pending[0].request.post_data)
+        assert parse_qs(pending[0].request.post_data)["accord_transmission"] == ["sans_mesure"]
         assert not urlsplit(pending[0].request.url).query and not google_requests
         pending[0].fulfill(status=503)
         playwright.expect(dialog).to_contain_text("Envoi non confirmé")
         page.get_by_role("button", name="Revenir au formulaire").click()
         playwright.expect(dialog).to_be_hidden()
         playwright.expect(page.locator("#mail")).to_have_value("prospect@example.invalid")
+        page.get_by_role("button", name="Revoir le choix avec mesure publicitaire").click()
+        playwright.expect(submit).to_be_disabled()
+        playwright.expect(choice).not_to_be_checked()
         choice.check()
         assert not google_requests
         submit.click()
         playwright.expect(dialog).to_be_visible()
         assert parse_qs(pending[1].request.post_data)["gclid"] == ["Test+Case="]
-        assert parse_qs(pending[1].request.post_data)["accord_mesure_google_ads"] == ["oui"]
+        assert parse_qs(pending[1].request.post_data)["accord_transmission"] == ["avec_mesure"]
         assert not urlsplit(pending[1].request.url).query
-        assert all("gclid" not in draft and "accord_mesure_google_ads" not in draft for draft in drafts)
+        assert all("gclid" not in draft and "accord_transmission" not in draft for draft in drafts)
         pending[1].fulfill(json={"confirmation_url": RECEIPT + "?formation=DESP_INIT"})
         page.wait_for_url("**" + RECEIPT + "*")
         fireworks = page.locator("#receiptFireworks")

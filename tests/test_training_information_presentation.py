@@ -73,9 +73,9 @@ def test_visual_layout_preserves_submission_fields_and_conditional_modes(secreta
     if secretariat:
         fields |= {"rdv_telephonique", "commentaires_secretariat"}
     else:
-        fields.add("accord_mesure_google_ads")
-        checkbox, = form.fields["accord_mesure_google_ads"]
-        assert checkbox["type"] == "checkbox" and "checked" not in checkbox and "required" not in checkbox
+        fields.add("accord_transmission")
+        checkbox, = form.fields["accord_transmission"]
+        assert checkbox["type"] == "checkbox" and "checked" not in checkbox and "required" in checkbox
     assert set(form.fields) == fields
     for name in ("nom", "prenom", "mail", "mail_confirm", "telephone", "formation", "dates"):
         assert "required" in form.fields[name][0]
@@ -114,7 +114,7 @@ def test_old_centre_cannot_create_a_request_or_supply_dates_for_a_new_draft(monk
     monkeypatch.setattr(application, "creer_piste_salesforce", lambda *_: pytest.fail("Unexpected lead"))
     client = application.app.test_client()
     fields = {"formation": "A3P", "centre": "auvergne", "dates": "Ancienne session", "date_examen": "2027-01-20"}
-    assert client.post("/demande-informations-formations", data=fields).status_code == 400
+    assert client.post("/demande-informations-formations", data={**fields, "accord_transmission": "sans_mesure"}).status_code == 400
     assert store == {}
     response = client.post("/api/demande-informations-formations/autosave", json={
         "form_id": "old-tab", "fields": fields,

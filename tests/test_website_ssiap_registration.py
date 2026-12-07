@@ -36,6 +36,7 @@ def test_submitted_session_reaches_contact_quote_and_email():
           patch.object(calendar, "_published_sessions", return_value=published())):
         label = "Du 15 février 2030 au 28 février 2030 · SSIAP 1 sans SST"
         result = client.post("/demande-informations-formations", data={"formation":"SSIAP", "centre":"cote_azur",
+            "accord_transmission": "sans_mesure",
             "dates":label, "ssiap_session_id":"sans", "ssiap_formule":"ssiap-1", "nom":"Exemple", "prenom":"Test",
             "mail":"test@example.invalid", "telephone":"0600000000", "souhaite_devis":"OUI", "ssiap_secourisme_valide":"OUI"})
         assert result.status_code == 302

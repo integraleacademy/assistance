@@ -63,7 +63,7 @@ def test_only_first_information_channel_sends(intake, channels, desk_course):
             assert draft["abandoned_sms_sent_at"] and draft["abandoned_mail_sent_at"]
             assert ("abandoned_sms_body" in draft) == (i == 0)
         else:
-            result = client.post("/demande-informations-formations", data=fields)
+            result = client.post("/demande-informations-formations", data={**fields, "accord_transmission": "sans_mesure"})
             assert result.status_code == 302
             data = app.load_data()
             entry = next(row for row in data["demandes"] if row.get("source") == "demande_infos_formations")
@@ -169,7 +169,7 @@ def test_first_submission_after_upgrade_keeps_receipt_of_removed_draft(intake, e
     if explicit_cleanup:
         assert client.post("/api/demande-informations-formations/autosave", json={
             "form_id": "old-draft", "status": "submitted", "fields": fields}).status_code == 204
-    assert client.post("/demande-informations-formations", data=fields).status_code == 302
+    assert client.post("/demande-informations-formations", data={**fields, "accord_transmission": "sans_mesure"}).status_code == 302
     data = app.load_data()
     assert not data["formulaires_abandonnes"]
     assert any(row.get("sms_status") == "already_sent" for row in data["demandes"])
@@ -186,7 +186,7 @@ def test_abandonment_before_course_selection_waits_for_the_course(intake):
     send.assert_not_called()
     assert client.post("/demande-informations-formations", data={
         **fields, "formation": "SSIAP3", "centre": "cote_azur", "souhaite_devis": "OUI",
-        "draft_form_id": "initial",
+        "draft_form_id": "initial", "accord_transmission": "sans_mesure",
     }).status_code == 302
     send.assert_called_once()
     assert "SSIAP 3" in send.call_args.args[1]
@@ -228,7 +228,7 @@ def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake,
     app._crm_register_training_booking_sms_once()
     fields = {"prenom": "JULIE", "nom": "Dumont", "formation": course, "centre": "cote_azur",
               "telephone": "06 00 00 00 00", "mail": "julie+test@example.invalid", "souhaite_devis": "OUI"}
-    assert client.post("/demande-informations-formations", data=fields).status_code == 302
+    assert client.post("/demande-informations-formations", data={**fields, "accord_transmission": "sans_mesure"}).status_code == 302
     (phone, body), = [call.args for call in send.call_args_list]
     assert phone == fields["telephone"]
     link = sms_link(body)

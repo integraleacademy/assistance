@@ -219,6 +219,7 @@ class SsiapInformationFormTestCase(unittest.TestCase):
             response = self.client.post(
                 "/demande-informations-formations",
                 data={
+                    "accord_transmission": "sans_mesure",
                     "nom": "Martin",
                     "prenom": "Nadia",
                     "mail": "nadia@example.com",
