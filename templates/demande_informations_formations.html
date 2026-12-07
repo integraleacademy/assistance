@@ -835,6 +835,34 @@
 
 <script>
     const form = document.getElementById('infosForm');
+    {% if not secretariat and preselected_formation == 'VTC' %}
+    // The short-lived reference belongs only to this form. Keep it across a reload, out of shared URLs.
+    const incomingTicket = new URLSearchParams(location.hash.slice(1)).get('vtc_form');
+    let audienceTicket = incomingTicket;
+    try {
+      audienceTicket ||= history.state?.vtcFormTicket;
+      if (incomingTicket) history.replaceState({ ...history.state, vtcFormTicket: incomingTicket }, '', location.pathname + location.search);
+    } catch { /* The form also works when browser history is unavailable. */ }
+    if (typeof audienceTicket === 'string' && /^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(audienceTicket)
+        && navigator.doNotTrack !== '1' && navigator.globalPrivacyControl !== true) {
+      const ticketField = document.createElement('input');
+      ticketField.type = 'hidden'; ticketField.name = 'vtc_audience_ticket'; ticketField.value = audienceTicket;
+      form.appendChild(ticketField);
+      let reportingStart = false;
+      const firstEntry = async event => {
+        if (reportingStart || !event.isTrusted || !event.target.matches('#nom,#prenom,#mail,#mail_confirm,#telephone') || !event.target.value.trim()) return;
+        reportingStart = true;
+        try {
+          const response = await fetch('/api/audience-vtc/commence', { method: 'POST', credentials: 'omit', keepalive: true,
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket: audienceTicket }) });
+          if (response.ok) {
+            form.removeEventListener('input', firstEntry); form.removeEventListener('change', firstEntry);
+          } else reportingStart = false;
+        } catch { reportingStart = false; }
+      };
+      form.addEventListener('input', firstEntry); form.addEventListener('change', firstEntry);
+    }
+    {% endif %}
     const mail = document.getElementById('mail');
     const mail2 = document.getElementById('mail_confirm');
     const formation = document.getElementById('formation');
@@ -978,6 +1006,7 @@
 
     function collectDraftFields() {
       const data = Object.fromEntries(new FormData(form).entries());
+      delete data.vtc_audience_ticket;
       delete data.mail_confirm;
       delete data.draft_form_id;
       delete data.accord_transmission;

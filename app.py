@@ -11,6 +11,7 @@ from email.mime.image import MIMEImage
 from email import encoders
 from werkzeug.utils import secure_filename
 import hebergement_reminders
+import vtc_form_audience
 import crm_external_access
 import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
@@ -5415,7 +5416,10 @@ def demande_informations_formations():
 
     if request.method == "POST":
         form_data = request.form.to_dict()
+        audience_ticket = form_data.pop("vtc_audience_ticket", "")
         is_desk = request.args.get("secretariat") == "1"
+        audience_id = (vtc_form_audience.ticket_id(audience_ticket, request.headers)
+                       if not is_desk and form_data.get("formation") == "VTC" else None)
         form_data["source_secretariat"] = "1" if is_desk else ""
         confirmation = request.form.getlist("accord_transmission")
         if not is_desk and confirmation not in (["sans_mesure"], ["avec_mesure"]):
@@ -5808,7 +5812,15 @@ def demande_informations_formations():
             demande_entry["sms_error"] = datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M")
             _crm_activity(crm_contact, "erreur", "Échec du SMS automatique", str(e))
         crm_contact["updated_at"] = _crm_now()
+        if audience_id:
+            audience_hour = datetime.datetime.now(vtc_form_audience.PARIS).strftime("%Y-%m-%dT%H")
+            demande_entry["vtc_form_audience"] = {"id": audience_id, "hour": audience_hour}
         save_data(data_store)
+        if audience_id:
+            try:
+                vtc_form_audience.record(DATA_DIR, audience_id, audience_hour)
+            except sqlite3.Error:
+                app.logger.warning("Compteur VTC en attente de reprise depuis la demande reçue")
 
         if prospect_chaud:
             try:
@@ -5886,6 +5898,31 @@ def demande_informations_formations():
     )
 
 
+
+
+@app.post("/api/audience-vtc/commence")
+def audience_vtc_commence():
+    if request.content_length is None or request.content_length > 256:
+        abort(400)
+    payload = request.get_json(silent=True)
+    form_id = vtc_form_audience.ticket_id(payload.get("ticket"), request.headers) if isinstance(payload, dict) else None
+    if not form_id:
+        return "", 204
+    try:
+        vtc_form_audience.record(DATA_DIR, form_id)
+    except sqlite3.Error:
+        return "", 503
+    return "", 204
+
+
+@app.get("/api/integrations/audience-vtc")
+def audience_vtc_totaux():
+    key = os.environ.get("VTC_FUNNEL_KEY")
+    if not key or not hmac.compare_digest(request.headers.get("Authorization", "").encode(),
+                                          ("Bearer " + vtc_form_audience.read_token(key)).encode()):
+        abort(403)
+    result = vtc_form_audience.summary(DATA_DIR, _load_data_snapshot().get("demandes", ()))
+    return jsonify(result), 200, {"Cache-Control": "private, no-store"}
 
 
 @app.route("/api/demande-informations-formations/autosave", methods=["POST"])
