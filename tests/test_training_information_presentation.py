@@ -68,9 +68,14 @@ def test_visual_layout_preserves_submission_fields_and_conditional_modes(secreta
         "garde_vue", "titre_sejour", "ssiap_secourisme_valide", "souhaite_devis",
         "gclid", "wbraid", "gbraid", "gad_source", "gad_campaignid", "utm_source",
         "utm_medium", "utm_campaign", "source_secretariat", "draft_form_id",
+        "ssiap_formule", "ssiap_session_id", "catalogue_session_id", "website_vtc_exam_id",
     }
     if secretariat:
         fields |= {"rdv_telephonique", "commentaires_secretariat"}
+    else:
+        fields.add("accord_mesure_google_ads")
+        checkbox, = form.fields["accord_mesure_google_ads"]
+        assert checkbox["type"] == "checkbox" and "checked" not in checkbox and "required" not in checkbox
     assert set(form.fields) == fields
     for name in ("nom", "prenom", "mail", "mail_confirm", "telephone", "formation", "dates"):
         assert "required" in form.fields[name][0]
@@ -86,8 +91,9 @@ def test_visual_layout_preserves_submission_fields_and_conditional_modes(secreta
                  "ssiap_secourisme_valide", "souhaite_devis"):
         assert form.options[name] == ["", "OUI", "NON"]
     assert form.fields["source_secretariat"][0]["value"] == ("1" if secretariat else "")
-    assert form.fields["gclid"][0]["value"] == "tracking-test"
-    assert form.fields["utm_source"][0]["value"] == "source-test"
+    for key in ("gclid", "utm_source"):
+        assert form.fields[key][0]["value"] == "" and "disabled" in form.fields[key][0]
+    assert "gclid" not in form.forms[0]["action"] and "tracking-test" not in page
     session_payload = json.loads(re.search(r"const sessions = (.*?);", page).group(1))
     assert session_payload["cote_azur"]["APS"] == [
         {"label": "Session témoin", "date_examen": "2027-01-20"}

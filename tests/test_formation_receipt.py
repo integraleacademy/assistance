@@ -53,14 +53,20 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
     monkeypatch.setattr(application, "get_upcoming_formation_sessions", lambda *_: {})
     client = application.app.test_client()
     pending = []
+    google_requests = []
+    drafts = []
 
     def local_page(route):
         url = urlsplit(route.request.url)
         if url.hostname != "formation.test":
+            if url.hostname == "www.googletagmanager.com":
+                google_requests.append(url.path)
             route.abort()
         elif route.request.method == "POST" and url.path == FORM:
             pending.append(route)
         elif route.request.method == "POST":
+            if url.path.endswith("/autosave"):
+                drafts.append(route.request.post_data_json["fields"])
             route.fulfill(status=204)
         else:
             result = client.get(url.path, query_string=url.query)
@@ -75,11 +81,13 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
             raise
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.route("**/*", local_page)
-        page.goto("https://formation.test" + FORM + "?formation=DESP_INIT")
+        page.goto("https://formation.test" + FORM + "?formation=DESP_INIT&gclid=Test%2BCase%3D")
         dialog = page.locator("#sendingDialog")
         page.locator("#infosForm").evaluate("(form) => form.requestSubmit()")
         playwright.expect(dialog).to_be_hidden()
-        assert not pending
+        assert not pending and not google_requests
+        choice = page.locator('#googleClickConsent')
+        playwright.expect(choice).to_be_hidden()
         next_step = page.locator('[data-nav="next"]:visible')
         for field, value in (
             ("nom", "Test"), ("prenom", "Camille"), ("mail", "prospect@example.invalid"),
@@ -103,6 +111,14 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         next_step.click()
         answer("souhaiteDevis", "NON")
         submit = page.locator('[data-nav="submit"]:visible')
+        playwright.expect(choice).to_be_visible()
+        assert not choice.is_checked() and choice.get_attribute("required") is None
+        assert page.locator('#step5 input[type="checkbox"]').count() == 1
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 844})
+            assert choice.bounding_box()["y"] < submit.bounding_box()["y"]
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        page.set_viewport_size({"width": 390, "height": 844})
         submit.click()
         playwright.expect(dialog).to_be_visible()
         playwright.expect(submit).to_be_disabled()
@@ -111,13 +127,21 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         playwright.expect(dialog).to_be_visible()
         assert len(pending) == 1
         assert parse_qs(pending[0].request.post_data)["formation"] == ["DESP_INIT"]
+        assert "gclid" not in parse_qs(pending[0].request.post_data)
+        assert not urlsplit(pending[0].request.url).query and not google_requests
         pending[0].fulfill(status=503)
         playwright.expect(dialog).to_contain_text("Envoi non confirmé")
         page.get_by_role("button", name="Revenir au formulaire").click()
         playwright.expect(dialog).to_be_hidden()
         playwright.expect(page.locator("#mail")).to_have_value("prospect@example.invalid")
+        choice.check()
+        assert not google_requests
         submit.click()
         playwright.expect(dialog).to_be_visible()
+        assert parse_qs(pending[1].request.post_data)["gclid"] == ["Test+Case="]
+        assert parse_qs(pending[1].request.post_data)["accord_mesure_google_ads"] == ["oui"]
+        assert not urlsplit(pending[1].request.url).query
+        assert all("gclid" not in draft and "accord_mesure_google_ads" not in draft for draft in drafts)
         pending[1].fulfill(json={"confirmation_url": RECEIPT + "?formation=DESP_INIT"})
         page.wait_for_url("**" + RECEIPT + "*")
         fireworks = page.locator("#receiptFireworks")

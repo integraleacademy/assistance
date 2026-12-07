@@ -2,15 +2,8 @@
 <html lang="fr">
 <head>
 
-  {% if not ads_disabled %}<!-- Google Tag Manager -->
-<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-})(window,document,'script','dataLayer','GTM-PKTXJCXF');</script>
-<!-- End Google Tag Manager -->{% endif %}
-  
   <meta charset="UTF-8">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Parlez-nous de votre projet de formation</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='formation_receipt.css') }}">
@@ -282,6 +275,14 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
       border-top: 1px solid var(--academy-line);
       background: #fcfbf8;
     }
+    .submission-choice { margin-top: 20px; color: var(--academy-muted); font-size: 13px; line-height: 1.55; }
+    .submission-choice p { margin: 0 0 10px; }
+    .submission-choice label { display: flex; align-items: flex-start; gap: 10px; margin: 0; cursor: pointer; font-size: 14px; line-height: 1.5; }
+    .submission-choice input { flex: 0 0 18px; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--academy-navy); }
+    .submission-choice input:focus-visible { outline: 2px solid var(--academy-navy); outline-offset: 3px; }
+    .submission-choice a, .draft-notice a { color: var(--academy-navy); text-decoration: underline; }
+    .submission-choice a { display: inline-block; margin: 4px 0 0 28px; }
+    .draft-notice { margin: 16px 0 0; color: var(--academy-muted); font-size: 13px; line-height: 1.55; }
     .close-btn, .retry-btn, .submit, .btn-secondary {
       display: inline-flex;
       align-items: center;
@@ -450,11 +451,6 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </head>
 <body>
 
-  {% if not ads_disabled %}<!-- Google Tag Manager (noscript) -->
-<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-PKTXJCXF"
-height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-<!-- End Google Tag Manager (noscript) -->{% endif %}
-  
   <header class="academy-header">
     <div class="brand">
       <img src="https://integraleacademyofficiel-1.onrender.com/images/logo.png" width="5906" height="1772" alt="Logo Intégrale Academy">
@@ -477,7 +473,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       {% if secretariat %}<div class="progress-pill" data-pill="6"><span class="progress-index">6.</span> Rendez-vous</div>{% endif %}
     </div>
 
-    <form method="POST" id="infosForm" class="steps-viewport">
+    <form method="POST" action="{{ url_for('demande_informations_formations', secretariat='1' if secretariat else none, ia_ads='off' if ads_disabled else none) }}" id="infosForm" class="steps-viewport">
       {% if website_choice %}
       <div id="websiteChoiceSummary" class="small-note" role="status">
         <strong>Votre session {{ formations.get(website_choice.formation, website_choice.formation) }}</strong> · {{ centres[website_choice.centre].name }} · {{ website_choice.label }}{% if website_choice.fee_label %} · {{ website_choice.fee_label }}{% endif %}
@@ -489,14 +485,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       <input type="hidden" name="website_vtc_exam_id" id="websiteVtcExamId" disabled>
       <input type="hidden" name="ssiap_session_id" id="websiteSessionId" disabled>
       <input type="hidden" name="ssiap_formule" id="websiteFormula" disabled>
-      <input type="hidden" name="gclid" id="gclidField" value="{{ gclid or '' }}">
-      <input type="hidden" name="wbraid" id="wbraidField" value="{{ wbraid or '' }}">
-      <input type="hidden" name="gbraid" id="gbraidField" value="{{ gbraid or '' }}">
-      <input type="hidden" name="gad_source" id="gadSourceField" value="{{ gad_source or '' }}">
-      <input type="hidden" name="gad_campaignid" id="gadCampaignIdField" value="{{ gad_campaignid or '' }}">
-      <input type="hidden" name="utm_source" id="utmSourceField" value="{{ utm_source or '' }}">
-      <input type="hidden" name="utm_medium" id="utmMediumField" value="{{ utm_medium or '' }}">
-      <input type="hidden" name="utm_campaign" id="utmCampaignField" value="{{ utm_campaign or '' }}">
+      <input type="hidden" name="gclid" id="gclidField" value="" data-ad-measurement disabled>
+      <input type="hidden" name="wbraid" id="wbraidField" value="" data-ad-measurement disabled>
+      <input type="hidden" name="gbraid" id="gbraidField" value="" data-ad-measurement disabled>
+      <input type="hidden" name="gad_source" id="gadSourceField" value="" data-ad-measurement disabled>
+      <input type="hidden" name="gad_campaignid" id="gadCampaignIdField" value="" data-ad-measurement disabled>
+      <input type="hidden" name="utm_source" id="utmSourceField" {% if google_campaign %}value="" data-ad-measurement disabled{% else %}value="{{ utm_source or '' }}"{% endif %}>
+      <input type="hidden" name="utm_medium" id="utmMediumField" {% if google_campaign %}value="" data-ad-measurement disabled{% else %}value="{{ utm_medium or '' }}"{% endif %}>
+      <input type="hidden" name="utm_campaign" id="utmCampaignField" {% if google_campaign %}value="" data-ad-measurement disabled{% else %}value="{{ utm_campaign or '' }}"{% endif %}>
       <input type="hidden" name="source_secretariat" id="sourceSecretariat" value="{{ '1' if secretariat else '' }}">
       <input type="hidden" name="draft_form_id" id="draftFormIdField" value="">
       <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
@@ -512,6 +508,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
           <div><label for="mail_confirm">Confirmation mail</label><input id="mail_confirm" type="email" name="mail_confirm" required></div>
           <div class="full"><label for="telephone">Numéro de téléphone</label><input id="telephone" name="telephone" required></div>
         </div>
+        {% if not secretariat %}<p class="draft-notice">Vos réponses sont enregistrées au fil de la saisie. Si vous interrompez le formulaire, Intégrale Academy peut vous recontacter au sujet de votre projet. <a href="https://integraleacademy.com/politique-confidentialite" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a></p>{% endif %}
       </section>
 
       <div class="nav-actions form-actions">
@@ -767,6 +764,16 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
             </select>
           </div>
         </div>
+        {% if not secretariat %}
+        <div id="submissionChoice" class="submission-choice hidden">
+          <p>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour que son équipe réponde à ma demande de formation.</p>
+          <label for="googleClickConsent">
+            <input id="googleClickConsent" name="accord_mesure_google_ads" type="checkbox" value="oui" aria-describedby="submissionPrivacy">
+            <span>J’accepte aussi de joindre à ma demande l’identifiant de mon clic publicitaire, s’il est disponible, pour qu’Intégrale Academy puisse mesurer avec Google l’efficacité de ses publicités (facultatif).</span>
+          </label>
+          <a id="submissionPrivacy" href="https://integraleacademy.com/politique-confidentialite#cookies" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a>
+        </div>
+        {% endif %}
       </section>
 
       <div class="nav-actions form-actions">
@@ -856,13 +863,14 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const summary = document.getElementById('websiteChoiceSummary');
       if (summary) summary.hidden = !active;
     }
-    const gclidField = document.getElementById('gclidField');
+    const googleClickConsent = document.getElementById('googleClickConsent');
+    const submissionChoice = document.getElementById('submissionChoice');
     const googleAdsAttributionNames = [
       'gclid', 'wbraid', 'gbraid', 'gad_source', 'gad_campaignid',
       'utm_source', 'utm_medium', 'utm_campaign'
     ];
     const googleAdsAttributionFields = {
-      gclid: gclidField,
+      gclid: document.getElementById('gclidField'),
       wbraid: document.getElementById('wbraidField'),
       gbraid: document.getElementById('gbraidField'),
       gad_source: document.getElementById('gadSourceField'),
@@ -871,8 +879,6 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       utm_medium: document.getElementById('utmMediumField'),
       utm_campaign: document.getElementById('utmCampaignField')
     };
-    const googleAdsStorageKey = 'integrale_google_ads_attribution_v2';
-    const googleAdsStorageMaxAge = 90 * 24 * 60 * 60 * 1000;
     const franceTravail = document.getElementById('franceTravail');
     const cpfConsulte = document.getElementById('cpfConsulte');
     const cpfLinkNote = document.getElementById('cpfLinkNote');
@@ -969,6 +975,10 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const data = Object.fromEntries(new FormData(form).entries());
       delete data.mail_confirm;
       delete data.draft_form_id;
+      delete data.accord_mesure_google_ads;
+      for (const name of googleAdsAttributionNames) {
+        if (googleAdsAttributionFields[name].hasAttribute('data-ad-measurement')) delete data[name];
+      }
       return data;
     }
 
@@ -1107,84 +1117,31 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     const CENTRE_FRAME_TIMEOUT_MS = 12000;
     let centreFrameTimeout = null;
 
-    function cookieValue(name) {
-      const prefix = `${name}=`;
-      const row = document.cookie.split(';').map((item) => item.trim())
-        .find((item) => item.startsWith(prefix));
-      if (!row) return '';
-      try {
-        return decodeURIComponent(row.slice(prefix.length));
-      } catch (_) {
-        return row.slice(prefix.length);
+    function prepareGoogleClickForSubmission() {
+      const allow = googleClickConsent?.checked && {{ (not ads_disabled and not secretariat)|tojson }};
+      const params = allow ? new URLSearchParams(location.search) : null;
+      for (const name of googleAdsAttributionNames) {
+        const input = googleAdsAttributionFields[name];
+        if (!input.hasAttribute('data-ad-measurement')) continue;
+        input.value = params?.get(name)?.trim() || '';
+        input.disabled = !input.value;
       }
     }
 
-    function googleAdsCookieGclid() {
-      const match = cookieValue('_gcl_aw').match(/^GCL\.\d+\.(.+)$/i);
-      return (match?.[1] || '').trim();
+    {% if not ads_disabled and not secretariat %}
+    function startSubmittedClickMeasurement() {
+      if (!googleClickConsent.checked || !['gclid', 'wbraid', 'gbraid'].some(name => googleAdsAttributionFields[name].value)) return;
+      if (document.getElementById('submittedGoogleTag')) return;
+      window.dataLayer = window.dataLayer || [];
+      function gtag() { window.dataLayer.push(arguments); }
+      gtag('consent', 'default', {ad_storage: 'denied', analytics_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'});
+      window.dataLayer.push({'gtm.start': Date.now(), event: 'gtm.js'});
+      const tag = document.createElement('script');
+      tag.id = 'submittedGoogleTag';
+      tag.async = true;
+      tag.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-PKTXJCXF';
+      document.head.appendChild(tag);
     }
-
-    function attributionFromUrl(url) {
-      if (!url) return {};
-      try {
-        const params = new URL(url).searchParams;
-        return Object.fromEntries(googleAdsAttributionNames.map((name) => [
-          name,
-          (params.get(name) || '').trim()
-        ]).filter(([, value]) => value));
-      } catch (_) {
-        return {};
-      }
-    }
-
-    function storedGoogleAdsAttribution() {
-      try {
-        const payload = JSON.parse(localStorage.getItem(googleAdsStorageKey) || '{}');
-        if (!payload.savedAt || Date.now() - payload.savedAt > googleAdsStorageMaxAge) {
-          localStorage.removeItem(googleAdsStorageKey);
-          return {};
-        }
-        return payload.values && typeof payload.values === 'object' ? payload.values : {};
-      } catch (_) {
-        return {};
-      }
-    }
-
-    function storeGoogleAdsAttribution(values) {
-      try {
-        localStorage.setItem(googleAdsStorageKey, JSON.stringify({
-          savedAt: Date.now(),
-          values
-        }));
-      } catch (_) {}
-    }
-
-    function syncGoogleAdsAttribution(){
-      const fromUrl = attributionFromUrl(window.location.href);
-      const clickKeys = ['gclid', 'wbraid', 'gbraid'];
-      const fromReferrer = clickKeys.some(key => fromUrl[key]) ? {} : attributionFromUrl(document.referrer);
-      const captured = {};
-      googleAdsAttributionNames.forEach((name) => {
-        const value = fromUrl[name] || fromReferrer[name] || '';
-        if (value) captured[name] = value;
-      });
-      if (!clickKeys.some(key => captured[key])) {
-        const cookieGclid = googleAdsCookieGclid();
-        if (cookieGclid) captured.gclid = cookieGclid;
-      }
-
-      const values = Object.keys(captured).length ? captured : storedGoogleAdsAttribution();
-      if (Object.keys(captured).length) storeGoogleAdsAttribution(captured);
-      googleAdsAttributionNames.forEach((name) => {
-        const field = googleAdsAttributionFields[name];
-        if (field) field.value = (values[name] || field.value || '').trim();
-      });
-    }
-    {% if not ads_disabled %}
-    syncGoogleAdsAttribution();
-    // Le conteneur Google Tag Manager est asynchrone et peut déposer _gcl_aw
-    // juste après le rendu du formulaire lors d'un passage entre deux domaines.
-    window.setTimeout(syncGoogleAdsAttribution, 1500);
     {% endif %}
 
     cpfConsulte.addEventListener('change', () => {
@@ -1555,6 +1512,7 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
       const activeNextBtn = activeSlide.querySelector('[data-nav="next"]');
       const activeSubmitBtn = activeSlide.querySelector('[data-nav="submit"]');
       const showSubmit = shouldShowSubmitOnStep5();
+      submissionChoice?.classList.toggle('hidden', !showSubmit);
       prevBtns.forEach((btn) => { btn.disabled = currentStep === 0; });
       nextBtns.forEach((btn) => btn.classList.toggle('hidden', btn !== activeNextBtn || showSubmit));
       submitBtns.forEach((btn) => btn.classList.toggle('hidden', btn !== activeSubmitBtn || !showSubmit));
@@ -1752,6 +1710,8 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         cpfMontant.required = false;
       }
 
+      prepareGoogleClickForSubmission();
+      {% if not ads_disabled and not secretariat %}startSubmittedClickMeasurement();{% endif %}
       // Older browsers can still use the form's normal POST and redirect.
       if (!window.fetch || typeof sendingDialog.showModal !== 'function') {
         hasSubmitted = true;

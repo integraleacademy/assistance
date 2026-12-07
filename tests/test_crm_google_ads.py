@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+
+import pytest
 from types import SimpleNamespace
 
 import crm_google_ads as mod
@@ -33,6 +35,25 @@ def test_normalizes_and_hashes_google_customer_identifiers():
     assert mod.normalize_email_for_google_ads(" Jean.Dupont@GoogleMail.com ") == "jeandupont@gmail.com"
     assert mod.normalize_phone_for_google_ads("06 12 34 56 78") == "+33612345678"
     assert mod.sha256_hex("test") == hashlib.sha256(b"test").hexdigest()
+
+
+def test_training_form_scope_does_not_match_an_older_click_or_send_contact_details(monkeypatch):
+    config = configured_env(monkeypatch)
+    contact = {
+        "id": "request-1", "gclid": "older", "mail": "test@example.invalid",
+        "telephone": "0600000000", "prix_vente": "1700", "training_request_ads_click": {},
+        "converted_at": "2026-12-07T10:00:00+01:00",
+    }
+    with pytest.raises(mod.GoogleAdsContactDataError, match="Aucun clic Google Ads autorisé"):
+        mod.build_click_conversion(contact, config)
+    contact["statut"] = "Converti"
+    assert mod.queue_google_ads_conversion(contact) is False
+    with pytest.raises(mod.GoogleAdsContactDataError):
+        mod.queue_google_ads_conversion(contact, force=True)
+    contact["training_request_ads_click"] = {"gclid": "current"}
+    conversion, audit = mod.build_click_conversion(contact, config)
+    assert conversion["gclid"] == "current" and "userIdentifiers" not in conversion
+    assert audit["identifier_mode"] == "gclid"
 
 
 def test_build_click_conversion_combines_click_and_hashed_identifiers(monkeypatch):

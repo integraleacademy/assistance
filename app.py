@@ -2654,6 +2654,7 @@ def _crm_create_or_match_abandoned_form_contact(data, record, fields, now_str):
         "google_ads_identifier": identifier,
         "google_ads_identifier_type": identifier_type,
         "created_at": now, "updated_at": now, "activities": [],
+        "training_request_ads_click": {},
         "source": ABANDONED_DEMANDE_SOURCE,
         "source_form_id": external_id,
         "formulaire": dict(fields),
@@ -5390,6 +5391,20 @@ def inscriptions_vtc():
     )
 
 
+TRAINING_ADS_CHOICE = "accord_mesure_google_ads"
+TRAINING_ADS_NOTICE_VERSION = "2026-12-07"
+
+
+def _training_form_without_ad_measurement(fields):
+    """Remove Google advertising identifiers before handing data to any lead system."""
+    if _crm_information_request_is_google_ads(fields):
+        for key in ("utm_source", "utm_medium", "utm_campaign"):
+            fields.pop(key, None)
+    for key in (*CRM_GOOGLE_ADS_IDENTIFIER_KEYS, "gad_source", "gad_campaignid",
+                "google_ads_identifier", "google_ads_identifier_type"):
+        fields.pop(key, None)
+
+
 @app.route("/demande-informations-formations", methods=["GET", "POST"])
 def demande_informations_formations():
     data_store = load_data()
@@ -5397,9 +5412,19 @@ def demande_informations_formations():
 
     if request.method == "POST":
         form_data = request.form.to_dict()
-        if ads_disabled:
-            for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS:
-                form_data.pop(key, None)
+        # The public checkbox only authorises measurement of this completed request's click.
+        is_desk = request.args.get("secretariat") == "1" or form_data.get("source_secretariat") == "1"
+        choice = request.form.getlist(TRAINING_ADS_CHOICE) == ["oui"] and not is_desk
+        form_data.pop(TRAINING_ADS_CHOICE, None)
+        for key in ("mesure_clic_acceptee_le", "version_accord_mesure", "google_ads_ad_user_data_consent"):
+            form_data.pop(key, None)
+        if not choice or ads_disabled:
+            _training_form_without_ad_measurement(form_data)
+        if not is_desk:
+            form_data[TRAINING_ADS_CHOICE] = "oui" if choice else "non"
+            form_data["version_accord_mesure"] = TRAINING_ADS_NOTICE_VERSION
+            if choice:
+                form_data["mesure_clic_acceptee_le"] = _crm_now()
         if form_data.get("centre") and form_data["centre"] not in INFORMATION_FORM_CENTRES:
             abort(400, description="Ce centre n’est plus proposé. Rouvrez le formulaire pour choisir votre lieu de formation.")
         if form_data.get("formation") == "SSIAP3":
@@ -5433,7 +5458,7 @@ def demande_informations_formations():
                 return jsonify(error="Cette session n’est plus proposée à ces dates. Vérifiez les choix disponibles.",
                                session_choices=[r for r in rows if not r.get("full")],
                                full_sessions=[r for r in rows if r.get("full")]), 409
-        creer_piste_salesforce(form_data if ads_disabled else request.form)
+        creer_piste_salesforce(form_data)
         form_data.update(_crm_google_ads_tracking_fields(form_data))
 
         prospect_chaud = (
@@ -5789,10 +5814,12 @@ def demande_informations_formations():
             return jsonify(confirmation_url=confirmation_url)
         return redirect(DESP_VAE_START_URL if formation == "DESP_VAE" else confirmation_url)
 
-    google_ads_attribution = _crm_google_ads_tracking_fields(request.args)
-    if ads_disabled:
-        for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS:
-            google_ads_attribution[key] = ""
+    # On a GET, only non-individual campaign labels need to be rendered.
+    campaign_labels = {key: request.args.get(key, "")[:512] for key in ("utm_source", "utm_medium", "utm_campaign")}
+    google_campaign = (
+        any(key in request.args for key in (*CRM_GOOGLE_ADS_IDENTIFIER_KEYS, "gad_source", "gad_campaignid"))
+        or _crm_information_request_is_google_ads(campaign_labels)
+    )
     requested_formation = request.args.get("formation", "")
     if is_ssiap3(requested_formation):
         requested_formation = "SSIAP3"
@@ -5837,8 +5864,8 @@ def demande_informations_formations():
                            for code, rows in sessions.get(centre, {}).items()} for centre in INFORMATION_FORM_CENTRES},
         formations=PLAN_FORMATIONS,
         secretariat=request.args.get("secretariat") == "1",
-        ads_disabled=ads_disabled,
-        **google_ads_attribution,
+        ads_disabled=ads_disabled, google_campaign=google_campaign,
+        **campaign_labels,
     )
 
 
@@ -5874,6 +5901,11 @@ def autosave_demande_informations_formations():
             v = v.strip()
         if v not in ("", None):
             cleaned_fields[k] = v
+
+    # Autosaves and abandonment are distinct from an explicitly submitted choice.
+    _training_form_without_ad_measurement(cleaned_fields)
+    for key in (TRAINING_ADS_CHOICE, "version_accord_mesure", "mesure_clic_acceptee_le", "google_ads_ad_user_data_consent"):
+        cleaned_fields.pop(key, None)
 
     if cleaned_fields.get("centre") and str(cleaned_fields["centre"]) not in INFORMATION_FORM_CENTRES:
         for key in ("centre", "dates", "date_examen"):
@@ -13870,6 +13902,11 @@ def _crm_create_contact_from_information_request(data, fields, demande_id, devis
         external_id=demande_id, create_on_ambiguity=True,
     )
     if matched:
+        if TRAINING_ADS_CHOICE in fields and not is_secretariat:
+            matched["training_request_ads_click"] = (
+                {google_ads_identifier_type.lower(): google_ads_identifier}
+                if fields[TRAINING_ADS_CHOICE] == "oui" and google_ads_identifier else {}
+            )
         completed_already_recorded = matched.get("source_demande_id") == demande_id
         safe_fields = (
             "formation", "lieu", "dates_formation", "cpf", "cpf_montant",

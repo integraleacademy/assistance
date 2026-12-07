@@ -2383,6 +2383,7 @@ def test_information_form_attributes_google_ads_and_exposes_gclid(tmp_path, monk
         patch.object(application, "envoyer_sms_demande_infos_formation", return_value=True),
     ):
         response = public_client.post("/demande-informations-formations", data={
+            "accord_mesure_google_ads": "oui",
             "nom": "Durand", "prenom": "Emma", "mail": "emma@example.com",
             "telephone": "0698765432", "formation": "A3P", "centre": "cote_azur",
             "dates": "Du 1er septembre au 27 octobre 2026", "cpf_consulte": "NON",
@@ -2413,6 +2414,7 @@ def test_information_form_accepts_google_ads_privacy_identifiers(
         patch.object(application, "envoyer_sms_demande_infos_formation", return_value=True),
     ):
         response = public_client.post("/demande-informations-formations", data={
+            "accord_mesure_google_ads": "oui",
             "nom": "Durand", "prenom": "Emma", "mail": "emma@example.com",
             "telephone": "0698765432", "formation": "A3P", "centre": "cote_azur",
             "dates": "Du 1er septembre au 27 octobre 2026", "cpf_consulte": "NON",
@@ -2513,18 +2515,35 @@ def test_site_opt_out_keeps_the_form_available_without_using_google_clicks(tmp_p
     assert "window.setTimeout(syncGoogleAdsAttribution" not in html
 
 
-def test_information_form_recovers_gclid_from_google_ads_attribution_sources():
-    form_html = open(
-        application.app.root_path + "/templates/demande_informations_formations.html",
-        encoding="utf-8",
-    ).read()
-
-    assert "'gclid', 'wbraid', 'gbraid'" in form_html
-    assert "params.get(name)" in form_html
-    assert "document.referrer" in form_html
-    assert "cookieValue('_gcl_aw')" in form_html
-    assert "integrale_google_ads_attribution_v2" in form_html
-    assert "window.setTimeout(syncGoogleAdsAttribution, 1500)" in form_html
+@pytest.mark.parametrize(("checked", "opt_out", "expected"), [
+    (None, False, ""), ("non", False, ""), ("oui", True, ""), ("oui", False, "MiXeD+123="),
+])
+def test_training_request_choice_gates_all_click_handoffs(tmp_path, monkeypatch, checked, opt_out, expected):
+    browser = client(tmp_path, monkeypatch)
+    fields = {
+        "prenom": "Test", "nom": "Formulaire", "formation": "APS", "mail": "choix@example.invalid",
+        "telephone": "0600000000", "gclid": "MiXeD+123=", "mesure_clic_acceptee_le": "forged",
+        "version_accord_mesure": "forged",
+    }
+    if checked is not None:
+        fields["accord_mesure_google_ads"] = checked
+    path = "/demande-informations-formations" + ("?ia_ads=off" if opt_out else "")
+    with patch.object(application, "creer_piste_salesforce") as salesforce, \
+         patch.object(application, "send_email_html", return_value=True), \
+         patch.object(application, "envoyer_sms_demande_infos_formation", return_value=True):
+        response = browser.post(path, data=fields)
+    assert response.status_code == 302
+    assert salesforce.call_args.args[0].get("gclid", "") == expected
+    data = application.load_data()
+    entry = next(row for row in data["demandes"] if row.get("source") == "demande_infos_formations")
+    details = json.loads(entry["details"])
+    contact, = data["crm_contacts"]
+    assert details["gclid"] == contact["gclid"] == contact["formulaire"]["gclid"] == expected
+    assert contact["training_request_ads_click"] == ({"gclid": expected} if expected else {})
+    assert details["accord_mesure_google_ads"] == ("oui" if checked == "oui" else "non")
+    assert details["version_accord_mesure"] == application.TRAINING_ADS_NOTICE_VERSION
+    assert bool(details.get("mesure_clic_acceptee_le")) == (checked == "oui")
+    assert details.get("mesure_clic_acceptee_le") != "forged"
 
 
 def test_crm_backfills_regulatory_answers_from_older_information_form_contacts(tmp_path, monkeypatch):
@@ -4074,7 +4093,7 @@ def test_abandoned_information_form_creates_one_internal_crm_lead(tmp_path, monk
             "prenom": "Lina", "nom": "Martin",
             "mail": "lina@example.com", "telephone": "06 12 34 56 78",
             "formation": "APS", "centre": "paris",
-            "dates": "Session septembre", "gclid": "gclid-test",
+            "dates": "Session septembre", "gclid": "gclid-test", "accord_mesure_google_ads": "oui",
         },
     }
 
@@ -4086,7 +4105,10 @@ def test_abandoned_information_form_creates_one_internal_crm_lead(tmp_path, monk
     contact = data["crm_contacts"][0]
     assert contact["statut"] == "Nouveaux"
     assert contact["origine"] == "Formulaire abandonné"
-    assert contact["gclid"] == "gclid-test"
+    assert contact["gclid"] == ""
+    assert contact["training_request_ads_click"] == {}
+    assert "gclid" not in data["formulaires_abandonnes"][0]["fields"]
+    assert "accord_mesure_google_ads" not in contact["formulaire"]
     assert contact["dates_formation"] == "Session septembre"
     assert [item["title"] for item in contact["activities"]].count(
         "Formulaire abandonné détecté"
