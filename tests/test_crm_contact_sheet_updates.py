@@ -136,6 +136,29 @@ console.log('CRM sale prices: OK');
     assert "form.prix_vente.value=String(nextDefault)" in javascript
 
 
+def test_2027_fee_banner_follows_the_original_creation_time():
+    source = CRM_JS.read_text(encoding="utf-8")
+    banner = source[source.index("const CRM_FEE_2027_START"):source.index("function contactHeaderBadges")]
+    assert '<div class="contact-head">\n    ${contactFeeBanner(c)}' in source
+    script = banner + """
+const assert = require('node:assert/strict');
+const crmIcon = () => '';
+const label = 'Application du tarif 2027';
+for (const zone of ['Europe/Paris', 'America/Montreal']) {
+  process.env.TZ = zone;
+  for (const created_at of [undefined, null, '', 'inconnue', '2026-12-07',
+                            '2026-12-07T10:22:51.999+01:00', '2026-12-07T10:22:51']) {
+    assert.equal(contactFeeBanner({created_at, updated_at: '2027-01-01T10:00:00Z'}), '');
+  }
+  for (const created_at of ['2026-12-07T10:22:52+01:00', '2026-12-07T09:22:52Z',
+                            '2026-12-07 10:22:52', '2027-01-01T10:00:00+01:00']) {
+    assert.ok(contactFeeBanner({created_at}).includes(label));
+  }
+}
+"""
+    subprocess.run(["node", "-e", script], cwd=ROOT, check=True, capture_output=True, text=True)
+
+
 def test_contact_identity_is_edited_in_the_header_without_a_duplicate_block():
     javascript = CRM_JS.read_text(encoding="utf-8")
     stylesheet = CRM_CSS.read_text(encoding="utf-8")
