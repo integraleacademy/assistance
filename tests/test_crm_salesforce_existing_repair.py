@@ -91,9 +91,22 @@ def test_historical_c2p_lead_corrects_existing_contact_without_creation():
     assert contacts[0]["statut"] == "A relancer"
     assert contacts[0]["statut_secondaire"] == "C2P en cours"
     assert contacts[0]["dates_formation"] == "26 octobre au 10 decembre"
-    assert contacts[0]["origine"] == "Google Ads"
+    assert contacts[0]["origine"] == "Google"
     assert contacts[0]["salesforce_id"] == "00QSa00000hU7j1"
     assert contacts[0]["relances"][0]["scheduled_date"] == "2026-09-02"
+
+
+def test_google_ads_import_uses_click_from_the_row_or_existing_contact():
+    migration = _fresh_migration()
+    source = {"LeadSource": "Google AdWords"}
+    assert migration._map_row(source)["origine"] == "Google"
+    assert migration._map_row({**source, "Google Click ID": "genuine"})["origine"] == "Google Ads"
+
+    target = {"origine": "Google Ads", "gclid": "previous-click"}
+    incoming = {"origine": "Google", "gclid": ""}
+    for _ in range(2):
+        assert not migration._merge(target, incoming, authoritative=True)
+        assert target == {"origine": "Google Ads", "gclid": "previous-click"}
 
 
 def test_unmatched_salesforce_lead_is_never_created():

@@ -19,6 +19,8 @@ from typing import Any, Iterable
 
 import pytz
 
+from crm_attribution import qualify_google_origin
+
 MAX_CSV_BYTES = 20 * 1024 * 1024
 SALESFORCE_IMPORT_YEAR = 2025
 EXCLUDED_SALESFORCE_FORMATIONS = {
@@ -249,6 +251,8 @@ def map_salesforce_row(row: dict[str, str], now: str | None = None) -> dict[str,
             or _yes_no(row.get("Si_refus_France_Travail__c"))
         ),
         "origine": _origin(row),
+        "gclid": (_text(row.get("GCLID__c")) or _text(row.get("GCLID"))
+                  or _text(row.get("Google Click ID"))),
         "inscrit_ft": _yes_no(row.get("Inscrit_France_Travail__c")),
         "commentaires": _comments(row),
         "relance_date": "",
@@ -261,6 +265,7 @@ def map_salesforce_row(row: dict[str, str], now: str | None = None) -> dict[str,
         "salesforce_last_modified_at": _text(row.get("LastModifiedDate")),
         "salesforce_lead_source": _text(row.get("LeadSource")),
     }
+    contact["origine"] = qualify_google_origin(contact["origine"], contact)
     return contact
 
 
@@ -307,9 +312,20 @@ def parse_salesforce_csv(raw: bytes) -> list[dict[str, str]]:
     ]
 
 
+def merge_origin(target: dict[str, Any], incoming: dict[str, Any], *, authoritative: bool) -> bool:
+    """Resolve the origin after combining all available click evidence."""
+    previous = target.get("origine")
+    origin = incoming.get("origine") if authoritative or not previous else previous
+    resolved = qualify_google_origin(origin or previous, target)
+    if resolved == previous:
+        return False
+    target["origine"] = resolved
+    return True
+
+
 def _merge_non_empty(target: dict[str, Any], incoming: dict[str, Any], *, authoritative: bool) -> bool:
     changed = False
-    protected_when_matched = {"commentaires", "created_at", "activities"}
+    protected_when_matched = {"commentaires", "created_at", "activities", "origine"}
     for key, value in incoming.items():
         if key in protected_when_matched or value in (None, "", [], {}):
             continue
@@ -317,6 +333,8 @@ def _merge_non_empty(target: dict[str, Any], incoming: dict[str, Any], *, author
             if target.get(key) != value:
                 target[key] = value
                 changed = True
+    if merge_origin(target, incoming, authoritative=authoritative):
+        changed = True
     incoming_comments = _text(incoming.get("commentaires"))
     if incoming_comments:
         existing = _text(target.get("commentaires"))
@@ -433,6 +451,7 @@ def _prepare_rows(
             for key, value in item.items():
                 if winner.get(key) in (None, "", [], {}) and value not in (None, "", [], {}):
                     winner[key] = value
+        winner["origine"] = qualify_google_origin(winner.get("origine"), winner)
         winner["salesforce_ids"] = salesforce_ids
         prepared.append(winner)
 

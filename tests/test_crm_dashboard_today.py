@@ -25,6 +25,7 @@ global.Date = class extends RealDate {
 };
 """
     script += source.splitlines()[0] + "\n"
+    script += next(line for line in source.splitlines() if line.startswith("const escapeHtml=")) + "\n"
     script += next(line for line in source.splitlines() if line.startswith("const esc=")) + "\n"
     script += next(line for line in source.splitlines() if line.startswith("const contactSheetUrl=")) + "\n"
     script += source[source.index("const dashboardPeriods="):source.index("function bindDashboard()")]

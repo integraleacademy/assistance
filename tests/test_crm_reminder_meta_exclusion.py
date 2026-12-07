@@ -5,18 +5,19 @@ import subprocess
 ROOT = Path(__file__).parents[1]
 
 
-def test_relance_origin_filter_can_exclude_meta_without_selecting_an_origin():
+def test_relance_origin_filter_can_exclude_meta_without_selecting_an_origin(crm_origin_script):
     javascript = (ROOT / "static" / "crm_workspace.js").read_text(encoding="utf-8")
     helpers = javascript[
         javascript.index("const normalize="):
         javascript.index("function nextAction")
     ]
     script = f"""
+{crm_origin_script}
 {helpers}
 const assert=(condition,message)=>{{if(!condition)throw new Error(message)}};
 const meta={{origine:'Facebook Lead Ads'}};
 const inferredMeta={{meta_source:{{campaign:'APS'}}}};
-const google={{origine:'Google Ads'}};
+const google={{origine:'Google Ads',google_ads_tracking:{{gclid:true}}}};
 assert(reminderOriginMatches(meta,'',false),'all origins includes META');
 assert(!reminderOriginMatches(meta,'',true),'META is excluded');
 assert(!reminderOriginMatches(inferredMeta,'',true),'inferred META is excluded');

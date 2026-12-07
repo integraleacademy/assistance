@@ -7,7 +7,7 @@ WORKSPACE_JS = ROOT / "static" / "crm_workspace.js"
 CRM_TEMPLATE = ROOT / "templates" / "crm.html"
 
 
-def test_pistes_exclude_meta_filter_behavior_and_ui_contract():
+def test_pistes_exclude_meta_filter_behavior_and_ui_contract(crm_origin_script):
     javascript = WORKSPACE_JS.read_text(encoding="utf-8")
     helpers = javascript[
         javascript.index("const workspaceOriginOptions="):
@@ -15,6 +15,7 @@ def test_pistes_exclude_meta_filter_behavior_and_ui_contract():
     ]
     script = f"""
 const normalize=value=>String(value||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().trim();
+{crm_origin_script}
 {helpers}
 const assert=(condition,message)=>{{if(!condition)throw new Error(message)}};
 const metaVariants=[

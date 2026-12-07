@@ -116,9 +116,9 @@ const meta = [
   {origine:'meta ads'}, {meta_source:{lead_id:'synthetic'}},
 ];
 const others = [
-  {origine:'Google Ads'}, {origine:'Site internet'}, {origine:'CPF'},
+  {origine:'Google Ads',gclid:'direct'}, {origine:'Site internet'}, {origine:'CPF'},
   {origine:'Secrétariat'}, {origine:'Calendly'}, {origine:'Bouche à oreilles'},
-  {origine:'Autre'}, {}, {origine:'Google Ads',meta_source:{lead_id:'synthetic'}},
+  {origine:'Autre'}, {}, {origine:'Google Ads',google_ads_tracking:{gclid:true},meta_source:{lead_id:'synthetic'}},
 ];
 context.rows = [...meta, ...others].map((c, i) => Object.freeze({
   id:String(i),nom:'Test '+i,formation:i===6?'APS':'A3P',lieu:'Paris',

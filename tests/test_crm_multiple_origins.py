@@ -4,6 +4,8 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
+from crm_attribution import qualify_google_origin
+
 
 ROOT = Path(__file__).parents[1]
 APP_PY = ROOT / "app.py"
@@ -21,6 +23,7 @@ def origin_namespace():
     ]
     namespace = {
         "copy": copy,
+        "qualify_google_origin": qualify_google_origin,
         "re": re,
         "unicodedata": unicodedata,
         "_crm_now": lambda: "2026-08-23T12:00:00+02:00",
@@ -33,6 +36,7 @@ def test_first_detected_origin_stays_primary_and_secondary_is_idempotent():
     record = origin_namespace()["_crm_record_origin"]
     contact = {
         "origine": "Google Ads",
+        "gclid": "first-click",
         "source": "demande_infos_formations",
         "created_at": "2026-08-23T09:00:00+02:00",
     }
@@ -64,6 +68,7 @@ def test_google_ads_then_vae_keeps_chronological_origin_order():
     record = origin_namespace()["_crm_record_origin"]
     contact = {
         "origine": "Google Ads",
+        "gclid": "first-click",
         "source": "demande_infos_formations",
         "created_at": "2026-08-23T09:00:00+02:00",
         "source_history": [{"origin": "Google", "date": "2026-08-23T09:00:00+02:00"}],
@@ -88,6 +93,7 @@ def test_historical_duplicate_origins_are_collapsed_without_losing_context():
     record = origin_namespace()["_crm_record_origin"]
     contact = {
         "origine": "Google Ads",
+        "gclid": "first-click",
         "created_at": "2026-08-20T08:00:00+02:00",
         "source_history": [
             {"origin": "Google", "date": "2026-08-20T08:00:00+02:00"},
@@ -108,7 +114,7 @@ def test_inbound_flows_summary_merge_and_wedof_use_the_shared_origin_recorder():
     backend = APP_PY.read_text(encoding="utf-8")
 
     assert 'proposed.get("origine") or payload.get("origine")' in backend
-    assert 'f"Origine secondaire : {_crm_canonical_origin(incoming_origin)}"' in backend
+    assert 'f"Origine secondaire : {incoming_origin}"' in backend
     assert '"origine", "source", "source_detail", "source_history", "commercial"' in backend
     assert 'target, source.get("origine") or source.get("source")' in backend
     assert 'source="wedof_cpf"' in backend
@@ -124,7 +130,7 @@ def test_inbound_flows_summary_merge_and_wedof_use_the_shared_origin_recorder():
     assert "return gclid ? 'Google Ads'" not in dashboard_patch
 
 
-def test_workspace_exposes_only_the_primary_origin():
+def test_workspace_exposes_only_the_primary_origin(crm_origin_script):
     javascript = WORKSPACE_JS.read_text(encoding="utf-8")
     helpers = javascript[
         javascript.index("const workspaceOriginOptions="):
@@ -132,6 +138,7 @@ def test_workspace_exposes_only_the_primary_origin():
     ]
     script = f"""
 const normalize=value=>String(value||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().trim();
+{crm_origin_script}
 {helpers}
 const assert=(condition,message)=>{{if(!condition)throw new Error(message)}};
 const contact={{
@@ -190,7 +197,13 @@ assert(leadOriginFilterOptions().includes('Pistes abandonnées'),'the option is 
 const calendly={origine:'Calendly'};
 assert(canonicalCrmOrigin(calendly)==='Calendly','Calendly is not folded into Other');
 assert(leadOriginFilterOptions().includes('Calendly'),'Calendly is available in the lead filter');
-assert(canonicalCrmOriginValue('Google Ads')==='Google Ads','other origins stay unchanged');
+for(const contact of [{origine:'Google'}, {origine:'Google Ads',gclid:'  '}, {origine:'AdWords',gclid:true}, {origine:'Google Ads',gbraid:'other',google_ads_identifier_type:'WBRAID',google_ads_identifier:'other'}]){
+ assert(canonicalCrmOrigin(contact)==='Google','declared Google without GCLID stays separate');
+}
+for(const contact of [{gclid:'paid'}, {formulaire:{gclid:'paid'}}, {google_ads_identifier_type:'gCLId',google_ads_identifier:' paid '}, {google_ads_tracking:{gclid:true}}]){
+ assert(canonicalCrmOriginValue('Google Ads',contact)==='Google Ads','actual click or compact server evidence qualifies');
+}
+assert(canonicalCrmOrigin({origine:'Google Ads',source:'demande_infos_formations',utm_medium:'cpc'})==='Site internet','campaign tags alone do not qualify');
 console.log('CRM abandoned leads origin filter: OK');
 """
     completed = subprocess.run(

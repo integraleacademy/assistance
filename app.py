@@ -66,6 +66,7 @@ from candidate_ai_analysis import (
     classify_calendly_appointment, compute_candidate_ai_source_hash,
     finalize_candidate_ai_analysis, validate_candidate_ai_analysis,
 )
+from crm_attribution import contact_gclid, qualify_google_origin
 from crm_exports import (
     CRM_EXPORT_DEFINITIONS,
     build_crm_export_workbook,
@@ -9825,7 +9826,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261207-edof-chronologie"
+CRM_ASSET_VERSION = "20261207-origine-gclid"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -10258,13 +10259,18 @@ def _find_or_create_crm_contact(data, payload, source, *, proposed_contact=None,
             proposed.get("origine") or payload.get("origine")
             or CRM_ORIGIN_SOURCE_LABELS.get(source) or source
         )
+        if not created and proposed.get("gclid") and (
+            source == "demande_infos_formations"
+            or (source == "saisie_manuelle" and not contact_gclid(contact))
+        ):
+            contact["gclid"] = proposed["gclid"]
         known_origin_keys = {
-            _crm_origin_key(_crm_canonical_origin(item.get("origin")))
+            _crm_origin_key(_crm_canonical_origin(item.get("origin"), contact, source=item.get("source")))
             for item in contact.get("source_history", [])
             if isinstance(item, dict)
         }
         known_origin_keys.add(
-            _crm_origin_key(_crm_canonical_origin(contact.get("origine")))
+            _crm_origin_key(_crm_canonical_origin(contact.get("origine"), contact))
         )
         meta_context = proposed.get("meta_source") or {}
         origin_context = {
@@ -10280,12 +10286,13 @@ def _find_or_create_crm_contact(data, payload, source, *, proposed_contact=None,
             context=origin_context,
             date=now,
         )
-        incoming_key = _crm_origin_key(_crm_canonical_origin(incoming_origin))
+        incoming_origin = _crm_canonical_origin(incoming_origin, contact, source=source)
+        incoming_key = _crm_origin_key(incoming_origin)
         if origin_added and not created and incoming_key not in known_origin_keys:
             _crm_activity(
                 contact,
                 "origine",
-                f"Origine secondaire : {_crm_canonical_origin(incoming_origin)}",
+                f"Origine secondaire : {incoming_origin}",
                 f"Origine principale conservée : {contact.get('origine') or 'Non renseignée'}",
             )
         normalizers = {"mail": _crm_normalize_email, "telephone": _crm_normalize_phone,
@@ -13014,10 +13021,12 @@ CRM_GOOGLE_ADS_TRACKING_KEYS = (
 def _crm_google_ads_tracking_fields(fields):
     """Normalize the Google Ads parameters accepted from public forms."""
     source = fields or {}
-    return {
+    normalized = {
         key: str(source.get(key) or "").strip()[:512]
         for key in CRM_GOOGLE_ADS_TRACKING_KEYS
     }
+    normalized["gclid"] = contact_gclid(source)[:512]
+    return normalized
 
 
 def _crm_information_request_google_ads_identifier(fields):
@@ -13031,7 +13040,7 @@ def _crm_information_request_google_ads_identifier(fields):
 
 def _crm_information_request_gclid(fields):
     """Return the Google click identifier captured by the public form."""
-    return _crm_google_ads_tracking_fields(fields)["gclid"]
+    return contact_gclid(fields or {})
 
 
 def _crm_information_request_is_google_ads(fields):
@@ -13068,7 +13077,7 @@ def _crm_origin_key(value):
     return re.sub(r"[^a-z0-9]+", " ", normalized.casefold()).strip()
 
 
-def _crm_canonical_origin(value):
+def _crm_canonical_origin(value, contact=None, *, source=""):
     """Map persisted labels and technical sources to the CRM's visible origins."""
     raw = str(value or "").strip()
     key = _crm_origin_key(raw)
@@ -13079,7 +13088,7 @@ def _crm_canonical_origin(value):
     if key in {"meta", "facebook", "instagram"} or key.startswith("meta "):
         return "META"
     if "google" in key or key in {"adwords", "googleads"}:
-        return "Google Ads"
+        return qualify_google_origin(raw, contact or {}, source=source)
     if "wedof" in key or "compte formation" in key or key == "cpf":
         return "Mon Compte Formation"
     if "simulateur" in key and "vae" in key:
@@ -13106,7 +13115,7 @@ def _crm_record_origin(contact, origin, *, source="", external_id="",
     """Persist one distinct origin while keeping the first detected as primary."""
     if not isinstance(contact, dict):
         return False
-    canonical = _crm_canonical_origin(origin)
+    canonical = _crm_canonical_origin(origin, contact, source=source)
     if not canonical:
         return False
     before_origin = contact.get("origine")
@@ -13116,13 +13125,17 @@ def _crm_record_origin(contact, origin, *, source="", external_id="",
         history = []
     history = [item for item in history if isinstance(item, dict)]
 
-    current_primary = _crm_canonical_origin(contact.get("origine"))
+    current_primary = _crm_canonical_origin(before_origin, contact)
+    if before_origin:
+        contact["origine"] = qualify_google_origin(before_origin, contact)
     if make_primary or not current_primary:
         current_primary = canonical
         contact["origine"] = canonical
 
     def origin_for(item):
-        return _crm_canonical_origin(item.get("origin") or item.get("origine"))
+        return _crm_canonical_origin(
+            item.get("origin") or item.get("origine"), contact, source=item.get("source"),
+        )
 
     def build_entry(label, *, entry_source="", entry_external_id="",
                     entry_context=None, entry_date=None):
@@ -13231,10 +13244,10 @@ def _crm_information_request_origin(fields):
     """Resolve the CRM origin without misclassifying secretariat submissions."""
     if str((fields or {}).get("source_secretariat") or "") == "1":
         return "Secrétariat"
-    return CRM_GOOGLE_ADS_ORIGIN if _crm_information_request_is_google_ads(fields) else "Site internet"
+    return CRM_GOOGLE_ADS_ORIGIN if _crm_information_request_gclid(fields) else "Site internet"
 
 
-def _crm_apply_information_request_attribution(contact, fields):
+def _crm_apply_information_request_attribution(contact, fields, *, preferred_key=""):
     """Persist Google Ads metadata without replacing an earlier primary origin."""
     if not isinstance(fields, dict):
         return False
@@ -13246,6 +13259,8 @@ def _crm_apply_information_request_attribution(contact, fields):
 
     normalized = _crm_google_ads_tracking_fields(fields)
     identifier_type, identifier = _crm_information_request_google_ads_identifier(fields)
+    if preferred_key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS and normalized[preferred_key]:
+        identifier_type, identifier = preferred_key.upper(), normalized[preferred_key]
     changed = False
     for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS:
         if normalized[key] and contact.get(key) != normalized[key]:
@@ -13263,13 +13278,13 @@ def _crm_apply_information_request_attribution(contact, fields):
     # Repair only that single-origin legacy case; on a reconciled contact Google
     # Ads is appended as a secondary origin and never promoted.
     existing_origins = {
-        _crm_origin_key(_crm_canonical_origin(item.get("origin")))
+        _crm_origin_key(_crm_canonical_origin(item.get("origin"), contact, source=item.get("source")))
         for item in contact.get("source_history", [])
         if isinstance(item, dict) and item.get("origin")
     }
     legacy_primary_repair = (
         contact.get("source") == "demande_infos_formations"
-        and _crm_canonical_origin(contact.get("origine")) == "Site internet"
+        and _crm_canonical_origin(contact.get("origine"), contact) == "Site internet"
         and existing_origins.issubset({_crm_origin_key("Site internet")})
     )
     context = {
@@ -13277,7 +13292,7 @@ def _crm_apply_information_request_attribution(contact, fields):
         "ad": normalized.get("utm_content", ""),
         "form": str(fields.get("form_name") or fields.get("form") or "").strip(),
     }
-    if _crm_record_origin(
+    if normalized["gclid"] and _crm_record_origin(
         contact,
         CRM_GOOGLE_ADS_ORIGIN,
         source="demande_infos_formations",
@@ -13298,13 +13313,12 @@ def _crm_backfill_information_request_attribution(contact):
         return False
     # A repeat submission can already have supplied a newer click than this archived form.
     tracking = dict(form)
-    preferred_key = str(contact.get("google_ads_identifier_type") or "").lower()
+    tracking.update({key: contact[key] for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS if contact.get(key)})
+    preferred_key = str(contact.get("google_ads_identifier_type") or "").strip().lower()
     if preferred_key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS and contact.get("google_ads_identifier"):
-        tracking.update(dict.fromkeys(CRM_GOOGLE_ADS_IDENTIFIER_KEYS, ""))
         tracking[preferred_key] = contact["google_ads_identifier"]
-    else:
-        tracking.update({key: contact[key] for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS if contact.get(key)})
-    return _crm_apply_information_request_attribution(contact, tracking)
+    tracking["gclid"] = contact_gclid(contact)
+    return _crm_apply_information_request_attribution(contact, tracking, preferred_key=preferred_key)
 
 
 def _crm_contact_response(contact, data=None, regulatory_snapshot=None,
@@ -13313,6 +13327,11 @@ def _crm_contact_response(contact, data=None, regulatory_snapshot=None,
     _crm_backfill_information_request_attribution(contact)
     _crm_ensure_relances(contact)
     response = dict(contact)
+    if response.get("origine"):
+        response["origine"] = qualify_google_origin(response["origine"], contact)
+    gclid = contact_gclid(contact)
+    if gclid or "gclid" in response:
+        response["gclid"] = gclid
     response.setdefault("reste_a_charge_perso", "")
     response.setdefault("cpf_palier", "")
     response.setdefault("montant_accorde_ft", "")
@@ -17340,7 +17359,7 @@ def crm_integrale_edof_webhook():
     return jsonify(ok=True, processed=True)
 
 
-@app.route("/crm", defaults={"section": "accueil"})
+@app.route("/crm", defaults={"section": "accueil"}, strict_slashes=False)
 @app.route("/crm/<section>")
 @login_required
 def crm(section):
@@ -18939,6 +18958,8 @@ def _crm_contact_summary_response(contact, data, *, funding_status=None,
         for key in CRM_CONTACT_SUMMARY_FIELDS
         if key in contact
     }
+    if summary.get("origine"):
+        summary["origine"] = qualify_google_origin(summary["origine"], contact)
     summary["qualification_flag"] = str(contact.get("qualification_flag") or "")
     summary["cpf_status"] = cpf_status
     if (funding_status
@@ -18980,6 +19001,7 @@ def _crm_contact_summary_response(contact, data, *, funding_status=None,
         key: bool(contact.get(key) or form.get(key))
         for key in CRM_GOOGLE_ADS_IDENTIFIER_KEYS
     }
+    google_ads_tracking["gclid"] = bool(contact_gclid(contact))
     google_ads_tracking.update({
         key: str(contact.get(key) or form.get(key) or "").strip()
         for key in CRM_GOOGLE_ADS_TRACKING_KEYS
@@ -19105,9 +19127,17 @@ def crm_contacts():
         return _crm_create_contact_locked()
 
 
+def _crm_invalid_manual_ads_origin(label, contact):
+    return (_crm_origin_key(label) in {"google ads", "googleads", "adwords", "google adwords"}
+            and not contact_gclid(contact))
+
+
 def _crm_create_contact_locked():
     data = load_data()
     payload = request.get_json(silent=True) or {}
+    gclid = contact_gclid({"gclid": payload.get("gclid")})[:512]
+    if _crm_invalid_manual_ads_origin(payload.get("origine"), {"gclid": gclid}):
+        return jsonify(error="L’origine Google Ads nécessite un GCLID renseigné sur la fiche."), 400
     now = _crm_now()
     contact = {
         "id": str(uuid.uuid4()), "prenom": _crm_format_first_name(payload.get("prenom")),
@@ -19129,6 +19159,8 @@ def _crm_create_contact_locked():
         "prochaine_action_manuelle": "", "relances": [], "statut_secondaire": "",
         "created_at": now, "updated_at": now, "activities": [],
     }
+    if gclid:
+        contact["gclid"] = gclid
     contact["prix_vente"] = _crm_default_sale_price(contact)
     _crm_activity(contact, "creation", "Piste créée", "Ajoutée dans Intégrale Connect CRM")
     contact, inbound, created = find_or_create_crm_contact(
@@ -19819,12 +19851,19 @@ def crm_contacts_merge():
     source = _crm_contact(data, payload.get("source_id"))
     if not target or not source or target is source:
         return jsonify({"error": "Les deux fiches à fusionner sont invalides."}), 400
-    protected = {"id", "created_at"}
+    gclid = contact_gclid(target) or contact_gclid(source)
+    identifier_keys = ("google_ads_identifier", "google_ads_identifier_type")
+    if not all(target.get(key) for key in identifier_keys) and all(source.get(key) for key in identifier_keys):
+        for key in identifier_keys:
+            target[key] = source[key]
+    protected = {"id", "created_at", "gclid", *identifier_keys}
     for key, value in source.items():
         if key in protected or key in {"activities", "publications", "relances", "source_history", "meta_answers"}:
             continue
         if not target.get(key) and value not in (None, "", [], {}):
             target[key] = value
+    if gclid:
+        target["gclid"] = gclid
     for key in ("activities", "publications", "relances", "meta_answers"):
         merged = [*(target.get(key) or []), *(source.get(key) or [])]
         seen = set(); unique = []
@@ -20031,6 +20070,8 @@ def _crm_patch_contact_locked(data, contact, contact_id):
             payload["lieu"] = fixed_location
         elif payload.get("lieu") == "À déterminer":
             payload["lieu"] = ""
+    if _crm_invalid_manual_ads_origin(payload.get("origine"), contact):
+        return jsonify(error="L’origine Google Ads nécessite un GCLID renseigné sur la fiche."), 400
     _crm_ensure_relances(contact)
     relance_date_supplied = "relance_date" in payload
     requested_relance_date = payload.get("relance_date")

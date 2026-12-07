@@ -12,6 +12,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from crm_attribution import contact_gclid
 from secretariat_catalogue import is_ssiap3
 
 
@@ -136,20 +137,6 @@ def _excel_datetime(value):
     return parsed
 
 
-def _gclid(contact):
-    value = str(contact.get("gclid") or "").strip()
-    if value:
-        return value
-    form = contact.get("formulaire")
-    if isinstance(form, dict):
-        value = str(form.get("gclid") or "").strip()
-        if value:
-            return value
-    if _normalized(contact.get("google_ads_identifier_type")) == "GCLID":
-        return str(contact.get("google_ads_identifier") or "").strip()
-    return ""
-
-
 def _write_text(cell, value):
     """Force le texte afin de préserver les 0, les + et de bloquer les formules."""
     cell.value = str(value or "")
@@ -175,7 +162,7 @@ def _export_rows(contacts, export_key):
             contact.get("prenom", ""),
             contact.get("mail", ""),
             contact.get("telephone", ""),
-            _gclid(contact),
+            contact_gclid(contact),
         ))
 
     def sort_key(row):

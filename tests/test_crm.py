@@ -1245,6 +1245,7 @@ def test_contact_summaries_count_messages_relances_and_active_appointments(
         row for row in data["crm_contacts"] if row["id"] == created["id"]
     )
     contact["origine"] = "Google Ads"
+    contact["gclid"] = "activity-test-click"
     contact["activities"] = [
         {"id": "mail-1", "date": "2026-08-10T09:00:00+02:00", "kind": "email"},
         {"id": "mail-2", "date": "2026-08-11T09:00:00+02:00", "kind": "email"},
@@ -2429,16 +2430,20 @@ def test_information_form_accepts_google_ads_privacy_identifiers(
 
     assert response.status_code == 302
     contact = application.load_data()["crm_contacts"][0]
-    assert contact["origine"] == "Google Ads"
+    assert contact["origine"] == "Site internet"
+    assert "Google Ads" not in [event["origin"] for event in contact["source_history"]]
     assert contact[identifier_key] == f"{identifier_key}-test-123"
     assert contact["google_ads_identifier"] == f"{identifier_key}-test-123"
     assert contact["google_ads_identifier_type"] == identifier_key.upper()
 
 
-def test_information_form_recognizes_google_paid_utm_without_click_id():
-    fields = {"utm_source": "google", "utm_medium": "cpc"}
-
-    assert application._crm_information_request_origin(fields) == "Google Ads"
+@pytest.mark.parametrize("fields", [
+    {"utm_source": "google", "utm_medium": "cpc"},
+    {"gad_source": "1"}, {"gad_campaignid": "123", "gclid": "   "},
+])
+def test_information_form_campaign_metadata_alone_is_not_an_ads_origin(fields):
+    assert application._crm_information_request_is_google_ads(fields)
+    assert application._crm_information_request_origin(fields) == "Site internet"
     assert application._crm_information_request_google_ads_identifier(fields) == ("", "")
 
 
@@ -2466,7 +2471,104 @@ def test_crm_backfills_google_ads_attribution_from_legacy_information_form(tmp_p
     assert stored["gclid"] == "legacy-click-id"
 
 
-def test_crm_contact_page_displays_google_ads_gclid():
+def test_old_and_current_origins_agree_in_lists_and_contact_details(tmp_path, monkeypatch):
+    browser = client(tmp_path, monkeypatch)
+    for path in ("/crm", "/crm/"):
+        assert browser.get(path).status_code == 200
+    web = "demande_infos_formations"
+    cases = [
+        ("campaign", {"source": web, "origine": "Google Ads", "gclid": "  ",
+                      "formulaire": {"gclid": " ", "utm_medium": "cpc", "gad_source": "1",
+                                     "wbraid": "ios-click"},
+                      "source_history": [{"origin": "Google Ads", "source": web, "campaign": "APS"}]},
+         "Site internet", ""),
+        ("declared", {"origine": "Google", "source": "salesforce_migration"}, "Google", ""),
+        ("alternate", {"origine": "Google Ads", "source": web,
+                       "google_ads_identifier_type": "GBRAID", "google_ads_identifier": "ios"},
+         "Site internet", ""),
+        ("nested", {"origine": "Site internet", "source": web, "formulaire": {"gclid": " Click_1 "}},
+         "Google Ads", "Click_1"),
+        ("typed", {"origine": "Google Ads", "source": "salesforce_migration",
+                   "google_ads_identifier_type": " gCLId ", "google_ads_identifier": "Click_2"},
+         "Google Ads", "Click_2"),
+        ("other-first", {"origine": "Secrétariat", "gclid": "Click_3",
+                         "source_history": [{"origin": "Secrétariat"}, {"origin": "Google Ads"}]},
+         "Secrétariat", "Click_3"),
+    ]
+    data = application.load_data()
+    data["crm_contacts"] = [dict(fields, id=key) for key, fields, _, _ in cases]
+    application.save_data(data)
+    for endpoint in ("/api/crm/bootstrap?section=accueil&view=workspace",
+                     "/api/crm/contacts?section=pistes"):
+        response = browser.get(endpoint)
+        assert response.status_code == 200
+        payload = response.get_json()
+        rows = payload["contacts"] if isinstance(payload, dict) else payload
+        summaries = {row["id"]: row for row in rows}
+        for key, _, origin, gclid in cases:
+            summary = summaries[key]
+            assert summary["origine"] == origin
+            assert summary["google_ads_tracking"]["gclid"] is bool(gclid)
+            assert "gclid" not in summary
+    for key, _, origin, gclid in cases:
+        detail = browser.get(f"/api/crm/contacts/{key}").get_json()
+        assert detail["origine"] == origin
+        assert (detail.get("gclid") or "").strip() == gclid
+        if not gclid:
+            assert all(event["origin"] != "Google Ads" for event in detail["source_history"])
+        if key == "campaign":
+            assert detail["source_history"][0]["campaign"] == "APS"
+            assert detail["wbraid"] == "ios-click"
+
+
+def test_manual_origin_requires_stored_gclid_and_does_not_accept_other_clicks(tmp_path, monkeypatch):
+    browser = client(tmp_path, monkeypatch)
+    url = "/api/crm/contacts"
+    bad = browser.post(url, json={"origine": "Google Ads", "wbraid": "ios", "gclid": " "})
+    assert bad.status_code == 400 and "GCLID" in bad.get_json()["error"]
+    new = browser.post(url, json={"prenom": "Test", "nom": "Direct", "origine": "Google"}).get_json()
+    assert new["origine"] == "Google"
+    rejected = browser.patch(f"{url}/{new['id']}", json={"origine": "Google Ads", "gclid": True})
+    assert rejected.status_code == 400
+    assert browser.get(f"{url}/{new['id']}").get_json()["origine"] == "Google"
+    paid = browser.post(url, json={"prenom": "Test", "nom": "Pub", "origine": "Google Ads",
+                                   "gclid": " manual-click "})
+    assert paid.status_code == 201
+    assert paid.get_json()["origine"] == "Google Ads" and paid.get_json()["gclid"] == "manual-click"
+
+
+@pytest.mark.parametrize(("source_fields", "expected_origin", "expected_click"), [
+    ({"google_ads_identifier_type": "WBRAID", "google_ads_identifier": "ios"}, "Google", ""),
+    ({"formulaire": {"gclid": " archived-click "}}, "Google Ads", "archived-click"),
+])
+def test_contact_merge_keeps_actual_clicks_and_pairs_identifier_types(
+        tmp_path, monkeypatch, source_fields, expected_origin, expected_click):
+    browser = client(tmp_path, monkeypatch)
+    data = application.load_data()
+    data["crm_contacts"] = [
+        {"id": "target", "origine": "Google", "google_ads_identifier_type": "GCLID",
+         "formulaire": {"utm_source": "google"}},
+        {"id": "source", "origine": "Google", **source_fields},
+    ]
+    application.save_data(data)
+    result = browser.post("/api/crm/contacts/merge", json={"source_id": "source", "target_id": "target"})
+    assert result.status_code == 200
+    merged = result.get_json()["contact"]
+    assert merged["origine"] == expected_origin and merged.get("gclid", "") == expected_click
+
+
+def test_later_ad_click_is_recorded_after_the_existing_primary_origin():
+    data = {"crm_contacts": [{"id": "previous", "prenom": "Test", "nom": "Premier",
+                             "mail": "first@example.invalid", "origine": "Secrétariat"}]}
+    fields = {"mail": "first@example.invalid", "prenom": "Test", "nom": "Premier", "gclid": "Later_1"}
+    for index in range(2):
+        application._crm_create_contact_from_information_request(data, fields, str(index), "devis", "/devis")
+    contact, = data["crm_contacts"]
+    assert contact["origine"] == "Secrétariat" and contact["gclid"] == "Later_1"
+    assert [entry["origin"] for entry in contact["source_history"]] == ["Secrétariat", "Google Ads"]
+
+
+def test_crm_contact_page_displays_google_ads_gclid(crm_origin_script):
     crm_js = open(application.app.root_path + "/static/crm.js", encoding="utf-8").read()
 
     assert "'Google Ads','Google','Site internet'" in crm_js
@@ -2478,7 +2580,7 @@ def test_crm_contact_page_displays_google_ads_gclid():
     assert crm_js.count('${contactTrackingClickFields(c)}') == 1
     assert 'aria-label="Copier le GCLID"' in crm_js
     assert 'Aucun GCLID enregistré' in crm_js
-    helpers = crm_js[crm_js.index("function contactGoogleClickValue"):crm_js.index("function contactHeaderEditor")]
+    helpers = crm_origin_script + crm_js[crm_js.index("function contactTrackingClickFields"):crm_js.index("function contactHeaderEditor")]
     escape = crm_js[crm_js.index("const escapeHtml="):crm_js.index("const esc=")]
     script = escape + helpers + r"""
 const assert = require('node:assert/strict');

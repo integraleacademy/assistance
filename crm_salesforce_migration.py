@@ -21,6 +21,7 @@ from typing import Any, Iterable
 import pytz
 
 import crm_salesforce_import as legacy
+from crm_attribution import qualify_google_origin
 from crm_salesforce_csv_compat import parse_salesforce_csv as parse_compatible_csv
 
 IMPORT_MODE_COMPLETE = "complete"
@@ -198,6 +199,7 @@ def _map_row(row: dict[str, Any]) -> dict[str, Any]:
         "salesforce_owner_id": _row_value(row, "OwnerId", "ID du propriétaire"),
         "salesforce_company": _row_value(row, "Company", "Société"),
     })
+    mapped["origine"] = qualify_google_origin(mapped["origine"], mapped)
     mapped.setdefault("received_at", mapped.get("created_at"))
     return mapped
 
@@ -215,6 +217,7 @@ def _merge_source_rows(target: dict[str, Any], source: dict[str, Any]) -> None:
     for key, value in source.items():
         if target.get(key) in (None, "", [], {}) and value not in (None, "", [], {}):
             target[key] = value
+    target["origine"] = qualify_google_origin(target.get("origine"), target)
     source_comments, target_comments = _text(source.get("commentaires")), _text(target.get("commentaires"))
     if source_comments and source_comments not in target_comments:
         target["commentaires"] = f"{target_comments}\n\n{source_comments}" if target_comments else source_comments
@@ -377,7 +380,7 @@ def _match(row, by_sf, by_email, by_phone, *, deduplicate: bool):
 
 def _merge(target: dict[str, Any], incoming: dict[str, Any], *, authoritative: bool) -> bool:
     changed = False
-    protected = {"id", "activities", "relances", "created_at", "received_at", "commentaires", "salesforce_ids"}
+    protected = {"id", "activities", "relances", "created_at", "received_at", "commentaires", "salesforce_ids", "origine"}
     for key, value in incoming.items():
         if key in protected or value in (None, "", [], {}):
             continue
@@ -385,6 +388,8 @@ def _merge(target: dict[str, Any], incoming: dict[str, Any], *, authoritative: b
             if target.get(key) != value:
                 target[key] = value
                 changed = True
+    if legacy.merge_origin(target, incoming, authoritative=authoritative):
+        changed = True
     incoming_created, target_created = _parse_datetime(incoming.get("created_at")), _parse_datetime(target.get("created_at"))
     if incoming_created and (not target_created or incoming_created < target_created):
         target["created_at"] = incoming_created.isoformat()
