@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ subject }}</title>
+  <style>
+    @media (max-width: 600px) {
+      .outer { padding: 14px 8px !important; }
+      .panel { padding: 26px 22px !important; }
+      .caller { font-size: 30px !important; line-height: 36px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;background:#f0f3f5;color:#182b3c;font-family:Arial,Helvetica,sans-serif">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">{{ invitation }}{% if due %} Échéance le {{ due }}.{% endif %}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f0f3f5"><tr><td class="outer" align="center" style="padding:32px 12px">
+    <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #dce3e8;border-radius:20px;overflow:hidden">
+      <tr><td class="panel" bgcolor="#172c3c" style="padding:32px 36px;color:#ffffff;border-radius:19px 19px 0 0">
+        {% include 'emails/_academy_wordmark.html' %}
+        <p style="margin:31px 0 7px;font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1.5px;color:#f2c46b;text-transform:uppercase">Demande de rappel</p>
+        <h1 class="caller" style="margin:0;font:normal 37px/44px Georgia,'Times New Roman',serif;color:#ffffff;overflow-wrap:anywhere">{{ name }}</h1>
+        <p style="margin:12px 0 0;font-size:15px;line-height:23px;color:#dce7ed">{{ invitation }}</p>
+      </td></tr>
+      <tr><td class="panel" style="padding:28px 36px 32px">
+        {% if phone or email %}
+        <p style="margin:0 0 7px;font-size:13px;font-weight:bold;color:#496071">Coordonnées de rappel</p>
+        {% if phone %}<p style="margin:0 0 5px;font-size:23px;line-height:30px;font-weight:bold">{% if tel_href %}<a href="{{ tel_href }}" style="color:#104c55;text-decoration:underline">{{ phone }}</a>{% else %}{{ phone }}{% endif %}</p>{% endif %}
+        {% if email %}<p style="margin:0;font-size:15px;line-height:23px;overflow-wrap:anywhere">{% if email_href %}<a href="{{ email_href }}" style="color:#325668">{{ email }}</a>{% else %}{{ email }}{% endif %}</p>{% endif %}
+        {% endif %}
+        {% if notes %}
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr><td bgcolor="#f4f7f7" style="padding:16px 18px;border-left:3px solid #b98b39;border-radius:4px">
+          <p style="margin:0 0 6px;font-size:13px;font-weight:bold;color:#496071">Message de l’appelant</p>
+          <p style="margin:0;font-size:16px;line-height:24px;color:#182b3c;overflow-wrap:anywhere">{% for line in notes.splitlines() %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+        </td></tr></table>
+        {% endif %}
+        {% if course %}<p style="margin:18px 0 0;font-size:15px;line-height:23px"><strong>Formation</strong><br>{{ course }}</p>{% endif %}
+        {% if due %}<p style="margin:16px 0 0;font-size:15px;line-height:23px;color:#74470d"><strong>À rappeler avant le {{ due }}</strong></p>{% endif %}
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:24px"><tr><td bgcolor="#15565b" style="border-radius:8px;mso-padding-alt:14px 20px">
+          <a href="{{ url }}" style="display:inline-block;padding:14px 20px;color:#ffffff;text-decoration:none;font-size:15px;line-height:20px;font-weight:bold">Ouvrir la demande dans le CRM</a>
+        </td></tr></table>
+      </td></tr>
+      {% if received %}<tr><td style="padding:16px 36px;border-top:1px solid #e1e6e9;color:#526675;font-size:13px;line-height:19px">Demande reçue le {{ received }}</td></tr>{% endif %}
+    </table>
+  </td></tr></table>
+</body>
+</html>

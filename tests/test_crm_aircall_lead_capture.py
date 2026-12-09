@@ -256,6 +256,9 @@ def test_sms_action_is_idempotent_and_creates_visible_pending_callback(legacy):
     assert "token" not in record
     callback = legacy._store["secretariat_demandes"][0]
     assert acknowledgements == [callback["id"]]
+    assert set(callback["callback_team_email"]["deliveries"]) == {
+        "aurelie@integraleacademy.com", "cassandre@integraleacademy.com", "clement@integraleacademy.com",
+    }
     assert callback["type"] == "autre"
     assert callback["callback_status"] == "pending"
     assert "Coordonnées attendues" in callback["notes"]

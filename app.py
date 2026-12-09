@@ -30,6 +30,7 @@ from secretariat_booking import confirmed_receipt
 import training_information_sms
 import sys
 import crm_callback_email
+import crm_callback_notifications
 from crm_team_contacts import TEAM_CONTACTS
 from crm_read_cache import LastProjection, UpdateSnapshots
 from crm_storage_snapshot import storage_snapshot
@@ -1477,6 +1478,7 @@ def _preserve_newer_callback_lifecycle(data, persisted):
             outgoing["missing_information"] = copy.deepcopy(saved_report)
         if not secretariat_calls.is_callback_request(current):
             continue
+        crm_callback_notifications.preserve(outgoing, current)
         email_preserved = crm_callback_email.preserve(outgoing, current)
         if current.get("waiting_read"):
             outgoing["waiting_read"] = True
@@ -4842,6 +4844,7 @@ def _secretariat_receipt(entry):
 
 
 def _secretariat_record_callback(data, entry, now):
+    crm_callback_notifications.enqueue(entry)
     entry.update(callback_status="pending", callback_status_updated_at=now.isoformat(),
                  callback_processed_at="", callback_processed_by="", statut="À traiter")
     _, contact = _crm_prepare_callback_request(data, entry)
@@ -5001,7 +5004,7 @@ def api_secretariat_demandes():
             return _secretariat_receipt(entry), 201
         return jsonify({
             "ok": True,
-            "demande": entry,
+            "demande": {key: value for key, value in entry.items() if key != crm_callback_notifications.FIELD},
             "crm_contact_id": entry.get("crm_contact_id") or None,
             "messages": {},
         }), 201
@@ -5046,6 +5049,7 @@ def api_secretariat_demandes():
     crm_payload.update({"centre": centre_code, "dates": session_label})
     crm_contact = _crm_create_contact_from_secretariat(data_store, entry, crm_payload, refresh_registration=True)
     if entry.get("callback_requested"):
+        crm_callback_notifications.enqueue(entry)
         _crm_prepare_callback_request(data_store, entry)
     if crm_contact:
         _secretariat_apply_whatsapp_preference(crm_contact, entry)
@@ -5068,7 +5072,7 @@ def api_secretariat_demandes():
         return _secretariat_receipt(entry), 201
     return jsonify({
         "ok": True,
-        "demande": entry,
+        "demande": {key: value for key, value in entry.items() if key != crm_callback_notifications.FIELD},
         "crm_contact_id": crm_contact.get("id") if creates_new_lead and crm_contact else None,
         "messages": message_results,
     }), 201
@@ -9865,7 +9869,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261207-bandeau-tarif-2027"
+CRM_ASSET_VERSION = "20261209-rappels-equipe"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -21753,6 +21757,7 @@ def _crm_callback_requests_payload(data):
             "telephone": str(entry.get("telephone") or ""),
             "email": str(entry.get("email") or ""),
             "email_delivery": crm_callback_email.summary(entry, contact),
+            "team_notification": crm_callback_notifications.summary(entry),
             "notes": str(entry.get("notes") or ""),
             "recipient": str(entry.get("callback_recipient") or ""),
             "due_at": str(entry.get("callback_due_at") or ""),
@@ -21909,6 +21914,27 @@ def crm_callback_requests():
         "callback_requests": _crm_callback_requests_payload(data),
         "callback_pending_count": _crm_callback_pending_count(data),
     })
+
+
+@app.post("/api/crm/callback-requests/<request_id>/team-notification")
+@login_required
+def crm_notify_callback_team(request_id):
+    if _secretariat_role() != "internal":
+        return jsonify(error="Accès réservé à l’équipe interne."), 403
+    crm_external_access._require_csrf()
+    with _CRM_RECONCILIATION_LOCK, _DATA_WRITE_LOCK:
+        data = load_data()
+        entry = crm_callback_notifications.find_request(data, request_id)
+        if entry is None:
+            return jsonify(error="Demande de rappel introuvable."), 404
+        if _crm_callback_request_status(entry) == CRM_CALLBACK_PROCESSED:
+            return jsonify(error="Cette demande a déjà été traitée."), 409
+        if crm_callback_notifications.enqueue(entry) or crm_callback_notifications.retry_failed(entry):
+            save_data(data)
+        notification = crm_callback_notifications.summary(entry)
+        if notification['status'] == 'unassigned_address':
+            return jsonify(error="Aucune adresse de notification configurée pour ce destinataire."), 422
+        return jsonify(team_notification=notification)
 
 
 @app.post("/api/crm/callback-requests/<request_id>/convert")

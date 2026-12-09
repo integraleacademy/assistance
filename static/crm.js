@@ -681,6 +681,21 @@ function callbackRequestStatus(row){
  const detail=lastOutcome?[lastOutcome.when,lastOutcome.by]:closed?[row.processed_at&&fmt(row.processed_at),row.processed_by]:claimed?[row.claimed_at&&fmt(row.claimed_at),row.claimed_by]:[];
  return '<div class="callback-request-status '+(closed?'processed':'pending')+'"><b>'+label+'</b><small>'+esc(detail.filter(Boolean).join(' · '))+'</small></div>';
 }
+function callbackTeamNotification(row){
+ const info=row.team_notification;
+ if(!info)return '';
+ if(info.status==='available'&&row.status!=='processed')return '<button type="button" class="btn callback-team-notify">Notifier l’équipe par mail</button>';
+ const progress=info.total>1?` (${info.sent}/${info.total})`:'';
+ if(info.status==='sent')return `<small>Notification interne envoyée${progress}</small>`;
+ if(info.status==='pending')return `<small>Notification interne en cours${progress}</small>`;
+ if(info.status==='failed'||info.status==='unknown'){
+  const label=info.status==='unknown'?'Réception à vérifier':'Échec de la notification';
+  const retry=info.retryable&&row.status!=='processed'?'<button type="button" class="btn callback-team-notify">Réessayer les envois échoués</button>':'';
+  return `<small>${label}${progress}</small>`+retry;
+ }
+ if(info.status==='unassigned_address'&&row.status!=='processed')return '<small>Aucune adresse de notification configurée</small>';
+ return '';
+}
 function callbackRequestActions(row){
  const button=(status,label,outcome='')=>'<button type="button" class="btn callback-request-action" data-callback-status="'+status+'" data-callback-outcome="'+outcome+'">'+label+'</button>';
  const reply='<button type="button" class="btn blue callback-reply-open">Générer une réponse</button><button type="button" class="btn callback-history-open">Historique des mails ('+(Number(row.email_delivery?.sent_count)||0)+')</button>';
@@ -825,7 +840,7 @@ function callbackRequestsTable(rows){
  }
  return `<section class="card table-card callback-request-card"><div class="table-wrap" tabindex="0" aria-label="Liste des demandes de rappel"><table class="callback-request-table"><colgroup><col class="callback-request-col-caller"><col class="callback-request-col-contact"><col class="callback-request-col-note"><col class="callback-request-col-appointment"><col class="callback-request-col-crm"><col class="callback-request-col-received"><col class="callback-request-col-status"><col class="callback-request-col-action"></colgroup><thead><tr><th>Appelant</th><th>Coordonnées</th><th>Demande</th><th>Rendez-vous</th><th>Fiche CRM</th><th>Reçue le</th><th>Statut</th><th>Action</th></tr></thead><tbody>${rows.map(row=>{
   const processed=row.status==='processed',contactMarkup=row.crm_contact_id?`<div class="callback-request-link"><span class="callback-request-linked">Fiche existante</span><b>${esc(row.crm_contact_name||row.display_name)}</b>${row.crm_contact_status?`<small>${esc(row.crm_contact_status)}</small>`:''}<a class="btn" href="/crm/contacts?fiche=${encodeURIComponent(row.crm_contact_id)}">Ouvrir la fiche</a></div>`:row.prospect_callback?'<div class="callback-request-link"><span class="callback-request-unlinked">Rapprochement à vérifier</span></div>':'<div class="callback-request-link"><span class="callback-request-unlinked">Aucune piste existante</span><small>Créez une fiche en conservant cette demande.</small><button class="btn blue callback-request-convert" type="button">Convertir en fiche</button></div>',phone=row.telephone?`<a href="tel:${encodeURIComponent(row.telephone)}">${esc(formatContactPhone(row.telephone))}</a>`:'<span>—</span>',email=row.email?`<a href="mailto:${encodeURIComponent(row.email)}">${esc(row.email)}</a>`:'',statusMarkup=callbackRequestStatus(row);
-  return`<tr id="rappel-${esc(row.id)}" class="callback-request-row ${processed?'is-processed':'is-pending'}" data-callback-request="${esc(row.id)}"><td><div class="person"><span class="avatar">${esc(callbackRequestInitials(row))}</span><div><b>${esc(row.display_name)}</b><small>Demande de rappel</small></div></div></td><td><div class="callback-request-contact">${phone}${email}</div></td><td>${callbackRequestBrief(row)}</td><td>${callbackRequestAppointment(row)}</td><td>${contactMarkup}</td><td><time>${callbackRequestReceivedAt(row)}</time></td><td>${statusMarkup}</td><td>${callbackRequestActions(row)}</td></tr>${callbackRequestCommentRow(row)}`;
+  return`<tr id="rappel-${esc(row.id)}" class="callback-request-row ${processed?'is-processed':'is-pending'}" data-callback-request="${esc(row.id)}"><td><div class="person"><span class="avatar">${esc(callbackRequestInitials(row))}</span><div><b>${esc(row.display_name)}</b><small>Demande de rappel</small></div></div></td><td><div class="callback-request-contact">${phone}${email}</div></td><td>${callbackRequestBrief(row)}</td><td>${callbackRequestAppointment(row)}</td><td>${contactMarkup}</td><td><time>${callbackRequestReceivedAt(row)}</time></td><td>${statusMarkup}${callbackTeamNotification(row)}</td><td>${callbackRequestActions(row)}</td></tr>${callbackRequestCommentRow(row)}`;
  }).join('')}</tbody></table></div></section>`;
 }
 function drawCallbackRequests(){
@@ -844,6 +859,19 @@ function drawCallbackRequests(){
  results.querySelectorAll('.callback-reply-open').forEach(button=>button.onclick=()=>{
   const row=callbackRequests.find(item=>String(item.id)===String(button.closest('[data-callback-request]')?.dataset.callbackRequest));
   if(row)callbackReplyModal(row);
+ });
+ results.querySelectorAll('.callback-team-notify').forEach(button=>button.onclick=async()=>{
+  const row=callbackRequests.find(item=>item.id===button.closest('[data-callback-request]')?.dataset.callbackRequest);
+  if(!row)return;
+  button.disabled=true;
+  try{
+   const session=await api('/api/secretariat/session');
+   const result=await api(`/api/crm/callback-requests/${encodeURIComponent(row.id)}/team-notification`,{
+    method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},body:'{}'
+   });
+   row.team_notification=result.team_notification;
+   drawCallbackRequests();
+  }catch(error){button.disabled=false;toast(error.message,true)}
  });
  results.querySelectorAll('.callback-history-open').forEach(button=>button.onclick=()=>{
   const row=callbackRequests.find(item=>String(item.id)===String(button.closest('[data-callback-request]')?.dataset.callbackRequest));

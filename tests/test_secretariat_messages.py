@@ -81,6 +81,8 @@ def test_waiting_alert_is_scoped_idempotent_and_tracks_the_original_slot(desk):
     assert operator.get(AGENDA, query_string={"date": day}).json["appointments"][0]["waiting"]["state"] == "sent"
     queue = owner.get(QUEUE).json["callback_requests"]
     assert len(queue) == 1 and queue[0]["rdv_time"] == "15:00" and queue[0]["crm_contact_id"] == "d1"
+    notifications = app.load_data()["secretariat_demandes"][0]["callback_team_email"]["deliveries"]
+    assert notifications == {"cassandre@integraleacademy.com": {"status": "pending"}}
     assert queue[0]["rdv_date"] == dt.date.fromisoformat(day).strftime("%d/%m/%Y")
     notification = owner.get("/api/crm/notifications").json[0]
     assert notification["callback_request_id"] == queue[0]["id"] and "15:00" in notification["text"]

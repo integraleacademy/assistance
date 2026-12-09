@@ -43,6 +43,8 @@ def post_request(worker, req, environ, resp):
 
 
 def post_worker_init(worker):
+    import app as legacy
+    from crm_callback_notifications import start_worker as start_callback_notifications
     from app import run_hebergement_reminders, _start_calendly_link_review, _start_wedof_background_sync
     from crm_memory_monitor import start_memory_monitor
 
@@ -51,6 +53,7 @@ def post_worker_init(worker):
     _start_wedof_background_sync()
     _start_calendly_link_review()
     start_memory_monitor(worker.log)
+    start_callback_notifications(legacy)
     threading.Thread(
         target=run_hebergement_reminders, name="hebergement-rappels", daemon=True,
     ).start()

@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+import crm_callback_notifications
+
 
 AIRCALL_TRAINING_INFORMATION_PATH = "/api/integrations/aircall/formations/information"
 AIRCALL_LEAD_SMS_PATH = "/api/integrations/aircall/lead-capture/sms"
@@ -727,6 +729,7 @@ def register_aircall_lead_capture(legacy_app: Any) -> None:
                 }
                 data.setdefault(AIRCALL_REQUESTS_KEY, []).insert(0, record)
                 callback = _callback_entry(record, str(phone_raw or "").strip(), label)
+                crm_callback_notifications.enqueue(callback)
                 data.setdefault("secretariat_demandes", []).append(callback)
                 prepare_callback = getattr(legacy_app, "_crm_prepare_callback_request", None)
                 if callable(prepare_callback):
