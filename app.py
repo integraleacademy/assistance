@@ -2004,12 +2004,11 @@ def _crm_send_email_html(to_emails, subject, plain_text, html_body,
 # -------------------------------------------------------------------
 TRAINING_BOOKING_SMS = (
     "Bonjour {{ prenom }}, c'est Cassandre d'Intégrale Academy. "
-    "J'ai bien eu votre demande concernant la formation {{ formation_sms }}. "
+    "J'ai bien eu votre demande concernant la formation {{ formation }}. "
     "On prend 15 minutes pour en parler de vive voix ? "
     "Choisissez un créneau de 15 min juste ici : {{ lien_rdv_calendly }}\n\n"
     "Je vous appelle à l'heure choisie. Bonne journée !"
 )
-TRAINING_BOOKING_SMS_REVISION = 2
 
 
 def _formation_sms_context(formation_code: str) -> dict:
@@ -9866,7 +9865,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261209-sms-rdv"
+CRM_ASSET_VERSION = "20261207-bandeau-tarif-2027"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -15107,12 +15106,12 @@ def _crm_remember_template_version(item):
 
 
 def _crm_register_training_booking_sms_once():
-    """Publish each approved revision once, keeping the model's history and later edits."""
+    """Publish the agreed text in SMS RDV once, keeping its history and later edits."""
     with _CRM_RECONCILIATION_LOCK:
-        if _load_data_snapshot().get("crm_training_booking_sms_revision", 0) >= TRAINING_BOOKING_SMS_REVISION:
+        if _load_data_snapshot().get("crm_training_booking_sms_template_id"):
             return
         data = load_data()
-        template = _training_booking_sms_template(data) or _crm_named_template(data, "sms", "SMS RDV")
+        template = _crm_named_template(data, "sms", "SMS RDV")
         if template is None:
             template = {"id": str(uuid.uuid4()), "type": "sms", "nom": "SMS RDV",
                         "sujet": "", "categorie": "Général", "usage_count": 0,
@@ -15122,9 +15121,7 @@ def _crm_register_training_booking_sms_once():
             _crm_remember_template_version(template)
         template.update(contenu=TRAINING_BOOKING_SMS, updated_at=_crm_now())
         data["crm_training_booking_sms_template_id"] = template["id"]
-        data["crm_training_booking_sms_revision"] = TRAINING_BOOKING_SMS_REVISION
         save_data(data)
-        print(f"CRM SMS RDV : révision {TRAINING_BOOKING_SMS_REVISION} enregistrée.", flush=True)
 
 
 CRM_RELANCE_EMAILS = {
@@ -22309,11 +22306,13 @@ def _crm_resolve_message_variables(content, contact, html=False, data_store=None
         invitation = _meta_booking_content(contact, html=html, booking_url=booking_url) if allowed else ""
         resolved = re.sub(r"\{\{\s*invitation_rdv\s*\}\}", lambda _: invitation, resolved)
     formation = _crm_formation_label(contact)
+    if booking_url and not html:
+        # Typographic punctuation in a course label can switch the whole SMS to Unicode.
+        formation = formation.replace("’", "'").replace("–", "-")
     variables = {
         "prenom": contact.get("prenom"), "nom": contact.get("nom"),
         "email": contact.get("mail"), "mail": contact.get("mail"),
         "telephone": contact.get("telephone"), "formation": formation,
-        "formation_sms": formation.replace("’", "'").replace("–", "-"),
         "lieu": contact.get("lieu"), "statut": contact.get("statut"),
         "dates_formation": contact.get("dates_formation"),
         "lien_rdv_calendly": booking_url or _crm_calendly_url(contact),

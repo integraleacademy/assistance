@@ -636,9 +636,9 @@ def test_automatic_messages_use_the_visible_models_and_course_booking(
 
 
 @pytest.mark.parametrize("form_id,route,course,label,slug", [
-    ("1124725393644713", "VAE", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)", "dirigeant"),
-    ("2007914916834027", "Formation initiale", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP – initial)", "dirigeant"),
-    ("1124725393644713", "Je ne sais pas encore", "DESP", "Dirigeant d’entreprise de sécurité privée (DESP)", "dirigeant"),
+    ("1124725393644713", "VAE", "DESP", "Dirigeant d'entreprise de sécurité privée (DESP - VAE)", "dirigeant"),
+    ("2007914916834027", "Formation initiale", "DESP", "Dirigeant d'entreprise de sécurité privée (DESP - initial)", "dirigeant"),
+    ("1124725393644713", "Je ne sais pas encore", "DESP", "Dirigeant d'entreprise de sécurité privée (DESP)", "dirigeant"),
     ("1665286434987197", "", "APS", "Agent de prévention et de sécurité (APS)", "aps"),
     ("1031503583183780", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),
     ("formulaire-inconnu", "", "A3P", "Agent de protection physique des personnes (A3P)", "apr"),

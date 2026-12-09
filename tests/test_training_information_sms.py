@@ -281,22 +281,16 @@ def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(
     send.assert_not_called()
 
 
-@pytest.mark.parametrize("already_registered", [False, True])
-def test_shared_model_migration_preserves_history_and_respects_later_edits(intake, already_registered):
+def test_shared_model_migration_preserves_history_and_respects_later_edits(intake):
     client, send = intake
     data = app.load_data()
     data["crm_sms_templates"] = [{"id": "existing-rdv", "nom": "SMS RDV", "type": "sms",
                                  "contenu": "Version précédente", "usage_count": 12}]
-    if already_registered:
-        data["crm_training_booking_sms_template_id"] = "existing-rdv"
-        data["crm_sms_templates"][0]["nom"] = "Rendez-vous Cassandre"
     app.save_data(data)
     app._crm_register_training_booking_sms_once()
     data = app.load_data()
     model, = data["crm_sms_templates"]
     assert model["id"] == data["crm_training_booking_sms_template_id"] == "existing-rdv"
-    assert data["crm_training_booking_sms_revision"] == app.TRAINING_BOOKING_SMS_REVISION
-    assert model["nom"] == ("Rendez-vous Cassandre" if already_registered else "SMS RDV")
     assert model["contenu"] == app.TRAINING_BOOKING_SMS and model["usage_count"] == 12
     assert [v["contenu"] for v in model["versions"]] == ["Version précédente"]
     with client.session_transaction() as session:
@@ -311,3 +305,23 @@ def test_shared_model_migration_preserves_history_and_respects_later_edits(intak
     fields = {"formation": "APS", "prenom": "Julie", "telephone": "0600000000"}
     assert app.envoyer_sms_demande_infos_formation({}, fields)
     assert send.call_args.args[1].startswith("Bonjour Julie, voici mon agenda https://")
+
+
+def test_saved_booking_invitation_preserves_name_and_uses_sms_course_punctuation(intake):
+    _, send = intake
+    data = app.load_data()
+    model = {"id": "rdv", "nom": "SMS RDV", "type": "sms",
+             "contenu": "Bonjour {{ prenom }}, {{ formation }} : {{ lien_rdv_calendly }}"}
+    data["crm_sms_templates"] = [model]
+    data["crm_training_booking_sms_template_id"] = model["id"]
+    app.save_data(data)
+
+    app._crm_register_training_booking_sms_once()
+    saved = app._load_data_snapshot()
+    assert app._training_booking_sms_template(saved) == model
+    recipient = {"prenom": "François", "formation": "DESP_VAE"}
+    _, body = app._training_booking_sms_message(recipient, saved)
+    assert "Bonjour François, Dirigeant d'entreprise de sécurité privée (DESP - VAE)" in body
+    assert app._sms_requires_unicode(body)
+    assert "d’entreprise" in app._crm_resolve_message_variables("{{ formation }}", recipient, data_store=saved)
+    send.assert_not_called()
