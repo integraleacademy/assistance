@@ -462,8 +462,13 @@
   <div class="wrap form-card">
     <div class="project-intro">
     <h1>{% if secretariat %}Assistant de prise d'appel{% else %}<span class="title-sparkle">✨</span> Parlez-nous de votre <span class="title-accent">projet de formation</span>{% endif %}</h1>
+    {% if request.args.get("devis") == "nouveau" and not secretariat %}
+    <p class="intro">Le lien reçu ne contient pas la référence de votre devis.</p>
+    <p class="purpose-note">Complétez ce formulaire pour recevoir votre devis par e-mail ou appelez-nous au <a href="tel:+33422470768">04 22 47 07 68</a>.</p>
+    {% else %}
     <p class="intro">{% if secretariat %}Suivez les écrans dans l'ordre avec l'appelant.{% else %}Prenons 2 minutes pour faire connaissance 🤝{% endif %}</p>
     <p class="purpose-note">Toutes ces informations vont nous permettre d'assurer un meilleur traitement et un meilleur suivi de votre demande.</p>
+    {% endif %}
     </div>
     <div class="form-wrapper">
     <div class="form-progress" id="formProgress">

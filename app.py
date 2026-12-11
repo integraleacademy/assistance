@@ -5413,6 +5413,59 @@ def _training_form_without_ad_measurement(fields):
         fields.pop(key, None)
 
 
+def _new_training_quote(form_data, *, prospect_chaud=False):
+    """Build the same quote for a public request and a CRM training e-mail."""
+    devis_payload = {
+        "nom": form_data.get("nom", "").strip(),
+        "prenom": form_data.get("prenom", "").strip(),
+        "telephone": form_data.get("telephone", "").strip(),
+        "mail": form_data.get("mail", "").strip(),
+        "formation": form_data.get("formation", ""),
+        "dates": form_data.get("dates", ""),
+        "centre": form_data.get("centre", ""),
+        "date_examen": form_data.get("date_examen", ""),
+        "ssiap_secourisme_valide": form_data.get("ssiap_secourisme_valide", ""),
+        "ssiap_formule": form_data.get("ssiap_formule", ""),
+        "ssiap_session_id": form_data.get("ssiap_session_id", ""),
+        "cpf_montant": form_data.get("cpf_montant", "0"),
+        "france_travail": form_data.get("france_travail", "NON"),
+        "identite_numerique": form_data.get("identite_numerique", "NON"),
+    }
+    return {
+        "id": str(uuid.uuid4()),
+        "token_plan": uuid.uuid4().hex,
+        "quoted_fee_euros": get_formation_tarif(devis_payload["formation"], devis_payload),
+        "nom": devis_payload["nom"],
+        "prenom": devis_payload["prenom"],
+        "telephone": devis_payload["telephone"],
+        "mail": devis_payload["mail"],
+        "motif": "Demande de devis détaillé",
+        "details": json.dumps(devis_payload, ensure_ascii=False),
+        "date": datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M"),
+        "statut": "Non traité",
+        "attribution": "",
+        "commentaire": "",
+        "commentaire_admin": "",
+        "mail_confirme": "",
+        "mail_erreur": "",
+        "mail_contenu": "",
+        "mail_html": "",
+        "pieces_jointes": [],
+        "reponses": [],
+        "is_doublon": False,
+        "rappel_date": "",
+        "plage": "",
+        "statut_devis": "A envoyer",
+        "notation_interne": "CHAUD" if prospect_chaud else "",
+        "echeancier_manuel": [],
+        "pdf_path": ""
+    }
+
+
+def _public_quote_url(quote):
+    return url_for("plan_public", token=quote["token_plan"], _external=True, _scheme="https")
+
+
 @app.route("/demande-informations-formations", methods=["GET", "POST"])
 def demande_informations_formations():
     data_store = load_data()
@@ -5574,55 +5627,11 @@ def demande_informations_formations():
         formation_label = PLAN_FORMATIONS.get(form_data.get("formation"), form_data.get("formation", "Formation"))
         prenom = form_data.get("prenom", "")
 
-        devis_id = str(uuid.uuid4())
-        token_plan = uuid.uuid4().hex
-        devis_payload = {
-            "nom": form_data.get("nom", "").strip(),
-            "prenom": form_data.get("prenom", "").strip(),
-            "telephone": form_data.get("telephone", "").strip(),
-            "mail": form_data.get("mail", "").strip(),
-            "formation": form_data.get("formation", ""),
-            "dates": form_data.get("dates", ""),
-            "centre": form_data.get("centre", ""),
-            "date_examen": form_data.get("date_examen", ""),
-            "ssiap_secourisme_valide": form_data.get("ssiap_secourisme_valide", ""),
-            "ssiap_formule": form_data.get("ssiap_formule", ""),
-            "ssiap_session_id": form_data.get("ssiap_session_id", ""),
-            "cpf_montant": form_data.get("cpf_montant", "0"),
-            "france_travail": form_data.get("france_travail", "NON"),
-            "identite_numerique": form_data.get("identite_numerique", "NON"),
-        }
-        data_store.setdefault("demandes", []).append({
-            "id": devis_id,
-            "token_plan": token_plan,
-            "source_demande_infos_id": demande_id,
-            "quoted_fee_euros": get_formation_tarif(devis_payload["formation"], devis_payload),
-            "nom": devis_payload["nom"],
-            "prenom": devis_payload["prenom"],
-            "telephone": devis_payload["telephone"],
-            "mail": devis_payload["mail"],
-            "motif": "Demande de devis détaillé",
-            "details": json.dumps(devis_payload, ensure_ascii=False),
-            "date": datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M"),
-            "statut": "Non traité",
-            "attribution": "",
-            "commentaire": "",
-            "commentaire_admin": "",
-            "mail_confirme": "",
-            "mail_erreur": "",
-            "mail_contenu": "",
-            "mail_html": "",
-            "pieces_jointes": [],
-            "reponses": [],
-            "is_doublon": False,
-            "rappel_date": "",
-            "plage": "",
-            "statut_devis": "A envoyer",
-            "notation_interne": "CHAUD" if prospect_chaud else "",
-            "echeancier_manuel": [],
-            "pdf_path": ""
-        })
-        devis_url = url_for("plan_public", token=token_plan, _external=True)
+        quote = _new_training_quote(form_data, prospect_chaud=prospect_chaud)
+        quote["source_demande_infos_id"] = demande_id
+        data_store.setdefault("demandes", []).append(quote)
+        devis_id = quote["id"]
+        devis_url = _public_quote_url(quote)
         crm_contact = _crm_create_contact_from_information_request(
             data_store, form_data, demande_id, devis_id, devis_url
         )
@@ -9649,6 +9658,28 @@ def plan_public(token):
     if not devis:
         return "Lien invalide ou expiré", 404
 
+    return _render_public_quote(devis)
+
+
+@app.get("/devis/exemple/<formation>/<centre>")
+def training_quote_example(formation, centre):
+    """The model library has no recipient. Never look up or save a real quote."""
+    if formation not in PLAN_TARIFS or centre not in FORMATION_CENTRES:
+        abort(404)
+    return _render_public_quote({
+        "prenom": "Camille", "nom": "Exemple", "mail": "",
+        "details": json.dumps({"formation": formation, "centre": centre, "dates": "À préciser"}),
+    }, example=True), 200, {"X-Robots-Tag": "noindex"}
+
+
+@app.get("/crm/{{ lien_devis }}")
+@app.get("/crm/{{lien_devis}}")
+def unresolved_training_quote():
+    # A legacy relative link contains no identifier, even for a logged-in visitor.
+    return redirect(url_for("demande_informations_formations", devis="nouveau"))
+
+
+def _render_public_quote(devis, *, example=False):
     try:
         infos = json.loads(devis.get("details", "{}"))
     except:
@@ -9666,6 +9697,8 @@ def plan_public(token):
         sequence=1,
         formation_details=infos, quoted_fee=tarif,
     )
+    if example:
+        devis_ctx["devis_num"] = "EXEMPLE"
 
     if formation == "SSIAP2":
         return render_template("ssiap2_quote_request.html", dates=infos.get("dates", ""))
@@ -9733,6 +9766,7 @@ def plan_public(token):
         reste_sans_ft=reste_sans_ft,
         echeances=echeances,
         readonly=True,
+        example=example,
         **devis_ctx
     )
 
@@ -9869,7 +9903,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261209-rappels-equipe"
+CRM_ASSET_VERSION = "20261211-devis-modeles"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -21330,6 +21364,19 @@ def _crm_model_prices(dates="", contact=None):
     return values
 
 
+_CRM_QUOTE_MODELS = {
+    "automatic-desp-vae": ("DESP_VAE", "cote_azur"),
+    "automatic-a3p": ("A3P", "cote_azur"),
+    "automatic-aps": ("APS", "cote_azur"),
+    "automatic-ssiap1": ("SSIAP", "cote_azur"),
+    "automatic-ssiap3": ("SSIAP3", "cote_azur"),
+    "automatic-vtc": ("VTC", "cote_azur"),
+    "automatic-desp-initial": ("DESP_INIT", "cote_azur"),
+    "automatic-desp-initial-paris": ("DESP_INIT", "paris"),
+}
+_CRM_QUOTE_VARIABLE = re.compile(r"\{\{\s*lien_devis\s*\}\}")
+
+
 def _crm_templates_payload(data):
     """Construit la bibliothèque de modèles depuis un instantané existant."""
     email_free_starter = render_template(
@@ -21403,6 +21450,9 @@ def _crm_templates_payload(data):
             ),
         },
     ]
+    for model in automatic_email:
+        formation, centre = _CRM_QUOTE_MODELS[model["id"]]
+        model["quote_preview_url"] = url_for("training_quote_example", formation=formation, centre=centre)
     meta_a3p_subject, _, meta_a3p_html = _a3p_information_email_content(
         "{{ prenom }}", "", "cote_azur", "", data,
         prominent_phone_booking=True,
@@ -22311,6 +22361,91 @@ def _crm_today_appointment_variables(contact, data_store=None, now=None):
     }
 
 
+def _crm_recipient_quote(data, contact, course, centre, dates):
+    """Only reuse an active quote explicitly attached to this person and course."""
+    email = _crm_normalize_email(contact.get("mail"))
+    if not email:
+        return None
+    for quote in reversed(data.get("demandes", [])):
+        linked = (
+            (contact.get("source_devis_id") and contact["source_devis_id"] == quote.get("id"))
+            or (contact.get("source_demande_id") and contact["source_demande_id"] == quote.get("source_demande_infos_id"))
+            or (contact.get("id") and contact["id"] == quote.get("source_crm_contact_id"))
+        )
+        if not linked or quote.get("motif") != "Demande de devis détaillé" or not quote.get("token_plan"):
+            continue
+        if _crm_normalize_email(quote.get("mail")) != email or not _crm_names_compatible(contact, quote):
+            continue
+        try:
+            details = json.loads(quote.get("details", ""))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(details, dict) or details.get("formation") != course:
+            continue
+        if _normalize_centre_code(details.get("centre")) != centre:
+            continue
+        if dates and dates != str(details.get("dates") or "").strip():
+            continue
+        return quote
+    return None
+
+
+def _crm_prepare_message_quote(data, contact, template_id, *, sending):
+    """Prepare a per-recipient link. The caller saves only after successful delivery."""
+    contact_course = _crm_formation_code(contact)
+    contact_centre = _normalize_centre_code(contact.get("lieu"))
+    course, centre = _CRM_QUOTE_MODELS.get(template_id, (contact_course, contact_centre))
+    if course not in PLAN_TARIFS:
+        return url_for("demande_informations_formations", devis="nouveau", _external=True, _scheme="https"), None
+    same_course = course == contact_course and (not contact.get("lieu") or centre == contact_centre)
+    dates = str(contact.get("dates_formation") or "").strip() if same_course else ""
+    existing = _crm_recipient_quote(data, contact, course, centre, dates)
+    if existing:
+        return _public_quote_url(existing), None
+    if not sending:
+        return url_for("training_quote_example", formation=course, centre=centre), None
+
+    fields = {key: str(contact.get(key) or "") for key in ("nom", "prenom", "mail", "telephone")}
+    fields.update(formation=course, centre=centre, dates=dates)
+    if same_course:
+        form = contact.get("formulaire")
+        if not isinstance(form, dict):
+            form = {}
+        fields.update(
+            cpf_montant=contact.get("cpf_montant") or "0",
+            france_travail=contact.get("financement_ft") or "NON",
+            identite_numerique=contact.get("identite_creation") or "NON",
+            date_examen=form.get("date_examen", "") if dates and dates == form.get("dates") else "",
+            ssiap_secourisme_valide=form.get("ssiap_secourisme_valide", ""),
+            ssiap_formule=form.get("ssiap_formule", ""),
+        )
+        if course == "SSIAP" and not fields["ssiap_formule"] and re.search(r"\bavec SST\b", dates, re.I):
+            fields["ssiap_formule"] = "ssiap-1-sst"
+    quote = _new_training_quote(fields)
+    quote.update(source_crm_contact_id=contact["id"], statut_devis="Envoyé", date_envoi_plan=quote["date"])
+    return _public_quote_url(quote), quote
+
+
+def _crm_email_parts(data, contact, template_id, subject, body, *, sending=False):
+    """Use one URL for both the subject and the body of this individual message."""
+    pending_quote = None
+    if _CRM_QUOTE_VARIABLE.search(body) or _CRM_QUOTE_VARIABLE.search(subject):
+        link, pending_quote = _crm_prepare_message_quote(data, contact, template_id, sending=sending)
+        if template_id in _CRM_QUOTE_MODELS:
+            course, centre = _CRM_QUOTE_MODELS[template_id]
+            if (course != _crm_formation_code(contact)
+                    or (contact.get("lieu") and centre != _normalize_centre_code(contact["lieu"]))):
+                # Do not apply a different project's session rates to this model.
+                contact = {**contact, "dates_formation": "", "formulaire": {}}
+        body = _CRM_QUOTE_VARIABLE.sub(lambda _: html_module.escape(link), body)
+        subject = _CRM_QUOTE_VARIABLE.sub(lambda _: link, subject)
+    return (
+        _crm_resolve_message_variables(subject, contact, data_store=data),
+        _crm_resolve_message_variables(body, contact, html=True, data_store=data),
+        pending_quote,
+    )
+
+
 def _crm_resolve_message_variables(content, contact, html=False, data_store=None, *, meta_booking=None, booking_url=None):
     """Resolve CRM template variables at preview/send time, never when saving."""
     content = str(content or "")
@@ -22551,7 +22686,9 @@ def crm_send_france_travail_funding_file(contact_id):
 @app.route("/api/crm/contacts/<contact_id>/message", methods=["POST"])
 @login_required
 def crm_send_message(contact_id):
-    data = load_data(); contact = _crm_contact(data, contact_id)
+    data = _load_data_snapshot()
+    contact = _crm_contact(data, contact_id)
+    pending_quote = None
     if not contact: return jsonify({"error": "Contact introuvable"}), 404
     payload = _crm_request_payload(); kind = str(payload.get("type") or "").strip().lower()
     template_id = str(payload.get("template_id") or "").strip()
@@ -22572,8 +22709,7 @@ def crm_send_message(contact_id):
             )
         except (ValueError, OverflowError) as exc:
             return _crm_attachment_error_response(exc)
-        body = _crm_resolve_message_variables(body, contact, html=True, data_store=data)
-        subject = _crm_resolve_message_variables(subject, contact, data_store=data)
+        subject, body, pending_quote = _crm_email_parts(data, contact, template_id, subject, body, sending=True)
         branded = _crm_email_html(body, contact, saved=bool(selected_template))
         if manual_attachments:
             with tempfile.TemporaryDirectory(prefix="crm-email-attachment-") as attachment_dir:
@@ -22615,11 +22751,32 @@ def crm_send_message(contact_id):
         if meta_a3p_template else
         ("E-mail envoyé" if kind == "email" else "SMS envoyé")
     )
-    _crm_activity(contact, kind, activity_title, subject if kind == "email" else body, preview)
-    if selected_template:
-        selected_template["usage_count"] = int(selected_template.get("usage_count") or 0) + 1
-        selected_template["last_used_at"] = _crm_now()
-    contact["updated_at"] = _crm_now(); save_data(data)
+    # Do not overwrite another recipient's quote if their send finished during SMTP.
+    # Read the latest writable state only after delivery, outside the network call.
+    with _CRM_RECONCILIATION_LOCK, _DATA_WRITE_LOCK:
+        data = load_data()
+        contact = _crm_contact(data, contact_id)
+        if not contact:
+            return jsonify({"error": "Message envoyé, mais la fiche a été supprimée pendant l’envoi."}), 409
+        if pending_quote:
+            data.setdefault("demandes", []).append(pending_quote)
+            details = json.loads(pending_quote["details"])
+            if (not contact.get("source_devis_id")
+                    and _crm_formation_code(contact) == details["formation"]
+                    and _normalize_centre_code(contact.get("lieu")) == details["centre"]
+                    and _crm_normalize_email(contact.get("mail")) == _crm_normalize_email(pending_quote["mail"])):
+                contact["source_devis_id"] = pending_quote["id"]
+            link = _public_quote_url(pending_quote)
+            _crm_activity(contact, "devis", "Devis détaillé créé", f"Devis n° {pending_quote['id']}",
+                          f'<p><a href="{html_module.escape(link)}" target="_blank">Ouvrir le devis</a></p>')
+        _crm_activity(contact, kind, activity_title, subject if kind == "email" else body, preview)
+        if selected_template:
+            saved = next((t for t in data.get(f"crm_{kind}_templates", []) if t.get("id") == template_id), None)
+            if saved:
+                saved["usage_count"] = int(saved.get("usage_count") or 0) + 1
+                saved["last_used_at"] = _crm_now()
+        contact["updated_at"] = _crm_now()
+        save_data(data)
     return jsonify(contact)
 
 
@@ -22680,11 +22837,9 @@ def crm_message_preview(contact_id):
     kind = str(payload.get("type") or "email").strip().lower()
     raw_body = str(payload.get("contenu") or "")
     if kind == "email":
-        subject = _crm_resolve_message_variables(
-            payload.get("sujet", ""), contact, data_store=data
-        )
-        body = _crm_resolve_message_variables(
-            raw_body, contact, html=True, data_store=data
+        subject, body, _ = _crm_email_parts(
+            data, contact, str(payload.get("template_id") or "").strip(),
+            str(payload.get("sujet") or ""), raw_body,
         )
         return jsonify({
             "type": kind,

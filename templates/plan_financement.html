@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>PF {{ nom|upper }} {{ prenom|upper }}</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  {% if not example %}<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>{% endif %}
 
   <style>
     @page {
@@ -394,6 +394,9 @@
 
 <body>
 
+  {% if example %}
+  <p class="alert" role="note">Exemple de devis sans valeur contractuelle. Le destinataire recevra son propre devis avec les options d’impression et d’enregistrement en PDF.</p>
+  {% else %}
   <div class="actions-bar">
     <button type="button" class="action-btn" onclick="imprimerDevis()">
       🖨️ Imprimer mon devis (A4)
@@ -403,7 +406,8 @@
     </button>
   </div>
 
-  <div id="pdf-export-target">
+  {% endif %}
+  <div id="pdf-export-target"{% if example %} style="margin-top:12px"{% endif %}>
   <!-- ===== HEADER ===== -->
   <div class="header">
     <div class="header-left">
@@ -423,7 +427,7 @@
     {{ email }}
   </div>
   <div>{{ formation_label }}</div>
-  <div>Session / Dates : {{ dates }}</div>
+  <div>Session / Dates : {{ dates or "À préciser" }}</div>
 </div>
 
     <!-- ===== BLOC DEVIS ===== -->
@@ -442,7 +446,7 @@
     <th>Validité</th>
     <td>Jusqu’au {{ devis_valid_until }}</td>
     <th>Projet</th>
-    <td>{{ formation_label }} du {{ date_debut }} au {{ date_fin }}</td>
+    <td>{{ formation_label }}{% if date_debut and date_fin and "—" not in (date_debut, date_fin) %} du {{ date_debut }} au {{ date_fin }}{% endif %}</td>
   </tr>
 
   <tr>
