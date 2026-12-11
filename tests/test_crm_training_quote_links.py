@@ -190,3 +190,22 @@ def test_different_desp_centre_keeps_previous_quote_private_and_unchanged(mailbo
     assert "PUGET" in public_page(puget) and "4350 €" in public_page(puget)
     assert "4 350 € TTC" in send.call_args.args[3]
     assert crm.app.test_client().get("/plan/inconnu").status_code == 404
+
+
+@pytest.mark.parametrize("variant,price", [("sans SST", 980), ("avec SST", 1230)])
+def test_new_ssiap_quote_uses_the_same_session_option_as_the_email(mailbox, variant, price):
+    client, send, models = mailbox
+    contact = client.post("/api/crm/contacts", json={
+        "nom": "Petit", "prenom": "Lucie", "mail": "lucie@example.org",
+        "formation": "SSIAP 1", "lieu": "Côte d’Azur",
+    }).get_json()
+    endpoint = f'/api/crm/contacts/{contact["id"]}'
+    assert client.patch(endpoint, json={
+        "dates_formation": f"Du 15 au 26 février 2027 ({variant})"
+    }).status_code == 200
+    assert client.post(endpoint + "/message", json=message(models["automatic-ssiap1"])).status_code == 200
+    body = send.call_args.args[3]
+    assert crm._eur_display(price) in body
+    page = public_page(quote_link(body))
+    assert f"{price} €" in page
+    assert ("avec formation SST incluse" in page) == (variant == "avec SST")

@@ -3051,12 +3051,18 @@ def _ssiap_first_aid_note(certificate, formula):
     return "Tarif applicable avec un certificat SST valide ou un PSC1 de moins de 2 ans."
 
 
+def _ssiap_session_formula(formula, dates):
+    if formula:
+        return formula
+    if re.search(r"\bsans SST\b", dates or "", re.I):
+        return "ssiap-1"
+    if re.search(r"\bavec SST\b", dates or "", re.I):
+        return "ssiap-1-sst"
+    return ""
+
+
 def _ssiap_email_pricing(tuition, formula, dates, certificate):
-    if not formula:
-        if re.search(r"\bsans SST\b", dates or "", re.I):
-            formula = "ssiap-1"
-        elif re.search(r"\bavec SST\b", dates or "", re.I):
-            formula = "ssiap-1-sst"
+    formula = _ssiap_session_formula(formula, dates)
     if not formula and _session_fee_year(dates) == PUBLIC_FEE_YEAR:
         price = f"{_eur_display(SST_FEES['sans'])} sans SST ou {_eur_display(SST_FEES['avec'])} avec SST"
         return price, "La formule sans SST nécessite un justificatif de secourisme valide."
@@ -9666,9 +9672,12 @@ def training_quote_example(formation, centre):
     """The model library has no recipient. Never look up or save a real quote."""
     if formation not in PLAN_TARIFS or centre not in FORMATION_CENTRES:
         abort(404)
+    details = {"formation": formation, "centre": centre, "dates": "À préciser"}
+    if formation == "SSIAP":
+        details["ssiap_formule"] = "ssiap-1-sst"
     return _render_public_quote({
         "prenom": "Camille", "nom": "Exemple", "mail": "",
-        "details": json.dumps({"formation": formation, "centre": centre, "dates": "À préciser"}),
+        "details": json.dumps(details),
     }, example=True), 200, {"X-Robots-Tag": "noindex"}
 
 
@@ -22419,8 +22428,8 @@ def _crm_prepare_message_quote(data, contact, template_id, *, sending):
             ssiap_secourisme_valide=form.get("ssiap_secourisme_valide", ""),
             ssiap_formule=form.get("ssiap_formule", ""),
         )
-        if course == "SSIAP" and not fields["ssiap_formule"] and re.search(r"\bavec SST\b", dates, re.I):
-            fields["ssiap_formule"] = "ssiap-1-sst"
+    if course == "SSIAP":
+        fields["ssiap_formule"] = _ssiap_session_formula(fields.get("ssiap_formule"), dates) or "ssiap-1-sst"
     quote = _new_training_quote(fields)
     quote.update(source_crm_contact_id=contact["id"], statut_devis="Envoyé", date_envoi_plan=quote["date"])
     return _public_quote_url(quote), quote
