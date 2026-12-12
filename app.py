@@ -1106,7 +1106,8 @@ app.config.update(
 
 @app.before_request
 def refresh_session():
-    session.permanent = True
+    if request.endpoint != "google_ads_inscriptions_csv":
+        session.permanent = True
 
 
 
@@ -14039,6 +14040,15 @@ def _crm_create_contact_from_information_request(data, fields, demande_id, devis
                 {google_ads_identifier_type.lower(): google_ads_identifier}
                 if fields[TRAINING_ADS_CHOICE] == "oui" and google_ads_identifier else {}
             )
+            # A matched contact may retain its initial form. Bind the latest choice to
+            # this request only, including a refusal that supersedes a prior grant.
+            matched["training_ads_permission"] = {
+                key: fields.get(key, "") for key in (
+                    TRAINING_ADS_CHOICE, "accord_transmission", "version_accord_mesure",
+                    "mesure_clic_acceptee_le",
+                )
+            }
+            matched["training_ads_permission"].update(matched["training_request_ads_click"])
         completed_already_recorded = matched.get("source_demande_id") == demande_id
         safe_fields = (
             "formation", "lieu", "dates_formation", "cpf", "cpf_montant",

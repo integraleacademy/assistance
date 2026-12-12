@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Inscriptions Google Ads · Intégrale Academy</title>
+  <link rel="icon" href="/static/favicon-crm.svg">
+  <style>
+    *{box-sizing:border-box}body{margin:0;color:#142942;background:#f4f6fa;font:15px/1.5 system-ui,sans-serif}
+    main,nav{max-width:920px;margin:auto;padding:0 24px}header{background:#102641;color:#fff}
+    nav,.row,.summary{display:flex;align-items:center;justify-content:space-between;gap:16px}
+    nav{min-height:64px;font-weight:650}nav a{color:white;text-decoration:none}
+    main{margin:36px auto 60px}h1{font-size:clamp(25px,4vw,36px);line-height:1.15;letter-spacing:-.04em;margin:8px 0 12px}
+    h2{font-size:19px;letter-spacing:-.02em;margin:0 0 12px}p{margin:6px 0;color:#4b6176}
+    .kicker{color:#375d99;font-size:12px;letter-spacing:.1em;font-weight:750;text-transform:uppercase}
+    section,.stat{padding:24px;border:1px solid #dfe5ec;background:#fff;border-radius:16px;margin:20px 0}
+    .stat{flex-shrink:0;text-align:center;padding:12px 20px;margin:0}
+    .stat b{display:block;color:#12654f;font-size:31px;line-height:1.3}
+    .stat small{display:block;color:#41566b}.row{padding:14px 0;border-bottom:1px solid #e8ecf1}
+    .row div{min-width:0}code{display:block;overflow-wrap:anywhere;font-size:14px;margin-top:3px;color:#36516c}
+    button,.cta{border:1px solid #b2c5e1;border-radius:9px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;background:#f6f9ff;color:#184889;flex-shrink:0}
+    button:hover{background:#e8effb}.cta{display:inline-block;background:#204d8e;color:#fff;text-decoration:none;margin-top:10px}
+    button:focus-visible,a:focus-visible{outline:3px solid #d6a64c;outline-offset:3px}
+    #message{min-height:24px;color:#245e55;font-weight:600}li{margin:10px 0}ol{padding-left:22px}
+    @media(max-width:620px){main,nav{padding:0 16px}.summary,.row{flex-direction:column;align-items:stretch;gap:10px}
+      .stat{display:flex;align-items:center;justify-content:center;gap:12px}section{padding:18px}nav{font-size:14px}}
+  </style>
+</head>
+<body>
+<header><nav><a href="/crm/inscrits">← Retour aux inscrits</a><span>Intégrale Academy</span></nav></header>
+<main>
+  <div class="summary">
+    <div><div class="kicker">Google Ads · 181-883-4145</div>
+      <h1>Inscriptions vendues</h1>
+      <p>Action de conversion <strong>{{ action }}</strong></p>
+    </div>
+    {% if configured %}<div class="stat"><b>{{ available }}</b><small>vente{{ 's' if available != 1 else '' }} disponible{{ 's' if available != 1 else '' }}</small></div>{% endif %}
+  </div>
+  {% if configured %}
+  <section>
+    <h2>Source HTTPS du CRM</h2>
+    <p>Google Data Manager peut lire ce fichier avec un accès dédié. Le nombre affiché indique les ventes disponibles pour l’import. Google Ads confirme leur attribution dans son historique.</p>
+    <div class="row"><div><strong>Adresse du fichier</strong><code id="source">{{ source_url }}</code></div>
+      <button type="button" data-copy="source">Copier l’adresse</button></div>
+    <div class="row"><div><strong>Identifiant</strong><code id="username">{{ username }}</code></div>
+      <button type="button" data-copy="username">Copier l’identifiant</button></div>
+    <div class="row"><div><strong>Mot de passe de lecture</strong><p>À coller uniquement dans Google Data Manager.</p></div>
+      <button type="button" data-copy="password">Copier le mot de passe</button></div>
+    <div id="message" role="status" aria-live="polite"></div>
+  </section>
+  <section>
+    <h2>Connexion dans Google Ads</h2>
+    <ol>
+      <li>Ouvrez l’action existante <strong>{{ action }}</strong> dans le compte Intégrale Academy. Son identifiant est <strong>7728585067</strong>.</li>
+      <li>Associez une source de données <strong>HTTPS</strong> avec les trois éléments ci-dessus.</li>
+      <li>Associez GCLID, GBRAID et WBRAID aux identifiants de clic correspondants, puis la date et l’heure, la valeur, la devise et l’identifiant de commande. Choisissez le fuseau Europe/Paris si Google le demande.</li>
+      <li>Conservez la personnalisation publicitaire désactivée. Planifiez un import quotidien et vérifiez le résultat dans l’historique des imports.</li>
+    </ol>
+    <a class="cta" href="https://ads.google.com/aw/conversions" target="_blank" rel="noopener noreferrer">Ouvrir les conversions Google Ads</a>
+  </section>
+  {% else %}
+    <section><h2>Source désactivée</h2><p>L’accès au fichier est fermé. Aucun identifiant de connexion n’est disponible.</p></section>
+  {% endif %}
+  <section><h2>Quelles ventes sont incluses ?</h2>
+    <p>Le CRM retient une nouvelle fiche passée à « Converti » avec un prix de vente positif, un clic Google et un accord de mesure sur le formulaire. Le montant en euros est celui du jour de la conversion. Chaque vente conserve le même identifiant lors des imports suivants.</p>
+    <p>Les anciennes fiches bloquées et les demandes sans accord sont exclues. Le fichier ne contient ni nom, ni adresse e-mail, ni téléphone.</p>
+  </section>
+</main>
+{% if configured %}
+<script>
+  async function copyValue(id) {
+    if (id !== 'password') return document.getElementById(id).textContent;
+    const response = await fetch('/admin/google-ads/copier', {
+      method: 'POST', headers: {'X-CRM-Action': 'copy'}, redirect: 'error', cache: 'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (!result.password) throw new Error();
+    return result.password;
+  }
+  for (const button of document.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const status = document.getElementById('message');
+      button.disabled = true;
+      status.textContent = '';
+      try {
+        const value = copyValue(button.dataset.copy);
+        if (window.ClipboardItem && navigator.clipboard.write) {
+          await navigator.clipboard.write([new ClipboardItem({
+            'text/plain': value.then(text => new Blob([text], {type:'text/plain'}))
+          })]);
+        } else {
+          await navigator.clipboard.writeText(await value);
+        }
+        status.textContent = 'Copié. Vous pouvez coller cet élément dans Google Ads.';
+      } catch {
+        status.textContent = 'Copie impossible. Vérifiez la connexion au CRM et l’accès au presse-papiers.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>
+{% endif %}
+</body>
+</html>

@@ -1,6 +1,7 @@
 """Point d'entrée Gunicorn enrichi des extensions CRM isolées."""
 
 import app as legacy_app
+import crm_google_data_manager
 import crm_salesforce_migration as salesforce_migration
 import crm_salesforce_tasks_import as salesforce_tasks_import
 
@@ -159,4 +160,5 @@ register_aircall_dossier_actions(legacy_app)
 register_aircall_caller_context(legacy_app)
 register_aircall_lead_capture(legacy_app)
 register_google_ads_offline_conversions(legacy_app)
+crm_google_data_manager.register(legacy_app)
 register_edof_appointment_lookup(legacy_app)

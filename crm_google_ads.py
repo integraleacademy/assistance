@@ -21,6 +21,7 @@ from typing import Any, Mapping, MutableMapping
 
 import pytz
 import requests
+import crm_google_data_manager as manager
 from dateutil import parser as date_parser
 from flask import jsonify
 
@@ -533,7 +534,7 @@ def queue_google_ads_conversion(
         return False
     current = contact.get(GOOGLE_ADS_STATE_KEY)
     state = dict(current) if isinstance(current, Mapping) else {}
-    if state.get("status") == "sent":
+    if state.get("status") == "sent" or state.get("source") == manager.SOURCE:
         return False
     if contact.get("training_request_ads_click") == {}:
         if force:
@@ -789,6 +790,12 @@ def _integration_counts(data: Mapping[str, Any]) -> dict[str, int]:
 
 def offline_measurement_summary(data):
     """Health indicators only. Never log credentials, request details or click IDs."""
+    if manager.configured():
+        return {
+            "source": manager.SOURCE, "enabled": True,
+            "available": sum(1 for _ in manager.feed_rows(data)),
+            "counts": _integration_counts(data),
+        }
     config = GoogleAdsConfig.from_env()
     return {
         "enabled": config.enabled,
@@ -838,13 +845,20 @@ def register_google_ads_offline_conversions(legacy_app: Any) -> None:
         )
         if _is_conversion_activity(kind, title):
             try:
-                queue_google_ads_conversion(contact)
+                if manager.configured():
+                    manager.record_sale(contact)
+                else:
+                    queue_google_ads_conversion(contact)
             except GoogleAdsContactDataError:
                 # A malformed legacy contact must not break its CRM activity.
                 pass
         return result
 
     def patched_save_data(data: MutableMapping[str, Any]) -> Any:
+        # A pull source never uploads while saving a contact, or replays the
+        # blocked queue from the legacy API, even if its keys remain configured.
+        if manager.configured():
+            return original_save_data(data)
         config = GoogleAdsConfig.from_env()
         if not _data_has_due_conversion(data, config):
             return original_save_data(data)
@@ -868,6 +882,8 @@ def register_google_ads_offline_conversions(legacy_app: Any) -> None:
     @flask_app.get("/api/crm/google-ads/status")
     @login_required
     def crm_google_ads_status():
+        if manager.configured():
+            return jsonify(offline_measurement_summary(legacy_app._load_data_snapshot()))
         config = GoogleAdsConfig.from_env()
         data = original_load_data()
         return jsonify(
@@ -890,6 +906,8 @@ def register_google_ads_offline_conversions(legacy_app: Any) -> None:
     @flask_app.post("/api/crm/google-ads/contacts/<contact_id>/retry")
     @login_required
     def crm_google_ads_retry(contact_id: str):
+        if manager.configured():
+            return jsonify(error="Gérez les importations depuis Google Data Manager."), 409
         data = original_load_data()
         contacts = data.get("crm_contacts", []) if isinstance(data, Mapping) else []
         contact = next(
@@ -903,6 +921,8 @@ def register_google_ads_offline_conversions(legacy_app: Any) -> None:
         if contact is None:
             return jsonify({"error": "Fiche CRM introuvable."}), 404
         state = contact.get(GOOGLE_ADS_STATE_KEY)
+        if isinstance(state, Mapping) and state.get("source") == manager.SOURCE:
+            return jsonify(error="Cette vente est réservée à Google Data Manager."), 409
         if isinstance(state, Mapping) and state.get("status") == "sent":
             return jsonify(
                 {
