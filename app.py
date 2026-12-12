@@ -2007,11 +2007,11 @@ def _crm_send_email_html(to_emails, subject, plain_text, html_body,
 # SMS helper
 # -------------------------------------------------------------------
 TRAINING_BOOKING_SMS = (
-    "Bonjour {{ prenom }}, c’est Cassandre d’Intégrale Academy. "
-    "J’ai bien reçu votre demande concernant la formation {{ formation }}. "
+    "Bonjour {{ prenom }}, c'est Cassandre d'Intégrale Academy. "
+    "J'ai bien eu votre demande concernant la formation {{ formation }}. "
     "On prend 15 minutes pour en parler de vive voix ? "
-    "Choisissez un créneau de 15 min juste ici→ {{ lien_rdv_calendly }}. "
-    "Je vous appelle à l’heure choisie. A bientôt !"
+    "Choisissez un créneau de 15 min juste ici : {{ lien_rdv_calendly }}\n\n"
+    "Je vous appelle à l'heure choisie. Bonne journée !"
 )
 
 
@@ -22495,10 +22495,14 @@ def _crm_resolve_message_variables(content, contact, html=False, data_store=None
         allowed = _meta_phone_booking_allowed(contact, data_store) if meta_booking is None else meta_booking
         invitation = _meta_booking_content(contact, html=html, booking_url=booking_url) if allowed else ""
         resolved = re.sub(r"\{\{\s*invitation_rdv\s*\}\}", lambda _: invitation, resolved)
+    formation = _crm_formation_label(contact)
+    if booking_url and not html:
+        # Typographic punctuation in a course label can switch the whole SMS to Unicode.
+        formation = formation.replace("’", "'").replace("–", "-")
     variables = {
         "prenom": contact.get("prenom"), "nom": contact.get("nom"),
         "email": contact.get("mail"), "mail": contact.get("mail"),
-        "telephone": contact.get("telephone"), "formation": _crm_formation_label(contact),
+        "telephone": contact.get("telephone"), "formation": formation,
         "lieu": contact.get("lieu"), "statut": contact.get("statut"),
         "dates_formation": contact.get("dates_formation"),
         "lien_rdv_calendly": booking_url or _crm_calendly_url(contact),

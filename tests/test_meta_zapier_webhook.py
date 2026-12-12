@@ -251,7 +251,7 @@ def test_new_a3p_meta_lead_receives_public_form_email_and_sms_without_quote(tmp_
     assert "/plan/" not in emails[0][3]
     (number, message), = sms
     assert number == "+33 6 12 34 56 78"
-    assert message.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert message.startswith("Bonjour Lina, c'est Cassandre d'Intégrale Academy.")
     assert "Agent de protection physique des personnes (A3P)" in message
     assert booking_destination(client, message).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     titles = [activity["title"] for activity in contact["activities"]]
@@ -290,7 +290,7 @@ def test_unmapped_meta_lead_still_receives_a3p_email_and_sms(tmp_path, monkeypat
     assert emails and "A3P" in emails[0][1]
     (number, message), = sms
     assert number == "+33 6 12 34 56 78"
-    assert message.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert message.startswith("Bonjour Lina, c'est Cassandre d'Intégrale Academy.")
     assert "Agent de protection physique des personnes (A3P)" in message
     assert booking_destination(client, message).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     assert {activity["title"] for activity in contact["activities"]} >= {
@@ -468,7 +468,7 @@ def test_new_a3p_request_on_an_existing_contact_gets_one_sms_without_repeating_t
     assert post(client, payload).get_json()["result"] == "already_processed"
     (phone, body), = messages
     assert not emails and phone == payload["Phone Number"]
-    assert body.startswith("Bonjour Lina, c’est Cassandre d’Intégrale Academy.")
+    assert body.startswith("Bonjour Lina, c'est Cassandre d'Intégrale Academy.")
     assert booking_destination(client, body).split("?")[0] == "https://calendly.com/integraleacademy/apr"
     assert application.load_data()["crm_meta_lead_submissions"][0]["automatic_delivery"] == {"email": False, "sms": True}
 

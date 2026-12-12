@@ -77,7 +77,7 @@ def test_only_first_information_channel_sends(intake, channels, desk_course):
         assert body == app.build_training_information_sms_text("SSIAP3")
         assert body.endswith("Clément VAILLANT - Directeur Intégrale Academy")
     else:
-        assert body.startswith("Bonjour Camille, c’est Cassandre d’Intégrale Academy.")
+        assert body.startswith("Bonjour Camille, c'est Cassandre d'Intégrale Academy.")
         assert "Chef de service de sécurité incendie (SSIAP 3)" in body
         assert booking_destination(client, body).startswith(SSIAP3_BOOKING_URL + "&")
 
@@ -216,11 +216,11 @@ def test_v1_receipt_for_full_ssiap3_label_survives_draft_cleanup(tmp_path, state
 @pytest.mark.parametrize("course,label,agenda,campaign", [
     ("APS", "Agent de prévention et de sécurité (APS)", "aps", ""),
     ("A3P", "Agent de protection physique des personnes (A3P)", "apr", ""),
-    ("DESP_INIT", "Dirigeant d’entreprise de sécurité privée (DESP – initial)", "dirigeant", ""),
-    ("DESP_VAE", "Dirigeant d’entreprise de sécurité privée (DESP – VAE)", "dirigeant", ""),
+    ("DESP_INIT", "Dirigeant d'entreprise de sécurité privée (DESP - initial)", "dirigeant", ""),
+    ("DESP_VAE", "Dirigeant d'entreprise de sécurité privée (DESP - VAE)", "dirigeant", ""),
     ("VTC", "Chauffeur de transport avec chauffeur (VTC)", "chauffeurvtc", ""),
     ("SSIAP", "Agent de sécurité incendie (SSIAP 1)", "ssiap1", ""),
-    ("SSIAP2", "Chef d’équipe de sécurité incendie (SSIAP 2)", "ssiap1", "ssiap2"),
+    ("SSIAP2", "Chef d'équipe de sécurité incendie (SSIAP 2)", "ssiap1", "ssiap2"),
     ("SSIAP3", "Chef de service de sécurité incendie (SSIAP 3)", "ssiap1", "ssiap3"),
 ])
 def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake, course, label, agenda, campaign):
@@ -233,10 +233,13 @@ def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake,
     assert phone == fields["telephone"]
     link = sms_link(body)
     assert body == (
-        f"Bonjour Julie, c’est Cassandre d’Intégrale Academy. J’ai bien reçu votre demande concernant la formation {label}. "
-        f"On prend 15 minutes pour en parler de vive voix ? Choisissez un créneau de 15 min juste ici→ {link}. "
-        "Je vous appelle à l’heure choisie. A bientôt !"
+        f"Bonjour Julie, c'est Cassandre d'Intégrale Academy. J'ai bien eu votre demande concernant la formation {label}. "
+        f"On prend 15 minutes pour en parler de vive voix ? Choisissez un créneau de 15 min juste ici : {link}\n\n"
+        "Je vous appelle à l'heure choisie. Bonne journée !"
     )
+    assert not app._sms_requires_unicode(body)
+    septets = len(body) + sum(char in app._GSM_7_EXTENSION_CHARACTERS for char in body)
+    assert 2 * 153 < septets <= 3 * 153
     assert re.fullmatch(r"/r/" + app.SMS_BOOKING_PREFIX[course] + r"[A-Za-z0-9_-]{16}", urlsplit(link).path)
     data = app.load_data()
     entry = next(row for row in data["demandes"] if row.get("source") == "demande_infos_formations")
@@ -273,7 +276,7 @@ def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(
     assert client.get("/r/a" + token).location == base + "aps"
     monkeypatch.setattr(sms, "store_booking_prefill", Mock(side_effect=sqlite3.OperationalError))
     _, body = app._training_booking_sms_message({"formation": "SSIAP2", "telephone": "0600000000"}, {}, for_delivery=True)
-    assert body.startswith("Bonjour, c’est Cassandre")
+    assert body.startswith("Bonjour, c'est Cassandre")
     assert booking_destination(client, body) == base + "ssiap1?utm_campaign=ssiap2"
     send.assert_not_called()
 
@@ -302,3 +305,23 @@ def test_shared_model_migration_preserves_history_and_respects_later_edits(intak
     fields = {"formation": "APS", "prenom": "Julie", "telephone": "0600000000"}
     assert app.envoyer_sms_demande_infos_formation({}, fields)
     assert send.call_args.args[1].startswith("Bonjour Julie, voici mon agenda https://")
+
+
+def test_saved_booking_invitation_preserves_name_and_uses_sms_course_punctuation(intake):
+    _, send = intake
+    data = app.load_data()
+    model = {"id": "rdv", "nom": "SMS RDV", "type": "sms",
+             "contenu": "Bonjour {{ prenom }}, {{ formation }} : {{ lien_rdv_calendly }}"}
+    data["crm_sms_templates"] = [model]
+    data["crm_training_booking_sms_template_id"] = model["id"]
+    app.save_data(data)
+
+    app._crm_register_training_booking_sms_once()
+    saved = app._load_data_snapshot()
+    assert app._training_booking_sms_template(saved) == model
+    recipient = {"prenom": "François", "formation": "DESP_VAE"}
+    _, body = app._training_booking_sms_message(recipient, saved)
+    assert "Bonjour François, Dirigeant d'entreprise de sécurité privée (DESP - VAE)" in body
+    assert app._sms_requires_unicode(body)
+    assert "d’entreprise" in app._crm_resolve_message_variables("{{ formation }}", recipient, data_store=saved)
+    send.assert_not_called()
