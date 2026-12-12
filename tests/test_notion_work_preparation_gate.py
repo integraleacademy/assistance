@@ -114,22 +114,21 @@ def test_notion_query_requires_complete_work_preparation() -> None:
     } in filters
 
 
-def test_night_batch_blocks_only_an_active_implementation_run() -> None:
-    workflow = Path(".github/workflows/notion-crm-queue.yml").read_text(encoding="utf-8")
-
-    assert 'actions/workflows/notion-crm-implement.yml/runs?per_page=50' in workflow
-    assert 'pulls?state=open' not in workflow
-    assert 'Les pull requests déjà ouvertes ne bloquent plus la file' in workflow
-    assert 'MAX_TASKS: "1"' in workflow
+def test_work_publish_checks_results_and_revalidates_current_head() -> None:
+    workflow = Path(".github/workflows/notion-crm-work-pr-publish.yml").read_text(encoding="utf-8")
+    gate = workflow.index("needs.test.result == 'success'")
+    head = workflow.index('if [ "$current_head" != "$EXPECTED_HEAD" ]')
+    assert gate < head < workflow.index("gh pr merge")
 
 
-def test_queue_restarts_immediately_after_an_implementation_finishes() -> None:
-    workflow = Path(".github/workflows/notion-crm-queue.yml").read_text(encoding="utf-8")
-
-    assert 'workflow_run:' in workflow
-    assert 'workflows: ["Notion CRM - préparer la PR avec Codex"]' in workflow
-    assert 'types: [completed]' in workflow
-    assert 'cron: "*/5 * * * *"' in workflow
+def test_refresh_replaces_the_retired_implementation_queue() -> None:
+    workflows = Path(".github/workflows")
+    assert not (workflows / "notion-crm-queue.yml").exists()
+    publish = (workflows / "notion-crm-work-pr-publish.yml").read_text(encoding="utf-8")
+    refresh = (workflows / "notion-crm-refresh-open-prs.yml").read_text(encoding="utf-8")
+    assert publish.index("gh pr merge") < publish.index("gh workflow run notion-crm-refresh-open-prs.yml")
+    assert "workflow_dispatch:" in refresh
+    assert "cancel-in-progress: false" in refresh
 
 
 def test_full_page_id_prevents_branch_collisions() -> None:

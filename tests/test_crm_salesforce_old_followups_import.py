@@ -316,8 +316,9 @@ def test_coordinate_match_with_a_different_name_is_blocked():
 
     assert result["ready"] == 0
     assert result["created"] == 0
-    assert result["blocked_identity_mismatch"] == 1
-    assert contacts[0]["salesforce_id"] if "salesforce_id" in contacts[0] else "" == ""
+    assert result["blocked_contact_match"] == 1
+    assert "identité" in result["blocked_rows"][0]["reason"]
+    assert not contacts[0].get("salesforce_id")
     assert contacts[0]["relances"] == []
 
 

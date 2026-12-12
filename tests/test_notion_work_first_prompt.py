@@ -108,12 +108,9 @@ Moderniser la fiche.
     assert "[document joint analysé séparément]" in prompt
 
 
-def test_workflow_captures_workspace_instead_of_requesting_patch_output() -> None:
-    workflow = Path(".github/workflows/notion-crm-implement.yml").read_text(encoding="utf-8")
-
-    assert "Implémenter directement dans le workspace" in workflow
-    assert "Capturer et valider le workspace Codex" in workflow
-    assert "actions/upload-artifact@v4" in workflow
-    assert "actions/download-artifact@v5" in workflow
+def test_work_pr_validates_workspace_without_legacy_patch_generation() -> None:
+    workflows = Path(".github/workflows")
+    assert not (workflows / "notion-crm-implement.yml").exists()
+    workflow = (workflows / "notion-crm-work-pr-ci.yml").read_text(encoding="utf-8")
+    assert "python scripts/validate_notion_change.py --base origin/main" in workflow
     assert '"patch": {"type": "string"' not in workflow
-    assert "git', 'diff', '--cached', '--binary'" in workflow

@@ -10,7 +10,8 @@ def test_web_process_has_headroom_for_http_requests():
 
     assert "--workers 1" in procfile
     assert "--threads ${GUNICORN_THREADS:-32}" in procfile
-    assert 'os.getenv("GUNICORN_THREADS", "32")' in config
+    assert 'os.getenv("GUNICORN_THREADS", "8")' in config
+    assert "workers = 1 " in config
     assert "Socket.IO" not in config
 
 

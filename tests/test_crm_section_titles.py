@@ -44,7 +44,7 @@ def test_server_renders_a_specific_title_for_every_allowed_crm_section():
     backend = APP_PY.read_text(encoding="utf-8")
     template = CRM_TEMPLATE.read_text(encoding="utf-8")
     route = backend[
-        backend.index('@app.route("/crm", defaults={"section": "accueil"})'):
+        backend.index('@app.route("/crm", defaults={"section": "accueil"}, strict_slashes=False)'):
         backend.index('@app.get("/api/crm/exports/<export_key>")')
     ]
 

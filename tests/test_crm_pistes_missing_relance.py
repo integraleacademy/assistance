@@ -79,6 +79,8 @@ def test_poll_updates_missing_queue_after_scheduling_and_cancelling():
 const assert = require('node:assert/strict');
 const C={section:'pistes'},location={search:''};
 let contacts=[{id:'one',nom:'Martin',statut:'A relancer',relance_date:''}];
+let crmWorkspaceLoaded=true,crmUpdateRevision='';
+const window={CRMAppointmentState:{}};
 let crmRefreshInFlight=false,crmAppointments=[],searches=0;
 const count={textContent:1},allCount={textContent:1};
 const input={value:'Martin',dispatchEvent(){searches++;

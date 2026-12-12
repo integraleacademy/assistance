@@ -169,4 +169,4 @@ def test_worker_hook_starts_poller_and_monitor_after_fork(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self.name))
     config = runpy.run_path(str(Path(__file__).resolve().parents[1] / "gunicorn.conf.py"))
     config["post_worker_init"](SimpleNamespace(log=None))
-    assert started == ["edof", "calendly", "memory", "hebergement-rappels"]
+    assert started == ["edof", "calendly", "memory", "callback-team-mail", "hebergement-rappels"]

@@ -145,6 +145,7 @@ def test_feed_centralizes_all_events_and_exposes_edit_only_for_calls():
         _extract_js_function(source, "activityCategory"),
         _extract_js_function(source, "activityDateGroup"),
         _extract_js_function(source, "activityEmptyState"),
+        _extract_js_function(source, "activityPreviewControl"),
         _extract_js_function(source, "feed"),
     ))
     harness = r"""
@@ -298,4 +299,8 @@ def test_click_binding_accessibility_responsive_and_cache_version():
     assert ".feed-edit-call:focus-visible" in css
     assert ".edit-call-modal textarea{min-height:190px}" in css
     assert ".feed-edit-call{min-height:38px" in css
-    assert 'CRM_ASSET_VERSION = "20260903-ft-refusal-header-priority-1"' in app
+    from app import CRM_ASSET_VERSION
+    assert CRM_ASSET_VERSION and f'CRM_ASSET_VERSION = "{CRM_ASSET_VERSION}"' in app
+    template = (ROOT / "templates" / "crm.html").read_text(encoding="utf-8")
+    for filename in ("crm.js", "crm.css"):
+        assert f"filename='{filename}',v=asset_version" in template

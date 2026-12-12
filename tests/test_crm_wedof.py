@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import app as application
+from crm_app import legacy_app as application
 
 
 SECRET = "wedof-super-secret"
@@ -581,6 +581,12 @@ def test_cpf_desp_initial_populates_selectable_training_campus_and_session(
 
 def test_nested_wedof_session_and_location_fields_are_supported(tmp_path, monkeypatch):
     authenticated_client(tmp_path, monkeypatch)
+    # Exercise an open file before its end date, independently of the test clock.
+    class BeforeSession(application.datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 9, 15, 12, tzinfo=tz)
+    monkeypatch.setattr(application.datetime, "datetime", BeforeSession)
     cpf_request = folder(
         "cpf-nested-fields", "nested@example.test", first_name="Nora",
         last_name="Durand",
@@ -1330,7 +1336,9 @@ def test_cached_ft_refusal_repairs_status_without_recreating_processed_relance(
 
     assert repaired["statut_demande_financement_ft"] == "refusee"
     assert repaired["statut_secondaire"] == "Financement FT refusé"
-    assert repaired["statut"] == "Nouveaux"
+    # With a secondary FT stage and no scheduled action, the production
+    # entrypoint normalizes "Nouveaux" to "En cours".
+    assert repaired["statut"] == "En cours"
     scheduled = [
         item for item in repaired["relances"]
         if item.get("status") == "scheduled"

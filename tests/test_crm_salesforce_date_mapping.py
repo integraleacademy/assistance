@@ -1,11 +1,12 @@
 import datetime as dt
 
-import crm_salesforce_migration as migration
+from salesforce_helpers import fresh_migration
 from crm_salesforce_date_guardrails import install_salesforce_date_guardrails
 from crm_salesforce_migration_guardrails import install_salesforce_migration_guardrails
 from crm_salesforce_status_guardrails import install_salesforce_status_guardrails
 
 
+migration = fresh_migration()
 install_salesforce_migration_guardrails(migration)
 install_salesforce_status_guardrails(migration)
 install_salesforce_date_guardrails(migration)

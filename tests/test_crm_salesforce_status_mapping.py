@@ -1,4 +1,4 @@
-import crm_salesforce_migration as migration
+from salesforce_helpers import fresh_migration
 from crm_salesforce_migration_guardrails import install_salesforce_migration_guardrails
 from crm_salesforce_status_guardrails import (
     PRIMARY_STATUSES,
@@ -6,6 +6,7 @@ from crm_salesforce_status_guardrails import (
 )
 
 
+migration = fresh_migration()
 install_salesforce_migration_guardrails(migration)
 install_salesforce_status_guardrails(migration)
 

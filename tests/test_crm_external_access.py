@@ -419,8 +419,8 @@ def test_javascript_is_valid():
         subprocess.run([node, "--check", str(root / "static" / name)], check=True, capture_output=True)
 
 
-@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
-def test_browser_can_create_access_and_process_a_meta_request(clients, tmp_path, browser_name):
+@pytest.mark.parametrize("engine_name", ["chromium", "webkit"])
+def test_browser_can_create_access_and_process_a_meta_request(clients, tmp_path, engine_name):
     browser_api = pytest.importorskip("playwright.sync_api")
     import threading
     from werkzeug.serving import make_server
@@ -431,10 +431,10 @@ def test_browser_can_create_access_and_process_a_meta_request(clients, tmp_path,
     base = f"http://127.0.0.1:{server.server_port}"
     try:
         with browser_api.sync_playwright() as playwright:
-            engine = getattr(playwright, browser_name)
+            engine = getattr(playwright, engine_name)
             if not Path(engine.executable_path).exists():
-                pytest.skip(f"Playwright {browser_name} unavailable")
-            browser = engine.launch(**({"args": ["--no-sandbox"]} if browser_name == "chromium" else {}))
+                pytest.skip(f"Playwright {engine_name} unavailable")
+            browser = engine.launch(**({"args": ["--no-sandbox"]} if engine_name == "chromium" else {}))
             admin_context = browser.new_context(viewport={"width": 1440, "height": 1050})
             # Native CSS imports Google Fonts; don't let a third-party font
             # outage block script execution in these local workflow tests.
@@ -652,8 +652,8 @@ def test_external_booking_serializes_two_simultaneous_requests(clients, calendly
     assert len([call for call in calendly_provider['calls'] if call[:2] == ('POST', '/invitees')]) == 1
 
 
-@pytest.mark.parametrize('browser_name', ['chromium', 'webkit'])
-def test_browser_can_book_a_phone_appointment_from_external_sheet(clients, calendly_provider, tmp_path, browser_name):
+@pytest.mark.parametrize('engine_name', ['chromium', 'webkit'])
+def test_browser_can_book_a_phone_appointment_from_external_sheet(clients, calendly_provider, tmp_path, engine_name):
     browser_api = pytest.importorskip('playwright.sync_api')
     import threading
     from werkzeug.serving import make_server
@@ -667,10 +667,10 @@ def test_browser_can_book_a_phone_appointment_from_external_sheet(clients, calen
     base = f'http://127.0.0.1:{server.server_port}'
     try:
         with browser_api.sync_playwright() as playwright:
-            engine = getattr(playwright, browser_name)
+            engine = getattr(playwright, engine_name)
             if not Path(engine.executable_path).exists():
-                pytest.skip(f'Playwright {browser_name} unavailable')
-            browser = engine.launch(**({'args': ['--no-sandbox']} if browser_name == 'chromium' else {}))
+                pytest.skip(f'Playwright {engine_name} unavailable')
+            browser = engine.launch(**({'args': ['--no-sandbox']} if engine_name == 'chromium' else {}))
             context = browser.new_context(viewport={'width': 1440, 'height': 1050})
             context.route('https://fonts.googleapis.com/**', lambda route: route.fulfill(status=200, content_type='text/css', body=''))
             context.add_cookies([{'name': legacy.app.config['SESSION_COOKIE_NAME'],

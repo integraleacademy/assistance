@@ -1741,7 +1741,8 @@ def test_activity_journal_is_second_tab_before_wedof():
     assert (
         "const tabs=[contactInfoTab,contactActivityTab,contactWedofTab,"
         "document.querySelector('#contactVaeTab'),"
-        "document.querySelector('#contactRelanceTab')].filter(Boolean);"
+        "document.querySelector('#contactRelanceTab'),"
+        "document.querySelector('#contactDossierTab')].filter(Boolean);"
     ) in logical_tabs
 
     for tab_id, panel_id in (

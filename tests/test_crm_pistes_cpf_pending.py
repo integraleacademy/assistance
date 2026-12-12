@@ -235,6 +235,7 @@ def test_pipeline_counts_folders_and_refreshes_even_when_no_contact_changes():
         return source[offset:source.index(end, offset)]
 
     production = "\n".join([
+        (ROOT / "static/crm_appointment_state.js").read_text(encoding="utf-8"),
         section("const isActiveLead=", "const manualNextActionValue="),
         section("const badge=", "const vaeEligibilityQuestions="),
         section("function listOriginTone(", "const dashboardPeriods="),
@@ -248,6 +249,7 @@ const contacts=[{id:'one',statut:'Disqualifié',prenom:'Alice',nom:'Exemple',for
  integration_score:{score:72,level:'high'},origine:'Site internet'},
  {id:'two',statut:'Converti',archived_at:'2026-07-01'},{id:'three',statut:'En cours'}];
 const initial=JSON.stringify(contacts),dash=()=>null,dashboardDrilldownState=dash;
+let crmWorkspaceLoaded=true,crmUpdateRevision='';
 let statusFilter='CPF à traiter',crmUpdateCursor='',crmRefreshInFlight=false,lastCrmRefreshAt=0;
 const active=()=>contacts.filter(c=>!c.archived_at),crmActiveContacts=active;
 const contactInStore=id=>contacts.find(c=>c.id===id),canonicalCrmOrigin=c=>c.origine||'Autre';

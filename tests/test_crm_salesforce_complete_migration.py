@@ -1,8 +1,11 @@
 import copy
 import io
 
-import crm_salesforce_migration as migration
+from salesforce_helpers import fresh_migration
 from crm_salesforce_csv_compat import parse_salesforce_csv
+
+
+migration = fresh_migration()
 
 
 def test_complete_migration_imports_all_years_and_formations():

@@ -511,7 +511,7 @@ def test_webhook_creates_one_lead_for_unmatched_future_appointments(
     assert contacts[0]["formation"] == "A3P"
     assert contacts[0]["statut"] == "RDV programmé"
     assert contacts[0]["origine"] == "Calendly"
-    assert contacts[0]["prix_vente"] == 4200
+    assert contacts[0]["prix_vente"] == application._crm_default_sale_price(contacts[0]) == 4250
 
     second_payload = calendly_payload(email="goeffoy@example.com")
     second_payload.update({

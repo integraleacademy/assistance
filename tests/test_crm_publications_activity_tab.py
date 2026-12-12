@@ -81,4 +81,8 @@ def test_publications_are_integrated_into_the_activity_journal_tab():
     assert ".activity-publications-panel[hidden]{display:none!important}" in stylesheet
     assert ".activity-publication-feed{border-bottom:1px solid #e5eaf2" in stylesheet
     assert ".publication-compose-actions .publication-voice-button" in stylesheet
-    assert 'CRM_ASSET_VERSION = "20260903-ft-refusal-header-priority-1"' in backend
+    from app import CRM_ASSET_VERSION
+    assert CRM_ASSET_VERSION and f'CRM_ASSET_VERSION = "{CRM_ASSET_VERSION}"' in backend
+    template = (ROOT / "templates" / "crm.html").read_text(encoding="utf-8")
+    for filename in ("crm.js", "crm.css"):
+        assert f"filename='{filename}',v=asset_version" in template

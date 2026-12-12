@@ -53,7 +53,7 @@ def test_information_form_can_be_preselected_from_the_vtc_registration_path():
         "/demande-informations-formations?formation=VTC"
     ).get_data(as_text=True)
 
-    preselection = "const preselectedFormation = secretariatParams.get('formation');"
+    preselection = 'const preselectedFormation = "VTC";'
     assert preselection in page
     assert page.index(preselection) > page.index("if (secretariatParams.get('secretariat') === '1')")
     assert "formation.value = preselectedFormation;" in page

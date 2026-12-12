@@ -1,7 +1,11 @@
 import io
 
-import app as application
-from crm_salesforce_import import import_salesforce_rows, parse_salesforce_csv
+import pytest
+from flask import Flask
+
+import crm_app
+from crm_app import legacy_app as application
+from crm_salesforce_import import import_salesforce_rows, parse_salesforce_csv, register_salesforce_import
 
 
 def _admin_client(tmp_path, monkeypatch):
@@ -23,8 +27,20 @@ def test_salesforce_import_route_is_registered_on_default_app_entrypoint():
     assert rule.rule == "/api/crm/import-salesforce"
 
 
-def test_salesforce_import_dry_run_is_available_from_default_app(tmp_path, monkeypatch):
+def test_legacy_import_is_disabled_on_current_crm(tmp_path, monkeypatch):
+    assert crm_app.app is application.app
     client = _admin_client(tmp_path, monkeypatch)
+    assert client.post("/api/crm/import-salesforce").status_code == 410
+
+
+def test_salesforce_import_dry_run_on_standalone_importer():
+    isolated = Flask(__name__)
+    register_salesforce_import(
+        isolated, current_user_fn=lambda: {"role": "admin"},
+        login_required_fn=lambda fn: fn, load_data_fn=lambda: {"crm_contacts": []},
+        save_data_fn=lambda _: pytest.fail("A preview must not save data"),
+    )
+    client = isolated.test_client()
     csv_file = (
         b"Id,FirstName,LastName,Email,CreatedDate\n"
         b"00Q1,Lina,Martin,lina@example.com,2025-06-12T10:00:00Z\n"

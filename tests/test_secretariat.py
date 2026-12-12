@@ -8,6 +8,12 @@ from crm_app import legacy_app as application
 import secretariat_followup_patch as followup_patch
 
 
+@pytest.fixture(autouse=True)
+def isolated_defaults(monkeypatch):
+    # Some forms mutate nested collections. Keep them private to each case.
+    monkeypatch.setattr(application, "DEFAULT_DATA", deepcopy(application.DEFAULT_DATA))
+
+
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(application, "DATA_FILE", str(tmp_path / "data.json"))
@@ -239,7 +245,8 @@ def test_secretariat_form_collects_funding_and_regulatory_information(client, mo
     assert response.data.index(b'name="cpf_consulte"') < response.data.index(b'id="cpfMontantField"')
     assert b"function updateQualificationQuestions()" in response.data
     assert b"['APS','A3P'].includes(formation.value)" in response.data
-    assert b"isCnapsFormation&&!cnapsYes" in response.data
+    for field in (b"gardeVueField", b"titreSejourField"):
+        assert b"setConditionalField(" + field + b", isCnapsFormation && !cnapsYes)" in response.data
     assert b"input.required=show" in response.data
     assert b'data-step="7"' in response.data
     assert response.data.index(b"Proposer un rendez-vous") < response.data.index(

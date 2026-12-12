@@ -16,6 +16,7 @@ const titles=global.CRMDocumentTitle;
 const sections={
  accueil:'Accueil',
  'fil-actu':'Fil d’actualité',
+ 'fil-dossiers':'Fil dossiers',
  calendrier:'Calendrier',
  contacts:'Contacts',
  pistes:'Pistes',

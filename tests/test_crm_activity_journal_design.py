@@ -76,7 +76,8 @@ def test_activity_journal_displays_the_current_appointment_result():
         javascript.index("function calendlyActivityDetail"):
         javascript.index("function activityTimeline")
     ]
-    script = "let crmAppointments=[];\n" + helpers + r"""
+    state = (ROOT / "static" / "crm_appointment_state.js").read_text(encoding="utf-8")
+    script = "global.window=global;let crmAppointments=[];\n" + state + "\n" + helpers + r"""
 const assert=require('node:assert/strict');
 const contact={id:'lead-1'};
 const answered={id:'rdv-answered',contact_id:'lead-1',name:'RDV téléphonique',start_time:'2026-08-31T12:00:00Z',status:'active',response_status:'answered'};

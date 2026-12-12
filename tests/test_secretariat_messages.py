@@ -130,7 +130,13 @@ def test_changed_slots_and_unknown_hosts_are_handled_at_send_time(desk):
         next_data["crm_calendly_appointments"][0] = dict(meeting, **changes)
         app.save_data(next_data)
         assert operator.post(WAIT, json={**body, "recipient": "Aurélie CHAUSSEZ"}, headers=headers).status_code == 409
+    # Replaying an untouched stale snapshot must not undo the slot change.
     app.save_data(data)
+    assert app.load_data()["crm_calendly_appointments"][0]["start_time"] == day + "T17:00:00+01:00"
+    # Restore the original slot explicitly on a fresh snapshot.
+    current = app.load_data()
+    current["crm_calendly_appointments"][0] = dict(meeting)
+    app.save_data(current)
     result = operator.post(WAIT, json={**body, "recipient": "Aurélie CHAUSSEZ"}, headers=headers)
     assert result.status_code == 201 and result.json["recipient"] == "Aurélie CHAUSSEZ"
 
