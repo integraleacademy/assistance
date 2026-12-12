@@ -36,3 +36,93 @@ def storage_snapshot(value, previous=_MISSING):
         return previous if type(value) is type(previous) and value == previous else value
     # Preserve the legacy deepcopy contract for other serializable Python types.
     return copy.deepcopy(value)
+
+
+class ConcurrentEdit(RuntimeError):
+    """Two writers changed the same value and neither change is safe to guess."""
+
+
+class WorkingData(dict):
+    """Keep the original immutable snapshot by reference, outside the JSON."""
+    def __init__(self, snapshot):
+        super().__init__(copy.deepcopy(snapshot))
+        self.base = snapshot
+
+    def __deepcopy__(self, memo):
+        result = type(self).__new__(type(self))
+        memo[id(self)] = result
+        result.base = self.base
+        result.update(copy.deepcopy(dict(self), memo))
+        return result
+
+
+def _index(rows):
+    by_id = {}
+    for row in rows:
+        key = row.get("id") if isinstance(row, dict) else None
+        if type(key) not in (int, str) or key == "" or key in by_id:
+            raise ConcurrentEdit()
+        by_id[key] = row
+    return by_id
+
+
+def _same_json(left, right):
+    """Distinguish True, 1, 1.0 and signed zeros inside stale snapshots."""
+    if left is right:
+        return True
+    if type(left) is not type(right) or left != right:
+        return False
+    if type(left) is dict:
+        return all(_same_json(value, right[key]) for key, value in left.items())
+    if type(left) is list:
+        return all(_same_json(a, b) for a, b in zip(left, right))
+    return type(left) is not float or left.hex() == right.hex()
+
+
+def reconcile(base, proposed, current):
+    """Three-way reconciliation of stale JSON writes under the writer lock.
+
+    No fuzzy identity matching. A delete vs edit, divergent field edits and
+    ambiguous lists produce a conflict before replacing either file.
+    """
+    if base is current or _same_json(proposed, current) or _same_json(current, base):
+        return proposed
+    if _same_json(proposed, base):
+        return current
+    if all(isinstance(value, dict) for value in (base, proposed, current)):
+        merged = {}
+        for key in dict.fromkeys((*proposed, *current)):
+            value = reconcile(base.get(key, _MISSING), proposed.get(key, _MISSING),
+                              current.get(key, _MISSING))
+            if value is not _MISSING:
+                merged[key] = value
+        return merged
+    if all(isinstance(value, list) for value in (base, proposed, current)):
+        old, new, saved = map(_index, (base, proposed, current))
+        # Callback preservation can rebuild an already committed history
+        # in a different order when events have the same timestamp.
+        if _same_json(new, saved):
+            return current
+        merged = reconcile(old, new, saved)
+        # Keep the committed sequence; insert local additions next to their
+        # nearest surviving successor. Never resurrect a removed identifier.
+        order = [key for key in saved if key in merged]
+        common = set(order).intersection(new)
+        if [k for k in order if k in common] != [k for k in new if k in common]:
+            raise ConcurrentEdit()
+        before = {}
+        pending = []
+        for key in new:
+            if key not in merged:
+                continue
+            if key in common:
+                before[key], pending = pending, []
+            else:
+                pending.append(key)
+        rows = []
+        for key in order:
+            rows.extend(merged[k] for k in before.get(key, ()))
+            rows.append(merged[key])
+        rows.extend(merged[k] for k in pending)
+        return rows
+    raise ConcurrentEdit()

@@ -750,3 +750,31 @@ def test_callback_reply_browser_dictation_preview_edit_and_send(callback, monkey
             assert errors == []
         finally:
             browser.close()
+
+
+def test_generated_reply_accepts_json_fence_and_line_breaks(callback, monkeypatch):
+    client, sent = callback
+    raw = '  ```JSON\r\n{"subject":"Votre demande","body":"La formation est à Paris."}\r\n```  '
+    monkeypatch.setattr(legacy, "_crm_ai", lambda *args, **kwargs: raw)
+    response = client.post(BASE + "/generate-reply", json={})
+    assert response.status_code == 200
+    assert "La formation est à Paris." in response.json["body"]
+    assert not sent
+
+
+def test_no_empty_generated_paragraph_after_stripping_greetings(callback, monkeypatch):
+    client, sent = callback
+    monkeypatch.setattr(legacy, "_crm_ai", lambda *args, **kwargs: json.dumps({
+        "subject": "Rappel", "body": "Bonjour,\n\nBien cordialement,"}))
+    assert client.post(BASE + "/generate-reply", json={}).status_code == 502
+    assert not sent
+
+
+def test_generated_reply_errors_do_not_log_the_message(callback, monkeypatch, caplog):
+    client, sent = callback
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("do not log this")
+    monkeypatch.setattr(legacy, "_crm_ai", unavailable)
+    assert client.post(BASE + "/generate-reply", json={}).status_code == 502
+    assert "stage=provider" in caplog.text and "TimeoutError" in caplog.text
+    assert "do not log this" not in caplog.text and not sent

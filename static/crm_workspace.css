@@ -132,3 +132,32 @@
 .reminder-email-modal{display:flex;flex-direction:column;overflow:hidden}
 .reminder-email-modal .modal-head,.reminder-email-modal .modal-foot{flex-shrink:0}
 .reminder-email-modal .modal-body{min-height:0;overflow-y:auto}
+
+/* Les variables et leurs libellés doivent tenir même sur les petits écrans. */
+.variable-list button{min-width:0;flex-wrap:wrap}
+.variable-list button>*{min-width:0;overflow-wrap:anywhere}
+@media(max-width:1300px){
+  .template-grid{grid-template-columns:minmax(0,1fr)}
+  .template-row,.template-actions{flex-wrap:wrap}
+  .template-row>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+}
+@media(max-width:900px){
+  .pipeline-heading+.status-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .status-grid .status-kpi{padding:9px 5px;min-height:54px;overflow-wrap:anywhere}
+  .status-grid .status-kpi b{font-size:18px}
+  .status-grid .status-kpi span{display:block;line-height:1.25;color:#445570}
+}
+@media(max-width:600px){
+  .pipeline-heading+.status-grid,.workspace-metrics.reminder-metrics{
+    grid-template-columns:repeat(2,minmax(0,1fr));gap:7px
+  }
+  .workspace-metrics.reminder-metrics article{padding:10px 11px}
+  .workspace-metrics.reminder-metrics article:last-child:nth-child(odd){
+    grid-column:1/-1;display:flex;align-items:center;justify-content:space-between
+  }
+  .workspace-metrics.reminder-metrics article small{font-size:11px;line-height:1.25}
+  .contact-head .contact-quick-actions>.quick-action{min-height:44px}
+}
+@media(min-width:370px) and (max-width:600px){
+  .pipeline-heading+.status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

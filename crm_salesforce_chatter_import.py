@@ -258,7 +258,9 @@ class _RichTextToPlain(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs) -> None:
         lowered = tag.casefold()
-        if lowered in self.BLOCK_START:
+        if lowered == "p" and self.parts and self.parts[-1] == "\n":
+            self.parts.append("\n")
+        elif lowered in self.BLOCK_START:
             self._newline()
         if lowered == "br":
             self._newline()

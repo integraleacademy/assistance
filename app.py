@@ -34,7 +34,7 @@ import crm_callback_email
 import crm_callback_notifications
 from crm_team_contacts import TEAM_CONTACTS
 from crm_read_cache import LastProjection, UpdateSnapshots
-from crm_storage_snapshot import storage_snapshot
+from crm_storage_snapshot import ConcurrentEdit, WorkingData, reconcile, storage_snapshot
 from crm_memory_monitor import memory_phase
 from crm_email_signatures import brand_saved_template
 from contextvars import ContextVar
@@ -1279,6 +1279,7 @@ DEFAULT_DATA = {
 # -------------------------------------------------------------------
 _DATA_CACHE_LOCK = threading.RLock()
 _DATA_CACHE_SIGNATURE = None
+_DATA_RECOVERED = False
 _DATA_CACHE_PAYLOAD = None
 _DATA_BACKUP_TIMES = {}
 _DATA_BACKUP_INTERVAL_SECONDS = 300
@@ -1306,12 +1307,10 @@ def _normalize_data_payload(payload):
         normalized = dict(payload)
         for key, default in DEFAULT_DATA.items():
             if key not in normalized:
-                normalized[key] = (
-                    default.copy() if isinstance(default, (list, dict)) else default
-                )
+                normalized[key] = copy.deepcopy(default)
         return normalized
     if isinstance(payload, list):
-        normalized = dict(DEFAULT_DATA)
+        normalized = copy.deepcopy(DEFAULT_DATA)
         normalized["demandes"] = payload
         normalized["archives"] = []
         normalized["compteur_traitees"] = 0
@@ -1329,55 +1328,72 @@ def _data_file_signature():
         return path, None, 0, 0
 
 
+class UnreadableStore(RuntimeError):
+    """Stop instead of replacing existing business records with defaults."""
+
+
+@app.errorhandler(UnreadableStore)
+def _store_unavailable(error):
+    return jsonify(error="Lecture des données impossible. Aucune sauvegarde effectuée. Prévenez la direction."), 503
+
+
+@app.errorhandler(ConcurrentEdit)
+def _store_conflict(error):
+    return jsonify(error="Modification simultanée. Actualisez la fiche et vérifiez son historique avant de réessayer."), 409
+
+
+def _read_store(path):
+    try:
+        with open(path, encoding="utf-8") as source:
+            data = _normalize_data_payload(json.load(source))
+    except FileNotFoundError:
+        return None
+    except (ValueError, RecursionError) as exc:
+        raise UnreadableStore() from exc
+    except OSError as exc:
+        # A transient I/O failure is not evidence that an older backup is safer.
+        raise UnreadableStore() from exc
+    if data is None:
+        raise UnreadableStore()
+    return data
+
+
 def _load_data_snapshot():
-    """Return a process-local immutable-by-convention snapshot.
-
-    Render runs a single Gunicorn process for Socket.IO. Keeping the decoded
-    JSON in that process avoids reparsing several megabytes for every CRM poll
-    and every contact sheet. Callers that mutate data must keep using
-    ``load_data()``, which returns a defensive copy.
-    """
-    global _DATA_CACHE_PAYLOAD, _DATA_CACHE_SIGNATURE
-    signature = _data_file_signature()
+    """Never start an empty database when either persistent file is damaged."""
+    global _DATA_CACHE_PAYLOAD, _DATA_CACHE_SIGNATURE, _DATA_RECOVERED
     with _DATA_CACHE_LOCK:
-        if (_DATA_CACHE_PAYLOAD is not None
-                and _DATA_CACHE_SIGNATURE == signature):
+        signature = _data_file_signature()
+        if (_DATA_CACHE_PAYLOAD is not None and _DATA_CACHE_SIGNATURE == signature
+                and not _DATA_RECOVERED):
             return _DATA_CACHE_PAYLOAD
-
-        data = None
-        if os.path.exists(DATA_FILE):
-            try:
-                with open(DATA_FILE, "r", encoding="utf-8") as f:
-                    data = _normalize_data_payload(json.load(f))
-            except (json.JSONDecodeError, OSError):
-                # fichier corrompu/inaccessible : on tente d'abord une restauration auto via backup
-                backup_path = f"{DATA_FILE}.bak"
-                if os.path.exists(backup_path):
-                    try:
-                        with open(backup_path, "r", encoding="utf-8") as backup:
-                            data = _normalize_data_payload(json.load(backup))
-                    except (json.JSONDecodeError, OSError):
-                        data = None
-
-                # sinon on garde une copie puis on repart proprement
-                if data is None:
-                    try:
-                        os.replace(DATA_FILE, f"{DATA_FILE}.corrupted")
-                    except OSError:
-                        pass
+        damaged = False
+        try:
+            data = _read_store(DATA_FILE)
+        except UnreadableStore as error:
+            if isinstance(error.__cause__, OSError):
+                raise
+            data = None
+            damaged = True
+        recovered = False
         if data is None:
-            data = {
-                key: value.copy() if isinstance(value, (list, dict)) else value
-                for key, value in DEFAULT_DATA.items()
-            }
+            data = _read_store(f"{DATA_FILE}.bak")
+            if data is not None:
+                recovered = True
+                app.logger.error("CRM loading backup; check primary store and recent changes")
+            elif damaged or (_DATA_CACHE_SIGNATURE and _DATA_CACHE_SIGNATURE[0] == signature[0]
+                             and (_DATA_CACHE_SIGNATURE[1] is not None or _DATA_RECOVERED)):
+                raise UnreadableStore()
+            else:
+                data = copy.deepcopy(DEFAULT_DATA)
+        _DATA_RECOVERED = recovered
         _DATA_CACHE_PAYLOAD = data
-        _DATA_CACHE_SIGNATURE = _data_file_signature()
-        return _DATA_CACHE_PAYLOAD
+        _DATA_CACHE_SIGNATURE = signature
+        return data
 
 
 def load_data():
-    """Return an isolated mutable copy for legacy read/modify/write callers."""
-    return copy.deepcopy(_load_data_snapshot())
+    """Return a private mutable copy and retain its immutable starting point."""
+    return WorkingData(_load_data_snapshot())
 
 
 def _callback_lifecycle_revision(entry):
@@ -1560,7 +1576,7 @@ def _preserve_newer_callback_lifecycle(data, persisted):
 
 
 def _save_data_unlocked(data):
-    global _DATA_CACHE_PAYLOAD, _DATA_CACHE_SIGNATURE
+    global _DATA_CACHE_PAYLOAD, _DATA_CACHE_SIGNATURE, _DATA_RECOVERED
     os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
 
     # Conserver une sauvegarde de sécurité sans recopier plusieurs mégaoctets à
@@ -1569,17 +1585,26 @@ def _save_data_unlocked(data):
     data_path = os.path.abspath(DATA_FILE)
     now = time.monotonic()
     last_backup = _DATA_BACKUP_TIMES.get(data_path, 0)
-    if (os.path.exists(DATA_FILE)
-            and (not last_backup
-                 or now - last_backup >= _DATA_BACKUP_INTERVAL_SECONDS)):
-        backup_file = f"{DATA_FILE}.bak"
+    if (not _DATA_RECOVERED and os.path.exists(DATA_FILE)
+            and (not last_backup or now - last_backup >= _DATA_BACKUP_INTERVAL_SECONDS)):
+        backup_tmp = None
         try:
-            # Une copie flux-à-flux évite de conserver une deuxième version du
-            # gros fichier JSON en mémoire pendant chaque écriture CRM.
-            shutil.copyfile(DATA_FILE, backup_file)
+            # Never truncate the last valid backup, even if a copy is interrupted.
+            with tempfile.NamedTemporaryFile(dir=os.path.dirname(DATA_FILE),
+                                             suffix=".tmp", delete=False) as handle:
+                backup_tmp = handle.name
+                shutil.copyfile(DATA_FILE, backup_tmp)
+                os.fsync(handle.fileno())
+            os.replace(backup_tmp, f"{DATA_FILE}.bak")
             _DATA_BACKUP_TIMES[data_path] = now
         except OSError:
-            pass
+            app.logger.exception("CRM backup failed; previous backup retained")
+        finally:
+            if backup_tmp:
+                try:
+                    os.unlink(backup_tmp)
+                except FileNotFoundError:
+                    pass
 
     temp_file = None
     try:
@@ -1599,12 +1624,12 @@ def _save_data_unlocked(data):
             f.flush()
             os.fsync(f.fileno())
 
-        os.replace(temp_file, DATA_FILE)
+        next_snapshot = storage_snapshot(dict(data), _DATA_CACHE_PAYLOAD)
         with _DATA_CACHE_LOCK:
-            # Reuse only unchanged read-only cached subtrees. The mutable
-            # caller and older readers must remain isolated after this save.
-            _DATA_CACHE_PAYLOAD = storage_snapshot(data, _DATA_CACHE_PAYLOAD)
+            os.replace(temp_file, DATA_FILE)
+            _DATA_CACHE_PAYLOAD = next_snapshot
             _DATA_CACHE_SIGNATURE = _data_file_signature()
+            _DATA_RECOVERED = False
     finally:
         if temp_file and os.path.exists(temp_file):
             try:
@@ -1621,6 +1646,13 @@ def save_data(data):
     with _DATA_WRITE_LOCK:
         persisted = _load_data_snapshot()
         _preserve_newer_callback_lifecycle(data, persisted)
+        working = data if isinstance(data, WorkingData) else None
+        local_base = None
+        if working is not None and working.base is not persisted:
+            data = reconcile(working.base, dict(working), persisted)
+            # Some legacy paths save the same mutable object several times.
+            # Its own baseline must not claim changes made by another writer.
+            local_base = storage_snapshot(dict(working), working.base)
         # Legacy callers can save an older contact snapshot after a colleague replies.
         # Only the dedicated thread endpoints write messages; use their latest version.
         if dossier_threads.KEY in persisted or dossier_threads.KEY in data:
@@ -1628,7 +1660,9 @@ def save_data(data):
                 persisted.get(dossier_threads.KEY, {}), data.get("crm_contacts", []), _CRM_MERGED_CONTACT.get(),
             )
             data = {**data, dossier_threads.KEY: threads}
-        return _save_data_unlocked(data)
+        _save_data_unlocked(data)
+        if working is not None:
+            working.base = local_base if local_base is not None else _DATA_CACHE_PAYLOAD
 
 
 def supprimer_fichier(filename):
@@ -5210,7 +5244,7 @@ def _secretariat_ai_context(formation_code):
     """Use the same course, sessions and reference tariffs as the call sheet."""
     if formation_code not in SECRETARIAT_FORMATIONS:
         return None
-    course = next(item for item in _secretariat_catalogue(load_data()) if item["code"] == formation_code)
+    course = next(item for item in _secretariat_catalogue(_load_data_snapshot()) if item["code"] == formation_code)
     price = " · ".join(f"{year} : {_eur_display(amount)}" for year, amount in course["session_fees"].items())
     return {
         **course, "nom": course["label"], "price": price or course["price"],
@@ -9922,7 +9956,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261211-devis-modeles"
+CRM_ASSET_VERSION = "20261212-crm-mobile-1"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -13645,7 +13679,7 @@ def _crm_relance_date(value, *, weekdays_only=False):
         raise ValueError("La date de relance est invalide.") from exc
     if weekdays_only and _crm_relance_date_is_unavailable(parsed):
         raise ValueError(CRM_RELANCE_UNAVAILABLE_MESSAGE)
-    return normalized
+    return parsed.isoformat()
 
 
 def _crm_relance_motif(value):
@@ -13698,6 +13732,7 @@ def _crm_ensure_relances(contact):
         status = str(item.get("status") or "scheduled").strip()
         if status not in CRM_RELANCE_STATUSES:
             status = "scheduled"
+        if item.get("status") != status:
             item["status"] = status
             changed = True
         if status == "cancelled":
@@ -13747,7 +13782,7 @@ def _crm_ensure_relances(contact):
         contact["relance_date"] = ""
         changed = True
     if legacy_date and legacy_date not in cancelled_dates and not any(
-        item.get("status") == "scheduled" and item.get("scheduled_date") == legacy_date
+        item.get("scheduled_date") == legacy_date
         for item in normalized
     ):
         normalized.insert(0, {
@@ -15395,7 +15430,7 @@ def _crm_send_ft_refusal_messages(data, contact, *, scope="", decision=None):
     return delivery
 
 
-def _crm_ai(system_prompt, user_prompt, max_tokens=500):
+def _crm_ai(system_prompt, user_prompt, max_tokens=500, *, json_object=False):
     """Single, testable entry point for the CRM writing assistants."""
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("OPENAI_API_KEY non configurée")
@@ -15405,7 +15440,10 @@ def _crm_ai(system_prompt, user_prompt, max_tokens=500):
         messages=[{"role": "system", "content": system_prompt},
                   {"role": "user", "content": user_prompt}],
         temperature=0.2, max_tokens=max_tokens,
+        **({"response_format": {"type": "json_object"}} if json_object else {}),
     )
+    if json_object:
+        return _candidate_ai_content(response)
     result = (response.choices[0].message.content or "").strip()
     if not result:
         raise ValueError("Réponse vide du service IA")
@@ -18929,19 +18967,20 @@ def _crm_prepared_read_model():
         return data
 
 
-def _crm_persist_prepared_contact_if_idle(prepared_contact):
+def _crm_persist_prepared_contact_if_idle(prepared_contact, model_key=None):
     """Persist a one-time legacy migration without ever waiting behind Intégrale EDOF."""
     acquired = _CRM_RECONCILIATION_LOCK.acquire(blocking=False)
     if not acquired:
         return False
     try:
-        model_key = _CRM_READ_MODEL_KEY
-        if not model_key or model_key[0] != _data_file_signature():
+        if not model_key or model_key != _CRM_READ_MODEL_KEY or model_key[0] != _data_file_signature():
             return False
         stored = _crm_contact(_load_data_snapshot(), prepared_contact.get("id"))
         if stored is None or stored == prepared_contact:
             return False
         data = load_data()
+        if model_key[0] != _data_file_signature():
+            return False
         stored = _crm_contact(data, prepared_contact.get("id"))
         index = data["crm_contacts"].index(stored)
         data["crm_contacts"][index] = copy.deepcopy(prepared_contact)
@@ -19212,11 +19251,13 @@ def crm_contacts():
             data = _crm_prepared_read_model()
             contacts = _crm_workspace_contacts(data, section)
         else:
+            source_key = _data_file_signature()
             data = load_data()
             contacts, changed = _crm_contacts_payload(data)
             if changed:
                 with _CRM_RECONCILIATION_LOCK:
-                    save_data(data)
+                    if source_key == _data_file_signature():
+                        save_data(data)
         return jsonify(contacts)
 
     with _CRM_RECONCILIATION_LOCK:
@@ -19342,6 +19383,7 @@ def crm_contact_updates():
 
 @app.delete("/api/crm/database")
 @login_required
+@_crm_serialized
 def crm_delete_database():
     """Efface les données des prospects sans toucher aux autres outils du site."""
     if (current_user() or {}).get("role") != "admin":
@@ -19363,13 +19405,14 @@ def crm_delete_database():
 @app.get("/api/crm/inbound-requests/pending")
 @login_required
 def crm_pending_inbound_requests():
-    data = load_data()
+    data = _load_data_snapshot()
     return jsonify([row for row in data.get("crm_inbound_requests", [])
                     if row.get("status") == "pending_review"])
 
 
 @app.post("/api/crm/inbound-requests/<request_id>/resolve")
 @login_required
+@_crm_serialized
 def crm_resolve_inbound_request(request_id):
     """Résout explicitement une correspondance sans jamais modifier la fiche cible."""
     data = load_data(); payload = request.get_json(silent=True) or {}
@@ -19697,6 +19740,7 @@ def crm_development_support():
 
 @app.post("/api/crm/statuses")
 @login_required
+@_crm_serialized
 def crm_add_status():
     data = load_data(); label = str((request.get_json(silent=True) or {}).get("label") or "").strip()
     statuses = _crm_statuses(data)
@@ -19708,6 +19752,7 @@ def crm_add_status():
 
 @app.route("/api/crm/statuses/<path:old_label>", methods=["PATCH", "DELETE"])
 @login_required
+@_crm_serialized
 def crm_change_status(old_label):
     data = load_data(); statuses = _crm_statuses(data)
     if old_label not in statuses:
@@ -20010,7 +20055,7 @@ def crm_contact(contact_id):
         source_contact = _crm_contact(data, contact_id)
         if not source_contact:
             return jsonify({"error": "Contact introuvable"}), 404
-        _crm_persist_prepared_contact_if_idle(source_contact)
+        _crm_persist_prepared_contact_if_idle(source_contact, data.get("_crm_read_revision"))
         contact = copy.deepcopy(source_contact)
         snapshot = copy.deepcopy(
             data.get("crm_cnaps_scoring_snapshots", {}).get(str(contact_id))
@@ -20633,6 +20678,8 @@ def crm_relance_no_answer(contact_id, relance_id):
     if not relance:
         return jsonify({"error": "Relance introuvable pour ce contact"}), 404
 
+    if relance.get("delivery_pending"):
+        return jsonify(error="Relance déjà enregistrée. Vérifiez l’envoi du SMS et de l’e-mail avant tout nouvel envoi."), 409
     if relance.get("status") != "scheduled":
         next_relance = next(
             (item for item in contact.get("relances", [])
@@ -20680,16 +20727,26 @@ def crm_relance_no_answer(contact_id, relance_id):
     )
 
     email_template = _crm_relance_email_template(data, email_choice)
-    delivery = _crm_send_appointment_followup(
-        data, contact, "Pas de réponse relance", email_template=email_template,
-    )
+    # Scheduling normalizes the history and replaces the original row.
+    # Persist the claim before either provider can accept a message.
     relance = next(item for item in contact["relances"] if item["id"] == relance_id)
     relance.update({
         "message_template": email_template["nom"],
         "email_model": email_choice,
-        "delivery": delivery,
-        "messages_processed_at": _crm_now(),
+        "delivery_pending": True,
     })
+    contact["updated_at"] = _crm_now()
+    save_data(data)
+    try:
+        delivery = _crm_send_appointment_followup(
+            data, contact, "Pas de réponse relance", email_template=email_template,
+        )
+    except Exception as exc:
+        # Either channel may already have accepted its message. Keep the claim.
+        app.logger.warning("CRM follow-up receipt unavailable error=%s", type(exc).__name__)
+        return jsonify(error="Prochaine relance enregistrée. Envoi à vérifier dans l’historique avant de réessayer."), 502
+    relance.pop("delivery_pending")
+    relance.update({"delivery": delivery, "messages_processed_at": _crm_now()})
     contact["updated_at"] = _crm_now()
     save_data(data)
     return jsonify({
@@ -20703,6 +20760,7 @@ def crm_relance_no_answer(contact_id, relance_id):
 
 @app.route("/api/crm/contacts/<contact_id>/publications", methods=["POST"])
 @login_required
+@_crm_serialized
 def crm_publish_contact_update(contact_id):
     """Publie une note horodatée et signée dans le fil d'actualité de la piste."""
     data = load_data(); contact = _crm_contact(data, contact_id)
@@ -20885,9 +20943,13 @@ def crm_notifications():
 
 @_crm_serialized
 def _crm_mark_notifications_read(email):
+    notification_id = str((request.get_json(silent=True) or {}).get("id") or "")
+    items = _crm_notifications_payload(_load_data_snapshot(), email)
+    if not any(not item.get("read") and (not notification_id or item.get("id") == notification_id)
+               for item in items):
+        return jsonify(items)
     data = load_data()
     items = _crm_notifications_payload(data, email)
-    notification_id = str((request.get_json(silent=True) or {}).get("id") or "")
     waiting_ids = set()
     for item in items:
         if not notification_id or item.get("id") == notification_id:
@@ -20907,6 +20969,7 @@ def _crm_mark_notifications_read(email):
     methods=["PATCH", "DELETE"],
 )
 @login_required
+@_crm_serialized
 def crm_delete_publication(contact_id, publication_id):
     data = load_data(); contact = _crm_contact(data, contact_id)
     publication = _crm_publication(contact, publication_id) if contact else None
@@ -20928,6 +20991,7 @@ def crm_delete_publication(contact_id, publication_id):
 
 @app.route("/api/crm/contacts/<contact_id>/publications/<publication_id>/like", methods=["POST"])
 @login_required
+@_crm_serialized
 def crm_like_publication(contact_id, publication_id):
     data = load_data(); contact = _crm_contact(data, contact_id)
     publication = _crm_publication(contact, publication_id) if contact else None
@@ -20941,6 +21005,7 @@ def crm_like_publication(contact_id, publication_id):
 
 @app.route("/api/crm/contacts/<contact_id>/publications/<publication_id>/comments", methods=["POST"])
 @login_required
+@_crm_serialized
 def crm_comment_publication(contact_id, publication_id):
     data = load_data(); contact = _crm_contact(data, contact_id)
     publication = _crm_publication(contact, publication_id) if contact else None
@@ -20959,6 +21024,7 @@ def crm_comment_publication(contact_id, publication_id):
 
 @app.route("/api/crm/contacts/<contact_id>/publications/<publication_id>/comments/<comment_id>", methods=["DELETE"])
 @login_required
+@_crm_serialized
 def crm_delete_publication_comment(contact_id, publication_id, comment_id):
     data = load_data(); contact = _crm_contact(data, contact_id)
     publication = _crm_publication(contact, publication_id) if contact else None
@@ -20971,6 +21037,7 @@ def crm_delete_publication_comment(contact_id, publication_id, comment_id):
 
 @app.route("/api/crm/contacts/<contact_id>/convertir", methods=["POST"])
 @login_required
+@_crm_serialized
 def crm_convert_contact(contact_id):
     """Convertit une piste dans le CRM sans dépendre d'un service externe."""
     data = load_data(); contact = _crm_contact(data, contact_id)
@@ -22952,7 +23019,7 @@ def report_slow_crm_requests(response):
         app.logger.warning(
             "slow_crm_request method=%s path=%s status=%s duration_ms=%.1f bytes=%s",
             request.method,
-            request.path,
+            request.url_rule.rule if request.url_rule else "unmatched",
             response.status_code,
             duration_ms,
             response.calculate_content_length() or 0,
@@ -22966,8 +23033,10 @@ def compress_crm_json(response):
     if (not request.path.startswith("/api/crm/")
             or response.status_code < 200 or response.status_code >= 300
             or response.mimetype != "application/json"
-            or response.headers.get("Content-Encoding")
-            or "gzip" not in request.headers.get("Accept-Encoding", "").lower()):
+            or response.headers.get("Content-Encoding")):
+        return response
+    response.vary.add("Accept-Encoding")
+    if not request.accept_encodings["gzip"]:
         return response
     body = response.get_data()
     if len(body) < 1024:
@@ -22978,7 +23047,17 @@ def compress_crm_json(response):
     response.set_data(compressed)
     response.headers["Content-Encoding"] = "gzip"
     response.headers["Content-Length"] = str(len(compressed))
-    response.headers["Vary"] = "Accept-Encoding"
+    return response
+
+
+@app.after_request
+def private_crm_responses(response):
+    if request.path.startswith("/api/crm/") or request.endpoint in {"crm", "crm_uppercase"}:
+        # Keep the private bootstrap ETag and stricter export headers.
+        if not response.cache_control.no_store and request.endpoint != "crm_bootstrap":
+            response.headers["Cache-Control"] = "private, no-store"
+        response.vary.add("Cookie")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
     return response
 
 

@@ -116,6 +116,8 @@ def compose_reply(name, content):
     content = re.sub(r"^(?:Je vous remercie|Merci) pour votre message[.!]?\s*", "", content, flags=re.I)
     content = re.sub(r"(?:Je vous souhaite une (?:agréable|excellente|bonne) journée[.!]?\s*)?(?:Bien\s+)?[Cc]ordialement[,.!]?\s*$", "", content).strip()
     content = content.removesuffix("Je vous souhaite une agréable journée.").strip()
+    if not content:
+        raise ValueError("Le brouillon ne contient aucune réponse.")
     greeting = f"Bonjour {name}," if name else "Bonjour,"
     return "\n\n".join(part for part in (greeting, REPLY_INTRO, content, REPLY_CLOSING) if part)
 
@@ -331,20 +333,27 @@ def register(legacy):
             "N’expose pas de note interne. Si une information manque, demande une précision utile ou indique que l’équipe reviendra vers la personne après vérification. "
             "Un souhait de session n’est pas une inscription confirmée. Ne promets pas de délai précis sans consigne explicite."
         )
+        stage = "context"
         try:
             course = legacy._secretariat_ai_context(code) if code in legacy.SECRETARIAT_FORMATIONS else None
-            raw = legacy._crm_ai(system, json.dumps({"appel": facts, "informations_formation": course,
+            prompt = json.dumps({"appel": facts, "informations_formation": course,
                 "annuaire_equipe": reply_team_contacts(instructions),
-                "elements_de_reponse_equipe": instructions.strip()}, ensure_ascii=False), max_tokens=1500)
-            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
+                "elements_de_reponse_equipe": instructions.strip()}, ensure_ascii=False)
+            stage = "provider"
+            raw = legacy._crm_ai(system, prompt, max_tokens=1500, json_object=True)
+            stage = "response"
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I)
             generated = json.loads(raw)
             if not isinstance(generated, dict):
                 raise ValueError("Invalid response")
             subject, body = _validate_message(generated)
             body = compose_reply(name, body)
+            stage = "render"
             return jsonify(subject=subject, body=body, html=render_mail(subject, body))
-        except Exception:
-            app.logger.warning("Callback reply generation unavailable")
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            app.logger.warning("Callback reply generation unavailable stage=%s error=%s status=%s",
+                               stage, type(exc).__name__, status if isinstance(status, int) else "none")
             return jsonify(error="La génération IA est indisponible. Réessayez ou rédigez votre réponse dans le champ ci-dessous."), 502
 
     @app.post("/api/crm/callback-requests/<request_id>/reply-preview")
