@@ -775,11 +775,14 @@
         <div id="submissionChoice" class="submission-choice hidden">
           <input type="hidden" name="version_accord_mesure" value="{{ training_ads_notice_version }}">
           <label for="requestConsent">
-            <input id="requestConsent" name="accord_transmission" type="checkbox" value="avec_mesure" required autocomplete="off">
-            <span>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour répondre à ma demande d'informations. <span id="googleClickNotice">Conformément à la politique de confidentialité, j’autorise Intégrale Academy à vérifier avec Google si l’une de ses publicités m’a amené à remplir ce formulaire.</span></span>
+            <input id="requestConsent" name="accord_transmission" type="checkbox" value="{{ 'sans_mesure' if ads_disabled else 'avec_mesure' }}" required autocomplete="off">
+            <span>En cliquant sur « Envoyer », je consens à transmettre mes informations à Intégrale Academy pour répondre à ma demande d'informations.{% if not ads_disabled %} <span id="googleClickNotice">Conformément à la politique de confidentialité, j’autorise Intégrale Academy à vérifier avec Google si l’une de ses publicités m’a amené à remplir ce formulaire.</span>{% endif %}</span>
           </label>
           <div class="submission-links">
+            {% if not ads_disabled %}
+            <small>Avec votre accord, des cookies de mesure relient le clic à la demande confirmée et, le cas échéant, au RDV ou à l’inscription.</small>
             <button type="button" id="changeClickChoice" aria-controls="requestConsent googleClickNotice">Je confirme sans mesure publicitaire</button>
+            {% endif %}
             <a href="https://integraleacademy.com/politique-confidentialite#cookies" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a>
           </div>
         </div>
@@ -1167,22 +1170,6 @@
         input.disabled = !input.value;
       }
     }
-
-    {% if not ads_disabled and not secretariat %}
-    function startSubmittedClickMeasurement() {
-      if (!['gclid', 'wbraid', 'gbraid'].some(name => googleAdsAttributionFields[name].value)) return;
-      if (document.getElementById('submittedGoogleTag')) return;
-      window.dataLayer = window.dataLayer || [];
-      function gtag() { window.dataLayer.push(arguments); }
-      gtag('consent', 'default', {ad_storage: 'denied', analytics_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'});
-      window.dataLayer.push({'gtm.start': Date.now(), event: 'gtm.js'});
-      const tag = document.createElement('script');
-      tag.id = 'submittedGoogleTag';
-      tag.async = true;
-      tag.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-PKTXJCXF';
-      document.head.appendChild(tag);
-    }
-    {% endif %}
 
     cpfConsulte.addEventListener('change', () => {
       blocCpfMontant.classList.toggle('hidden', cpfConsulte.value !== 'OUI');
@@ -1712,10 +1699,10 @@
     if (requestConsent) {
       const changeChoice = document.getElementById('changeClickChoice');
       const googleNotice = document.getElementById('googleClickNotice');
-      const withGoogle = googleNotice.textContent;
-      const confirmWithoutGoogle = changeChoice.textContent;
+      const withGoogle = googleNotice?.textContent;
+      const confirmWithoutGoogle = changeChoice?.textContent;
       requestConsent.addEventListener('change', updateSubmitButtons);
-      changeChoice.addEventListener('click', () => {
+      changeChoice?.addEventListener('click', () => {
         const confirmingWithoutGoogle = requestConsent.value === 'avec_mesure';
         requestConsent.value = confirmingWithoutGoogle ? 'sans_mesure' : 'avec_mesure';
         // The alternative explicitly confirms transmission only. Opting back into
@@ -1774,7 +1761,6 @@
       }
 
       prepareGoogleClickForSubmission();
-      {% if not ads_disabled and not secretariat %}startSubmittedClickMeasurement();{% endif %}
       // Older browsers can still use the form's normal POST and redirect.
       if (!window.fetch || typeof sendingDialog.showModal !== 'function') {
         hasSubmitted = true;

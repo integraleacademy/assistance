@@ -12,6 +12,7 @@ from email import encoders
 from werkzeug.utils import secure_filename
 import hebergement_reminders
 import vtc_form_audience
+import crm_web_ads
 import crm_external_access
 import crm_dossier_threads as dossier_threads
 from secretariat_catalogue import (
@@ -5406,7 +5407,7 @@ def inscriptions_vtc():
 
 
 TRAINING_ADS_CHOICE = "accord_mesure_google_ads"
-TRAINING_ADS_NOTICE_VERSION = "2026-12-07.3"
+TRAINING_ADS_NOTICE_VERSION = "2026-12-12.1"
 
 
 def _training_form_without_ad_measurement(fields):
@@ -5475,7 +5476,8 @@ def _public_quote_url(quote):
 @app.route("/demande-informations-formations", methods=["GET", "POST"])
 def demande_informations_formations():
     data_store = load_data()
-    ads_disabled = request.args.get("ia_ads") == "off"
+    ads_disabled = (request.args.get("ia_ads") == "off"
+                    or request.headers.get("Sec-GPC") == "1" or request.headers.get("DNT") == "1")
 
     if request.method == "POST":
         form_data = request.form.to_dict()
@@ -5493,8 +5495,8 @@ def demande_informations_formations():
         # Forms already open before the wording change had no version field.
         versions = request.form.getlist("version_accord_mesure")
         notice_version = "2026-12-07.2" if not versions else None
-        if versions == [TRAINING_ADS_NOTICE_VERSION]:
-            notice_version = TRAINING_ADS_NOTICE_VERSION
+        if versions in ([TRAINING_ADS_NOTICE_VERSION], ["2026-12-07.3"]):
+            notice_version = versions[0]
         choice = not is_desk and not ads_disabled and confirmation == ["avec_mesure"] and notice_version is not None
         for key in (TRAINING_ADS_CHOICE, "accord_transmission", "mesure_clic_acceptee_le",
                     "version_accord_mesure", "google_ads_ad_user_data_consent"):
@@ -5853,13 +5855,19 @@ def demande_informations_formations():
                 pass
 
         formation = form_data.get("formation", "")
+        # Issue a measurement receipt only after persistence, never on a draft or an error.
+        as_json = request.accept_mimetypes.best == "application/json"
+        if not as_json and formation == "DESP_VAE":
+            return redirect(DESP_VAE_START_URL)
+        receipt = crm_web_ads.prepare_receipt(
+            form_data, choice and notice_version == TRAINING_ADS_NOTICE_VERSION and formation in PLAN_FORMATIONS
+        )
         confirmation_url = url_for(
             "confirmation_demande_infos", hot="1" if prospect_chaud else "0", formation=formation,
-            poursuivre="1" if formation == "DESP_VAE" else None,
+            poursuivre="1" if formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
         )
-        if request.accept_mimetypes.best == "application/json":
-            return jsonify(confirmation_url=confirmation_url)
-        return redirect(DESP_VAE_START_URL if formation == "DESP_VAE" else confirmation_url)
+        response = jsonify(confirmation_url=confirmation_url) if as_json else redirect(confirmation_url)
+        return crm_web_ads.attach_receipt(response, receipt)
 
     # On a GET, only non-individual campaign labels need to be rendered.
     campaign_labels = {key: request.args.get(key, "")[:512] for key in ("utm_source", "utm_medium", "utm_campaign")}
@@ -6012,15 +6020,17 @@ def autosave_demande_informations_formations():
 def confirmation_demande_infos():
     hot = request.args.get("hot") == "1"
     formation = request.args.get("formation") or ""
-    return render_template(
-        "confirmation_demande_informations.html",
+    receipt = crm_web_ads.read_receipt(formation)
+    response = app.make_response(render_template(
+        "confirmation_demande_informations.html", ads_receipt=receipt,
         formation_label=PLAN_FORMATIONS.get(formation),
         calendly_url=FORMATION_BOOKING_URLS.get(formation) if hot else None,
         vae_url=DESP_VAE_START_URL if formation == "DESP_VAE" else None,
         continuer_vae=formation == "DESP_VAE" and request.args.get("poursuivre") == "1",
         catalogue_url=PUBLIC_CATALOGUE,
         dossier_url=SECRETARIAT_FORMATIONS.get(formation, {}).get("dossier_url", SECRETARIAT_DOSSIER_URL),
-    )
+    ))
+    return crm_web_ads.consume_receipt(response, receipt)
 
 
 @app.route("/api/formation-sessions")

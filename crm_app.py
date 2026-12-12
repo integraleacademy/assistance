@@ -12,7 +12,7 @@ from crm_aircall_caller_context import register_aircall_caller_context
 from crm_aircall_dossier import register_aircall_dossier_actions
 from crm_aircall_lead_capture import register_aircall_lead_capture
 from crm_cnaps_tracking import register_cnaps_tracking_proxy
-from crm_google_ads import register_google_ads_offline_conversions
+from crm_google_ads import offline_measurement_summary, register_google_ads_offline_conversions
 from crm_location_normalization import (
     install_crm_location_normalization,
     install_salesforce_location_guardrails,
@@ -66,7 +66,13 @@ legacy_app._crm_repair_ft_funding_at_startup()
 legacy_app._crm_repair_meta_courses_at_startup()
 legacy_app._crm_register_dossier_email_once()
 legacy_app._crm_register_training_booking_sms_once()
-print("CRM tarifs modèles 2027 — inventaire", price_inventory(legacy_app._load_data_snapshot()), flush=True)
+def _log_startup_indicators():
+    snapshot = legacy_app._load_data_snapshot()
+    print("CRM tarifs modèles 2027 — inventaire", price_inventory(snapshot), flush=True)
+    print("CRM Ads offline", offline_measurement_summary(snapshot), flush=True)
+
+
+_log_startup_indicators()
 register_salesforce_import(app)
 install_salesforce_migration_guardrails(salesforce_migration)
 install_salesforce_status_guardrails(salesforce_migration)

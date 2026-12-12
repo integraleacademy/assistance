@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c1d30">
+  {% if ads_receipt %}
+  <script id="ia-receipt" type="application/json">{{ ads_receipt|tojson }}</script>
+  <script src="{{ url_for('static', filename='training_ads_receipt.js', v='1') }}" defer></script>
+  {% endif %}
   <title>Demande reçue · Intégrale Academy</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='formation_receipt.css', v='accueil3') }}">
   <script src="{{ url_for('static', filename='formation_celebration.js', v='agenda2') }}" defer></script>

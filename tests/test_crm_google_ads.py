@@ -233,3 +233,14 @@ def test_registration_queues_only_real_conversion_activity(monkeypatch):
     legacy.save_data(data)
     assert contact[mod.GOOGLE_ADS_STATE_KEY]["status"] == "blocked"
     assert contact[mod.GOOGLE_ADS_STATE_KEY]["blocked_reason"] == "configuration"
+
+
+def test_offline_summary_never_prints_keys_or_clicks(monkeypatch):
+    configured_env(monkeypatch, GOOGLE_ADS_VALIDATE_ONLY="true", GOOGLE_ADS_CLIENT_SECRET="")
+    summary = mod.offline_measurement_summary({"crm_contacts": [
+        {"gclid": "private-click", mod.GOOGLE_ADS_STATE_KEY: {"status": "sent", "last_error": "secret"}},
+    ]})
+    assert summary == {
+        "enabled": True, "ready": False, "validate_only": True, "missing": ["GOOGLE_ADS_CLIENT_SECRET"],
+        "counts": {"pending": 0, "sent": 1, "validated": 0, "failed": 0, "blocked": 0},
+    }

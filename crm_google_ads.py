@@ -787,6 +787,18 @@ def _integration_counts(data: Mapping[str, Any]) -> dict[str, int]:
     return counts
 
 
+def offline_measurement_summary(data):
+    """Health indicators only. Never log credentials, request details or click IDs."""
+    config = GoogleAdsConfig.from_env()
+    return {
+        "enabled": config.enabled,
+        "ready": config.ready,
+        "validate_only": config.validate_only,
+        "missing": config.missing_environment_variables(),
+        "counts": _integration_counts(data),
+    }
+
+
 def register_google_ads_offline_conversions(legacy_app: Any) -> None:
     """Patch the legacy CRM and register protected diagnostics/retry endpoints."""
     if getattr(legacy_app, "_google_ads_offline_conversions_registered", False):
