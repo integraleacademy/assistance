@@ -357,3 +357,97 @@ def test_slow_traces_use_route_template(caplog):
         crm.report_slow_crm_requests(crm.app.response_class("ok"))
     assert "/api/crm/contacts/<contact_id>" in caplog.text
     assert "private-id" not in caplog.text
+
+
+def _traces(capsys, caplog):
+    captured = capsys.readouterr()
+    return captured.out + captured.err + caplog.text
+
+
+def test_salesforce_submits_without_tracing_the_form(monkeypatch, capsys, caplog):
+    from types import SimpleNamespace
+    sent = []
+    marker = "prospect-confidentiel@example.test"
+    monkeypatch.setattr(crm.requests, "post", lambda *a, **k: sent.append(k["data"])
+                        or SimpleNamespace(status_code=201, text="provider-private"))
+    crm.creer_piste_salesforce({"mail": marker, "formation": "APS"})
+    assert len(sent) == 1 and marker in sent[0]["description"]
+    logs = _traces(capsys, caplog)
+    assert marker not in logs and "provider-private" not in logs
+
+
+@pytest.mark.parametrize("transport", ["email", "sms"])
+@pytest.mark.parametrize("offline", [True, False])
+def test_provider_diagnostics_exclude_payloads(monkeypatch, capsys, caplog, transport, offline):
+    from types import SimpleNamespace
+    monkeypatch.setenv("BREVO_API_KEY", "unit-test")
+    monkeypatch.setenv("BREVO_SENDER_EMAIL", "sender@example.test")
+
+    def provider(*a, **k):
+        if offline:
+            raise OSError("private-marker")
+        return SimpleNamespace(status_code=400, text="private-marker")
+
+    monkeypatch.setattr(crm.requests, "post", provider)
+    if transport == "email":
+        assert not crm._send_email_brevo("qa@example.test", "Test", "Test", "Test")
+    else:
+        assert not crm.send_sms("+33600000000", "Test")
+    assert "private-marker" not in _traces(capsys, caplog)
+
+
+def test_online_chat_exception_keeps_question_out_of_logs(monkeypatch, capsys, caplog):
+    import openai
+    monkeypatch.setenv("OPENAI_API_KEY", "unit-test")
+
+    def offline(**kwargs):
+        raise RuntimeError("private-response")
+
+    monkeypatch.setattr(openai, "OpenAI", offline)
+    response = crm.app.test_client().post("/api/chat", json={"message": "private-question"})
+    assert response.status_code == 200 and "indisponible" in response.json["reply"]
+    logs = _traces(capsys, caplog)
+    assert "private-question" not in logs and "private-response" not in logs
+
+
+@pytest.mark.parametrize("channel", ["sms", "email"])
+def test_uncertain_channel_prevents_retransmission(isolated, monkeypatch, channel):
+    import smtplib
+    seed()
+    data = crm.load_data()
+    data["crm_contacts"][0].update(
+        statut="A relancer", relance_date="2027-01-05",
+        relances=[dict(id="r1", status="scheduled", scheduled_date="2027-01-05")],
+        telephone="+33600000000", mail="qa@example.test",
+    )
+    data["crm_sms_templates"] = [dict(id="t", nom="Pas de réponse relance", contenu="Test")]
+    crm.save_data(data)
+    sends = []
+
+    class FakeSMTP:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def login(self, *args):
+            pass
+
+        def send_message(self, message):
+            sends.append("email")
+            if channel == "email":
+                raise smtplib.SMTPServerDisconnected("receipt lost")
+
+    monkeypatch.setenv("SMTP_USER", "sender@example.test")
+    monkeypatch.setattr(crm.smtplib, "SMTP_SSL", lambda *a, **k: FakeSMTP())
+    monkeypatch.setattr(crm, "_send_email_brevo", lambda *a, **k: sends.append("retry") or True)
+    monkeypatch.setattr(crm, "send_sms", lambda *a: sends.append("sms") or (None if channel == "sms" else True))
+    url = "/api/crm/contacts/one/relances/r1/sans-reponse"
+    payload = {"next_date": "2027-01-12"}
+    first = staff().post(url, json=payload)
+    assert sends == ["sms", "email"]
+    assert first.status_code == 502 and "vérifier" in first.json["error"]
+    assert staff().post(url, json=payload).status_code == 409
+    assert sends == ["sms", "email"]
+    assert crm.load_data()["crm_contacts"][0]["relance_date"] == "2027-01-12"

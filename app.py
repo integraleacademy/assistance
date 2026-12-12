@@ -1,6 +1,6 @@
 from flask import Flask, render_template, request, send_file, send_from_directory, url_for, redirect, abort, jsonify, has_app_context
 from flask import render_template_string
-import json, os, datetime, uuid, pytz, smtplib, re, copy, unicodedata, tempfile, traceback, html, base64, hashlib, hmac, time, sqlite3, threading, shutil, gzip, mimetypes, io, zipfile
+import json, os, datetime, uuid, pytz, smtplib, re, copy, unicodedata, tempfile, html, base64, hashlib, hmac, time, sqlite3, threading, shutil, gzip, mimetypes, io, zipfile
 import html as html_module
 from html.parser import HTMLParser
 from urllib.parse import quote, urlencode, urlparse
@@ -234,7 +234,6 @@ def _crm_create_contact_from_vae_simulation(data, nom, prenom, mail, telephone,
 
 
 def creer_piste_salesforce(form):
-    print("FORMULAIRE RECU:", dict(form))
     formulaire_abandonne = _est_payload_formulaire_abandonne(form)
     description = "\n".join([
         f"{key} : {value}"
@@ -309,18 +308,12 @@ def creer_piste_salesforce(form):
         data[SALESFORCE_CHOIX_DIRIGEANT_DESP_FIELD] = choix_dirigeant_desp
 
     try:
-        print("ENVOI SALESFORCE WEB-TO-LEAD:", SALESFORCE_URL)
-        print("WEB TO LEAD ENDPOINT OK:", "/servlet/servlet.WebToLead" in SALESFORCE_URL)
-        print("WEB TO LEAD DATA SENT:", data)
-        print("LEAD SOURCE SENT:", data.get("lead_source"))
-        print("INFOS COMPLEMENTAIRES SENT:", data.get("00NSa00000GcKVx"))
-        print("CHOIX DIRIGEANT DESP SENT:", data.get("00NSa00000KDPJd"))
-        print("WEB TO LEAD FIELDS SENT:", list(data.keys()))
         response = requests.post(SALESFORCE_URL, data=data, timeout=10)
-        print("SALESFORCE STATUS:", response.status_code)
-        print("SALESFORCE RESPONSE:", response.text)
+        log_status = app.logger.warning if response.status_code >= 400 else app.logger.info
+        log_status("Salesforce web-to-lead status=%s", response.status_code)
     except Exception as e:
-        print("Erreur envoi Salesforce:", e)
+        app.logger.warning("Salesforce web-to-lead error=%s", type(e).__name__)
+
 
 def _add_one_month(d: _date) -> _date:
     y = d.year + (1 if d.month == 12 else 0)
@@ -1761,7 +1754,7 @@ def _attach_logo(related_part):
                 img.add_header("Content-Disposition", "inline", filename="logo.png")
                 related_part.attach(img)
     except Exception as e:
-        print("⚠️ Impossible d’attacher le logo :", e)
+        print("⚠️ Impossible d’attacher le logo :", type(e).__name__)
 
 def _email_recipients(to_emails):
     if isinstance(to_emails, (list, tuple, set)):
@@ -1824,11 +1817,11 @@ def _send_email_brevo(to_emails, subject, plain_text, html_body, attachments_pat
         if 200 <= response.status_code < 300:
             print("✅ Email envoyé via le secours Brevo")
             return True
-        print("❌ Erreur envoi email Brevo :", response.status_code, response.text)
+        app.logger.warning("Brevo email status=%s", response.status_code)
     except Exception as e:
         if (_HEBERGEMENT_REMINDER_DELIVERY.get() or _CALLBACK_EMAIL_DELIVERY.get()) and not isinstance(e, requests.ConnectTimeout):
             raise hebergement_reminders.DeliveryUncertain("Réponse Brevo non reçue") from e
-        print("❌ Erreur envoi email Brevo :", e)
+        print("❌ Erreur envoi email Brevo :", type(e).__name__)
     return False
 
 
@@ -1897,7 +1890,7 @@ def send_email_html(to_emails, subject, plain_text, html_body, attachments_paths
             # case falling back to Brevo risks delivering the same refusal twice.
             app.logger.warning("FT SMTP submission ended unexpectedly; fallback blocked")
             return submission_accepted
-        print("❌ Erreur envoi email SMTP :", e)
+        print("❌ Erreur envoi email SMTP :", type(e).__name__)
         return _send_email_brevo(
             recipients,
             subject,
@@ -2144,15 +2137,15 @@ def send_sms(to_phone: str, body: str) -> bool | None:
             headers=headers,
             timeout=10,
         )
-        print("BREVO SMS STATUS:", response.status_code)
-        print("BREVO SMS RESPONSE:", response.text)
+        log_status = app.logger.warning if response.status_code >= 400 else app.logger.info
+        log_status("Brevo SMS status=%s", response.status_code)
         if response.status_code >= 500 or response.status_code == 408:
             return None
         return 200 <= response.status_code < 300
     except requests.exceptions.ConnectTimeout:
         return False
     except Exception as e:
-        print("❌ Erreur envoi SMS Brevo :", e)
+        print("❌ Erreur envoi SMS Brevo :", type(e).__name__)
         return None
 
 
@@ -5832,7 +5825,7 @@ def demande_informations_formations():
         try:
             email_sent = send_email_html(form_data.get("mail"), email_subject, plain, html)
         except Exception as e:
-            print("❌ Erreur inattendue envoi email demande informations formations :", e)
+            print("❌ Erreur inattendue envoi email demande informations formations :", type(e).__name__)
             email_sent = False
 
         if email_sent:
@@ -5863,7 +5856,7 @@ def demande_informations_formations():
                     demande_entry.get("sms_body", ""),
                 )
         except Exception as e:
-            print("❌ Erreur envoi SMS demande informations formations :", e)
+            print("❌ Erreur envoi SMS demande informations formations :", type(e).__name__)
             demande_entry["sms_error"] = datetime.datetime.now(pytz.timezone("Europe/Paris")).strftime("%d/%m/%Y %H:%M")
             _crm_activity(crm_contact, "erreur", "Échec du SMS automatique", str(e))
         crm_contact["updated_at"] = _crm_now()
@@ -6085,7 +6078,6 @@ def api_chat():
 
         data = request.get_json(silent=True) or {}
         message = (data.get("message") or "").strip()
-        print("Message reçu:", message, flush=True)
 
         if not message:
             return jsonify({"reply": "Veuillez écrire une question."}), 200
@@ -6121,8 +6113,7 @@ def api_chat():
         return jsonify({"reply": reply}), 200
 
     except Exception as e:
-        print("ERREUR /api/chat:", str(e), flush=True)
-        print(traceback.format_exc(), flush=True)
+        app.logger.warning("Chat provider error=%s", type(e).__name__)
         return jsonify({"reply": "Désolé, l’IA est momentanément indisponible."}), 200
 
 
@@ -6374,7 +6365,7 @@ def create_admin_devis_rappel():
     try:
         envoyer_mail_formulaire_rappel_admin(entry)
     except Exception as e:
-        print("⚠️ Erreur envoi mail formulaire rappel admin:", e)
+        print("⚠️ Erreur envoi mail formulaire rappel admin:", type(e).__name__)
     return jsonify({"ok": True, "item": entry})
 
 
@@ -7531,7 +7522,7 @@ def data_json():
         return {"a_traiter": count}, 200, headers
 
     except Exception as e:
-        print("⚠️ Erreur /data.json :", e)
+        print("⚠️ Erreur /data.json :", type(e).__name__)
         return {"a_traiter": -1, "error": str(e)}, 500, {
             "Access-Control-Allow-Origin": "*"
         }
@@ -7604,13 +7595,13 @@ def rappel():
             )
             send_email_html(mail, sujet, plain, html)
         except Exception as e:
-            print("⚠️ Erreur envoi mail rappel :", e)
+            print("⚠️ Erreur envoi mail rappel :", type(e).__name__)
 
         # 📨 Notification interne à Mohamed
         try:
             envoyer_mail_attribution_mohamed(new_demande)
         except Exception as e:
-            print("⚠️ Erreur envoi mail Mohamed :", e)
+            print("⚠️ Erreur envoi mail Mohamed :", type(e).__name__)
 
         # 🔁 Redirections automatiques selon la formation choisie
         if formation == "Chauffeur VTC":
@@ -14809,7 +14800,8 @@ def _send_secretariat_information_messages(data, entry, contact, *, only=None):
         else:
             entry[status_key] = "failed"
             entry[error_key] = entry.get(error_key) or "Le fournisseur a refusé ou n’a pas confirmé l’envoi"
-        print(f"secretariat_delivery submission={entry.get('id')} recipient={_mask_delivery_recipient(recipient, kind)} provider={provider} status={entry[status_key]} error={entry.get(error_key, '')}")
+        app.logger.info("secretariat_delivery channel=%s provider=%s status=%s",
+                        kind, provider, entry[status_key])
         save_data(data)
     return results
 
@@ -15107,7 +15099,7 @@ def _build_secretariat_followup_email(entry, contact, logo_src="cid:integrale-ac
             _crm_ai(system, user, max_tokens=900), fallback, entry, first_name
         )
     except Exception as exc:
-        print("Compte rendu IA indisponible, fallback déterministe :", exc)
+        print("Compte rendu IA indisponible, fallback déterministe :", type(exc).__name__)
         content = fallback
     subject = f"Votre projet {config.get('short') or config['label']} – le résumé de notre échange"
     context = dict(prenom=first_name, formation=config, entry=entry,
@@ -15318,7 +15310,10 @@ def _crm_send_appointment_followup(
         sms_body = _crm_resolve_message_variables(
             sms_template.get("contenu"), contact, data_store=data
         )
-        delivery["sms"] = bool(send_sms(contact.get("telephone"), sms_body))
+        receipt = send_sms(contact.get("telephone"), sms_body)
+        if receipt is None and template_name == "Pas de réponse relance":
+            delivery["sms_uncertain"] = True
+        delivery["sms"] = bool(receipt)
         if delivery["sms"]:
             _crm_activity(contact, "sms", f"SMS « {template_name} » envoyé", sms_body, sms_body)
     if "email" in channels and email_template and contact.get("mail"):
@@ -15330,10 +15325,21 @@ def _crm_send_appointment_followup(
             email_template.get("sujet") or template_name, contact, data_store=data
         )
         plain = html_module.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", email_body))).strip()
-        delivery["email"] = _crm_send_email_html(
-            contact.get("mail"), subject, plain, email_html,
-            template=email_template,
-        )
+        # Never route a possibly accepted SMTP message to a second provider.
+        protected = template_name == "Pas de réponse relance"
+        token = _CALLBACK_EMAIL_DELIVERY.set(True) if protected else None
+        try:
+            delivery["email"] = _crm_send_email_html(
+                contact.get("mail"), subject, plain, email_html,
+                template=email_template,
+            )
+        except hebergement_reminders.DeliveryUncertain:
+            if not protected:
+                raise
+            delivery["email_uncertain"] = True
+        finally:
+            if token is not None:
+                _CALLBACK_EMAIL_DELIVERY.reset(token)
         if delivery["email"]:
             _crm_activity(contact, "email", f"E-mail « {email_template.get('nom') or template_name} » envoyé", subject, email_html)
     return delivery
@@ -19683,7 +19689,7 @@ def crm_development_support():
     except Exception as exc:
         # La collecte de la demande reste prioritaire : une panne IA ne doit pas
         # faire perdre la saisie. Work pourra reformuler le texte lors du traitement.
-        print(f"Support développement — reformulation différée : {exc}", flush=True)
+        print(f"Support développement — reformulation différée : {type(exc).__name__}", flush=True)
         rewritten = actions
         ai_rewritten = False
 
@@ -19697,7 +19703,7 @@ def crm_development_support():
             attachment_upload_id = _crm_upload_notion_attachment(
                 token, notion_version, attachment)
         except (requests.RequestException, RuntimeError, ValueError) as exc:
-            print(f"Support développement — téléversement Notion impossible : {exc}", flush=True)
+            print(f"Support développement — téléversement Notion impossible : {type(exc).__name__}", flush=True)
             return jsonify({
                 "error": (
                     "La pièce jointe n’a pas pu être envoyée à Notion. "
@@ -19728,7 +19734,7 @@ def crm_development_support():
         if not notion_url:
             raise ValueError("Réponse Notion sans URL")
     except (requests.RequestException, RuntimeError, ValueError) as exc:
-        print(f"Support développement — création Notion impossible : {exc}", flush=True)
+        print(f"Support développement — création Notion impossible : {type(exc).__name__}", flush=True)
         return jsonify({"error": "La demande n’a pas pu être créée dans Notion."}), 503
     return jsonify({
         "url": notion_url,
@@ -20745,10 +20751,14 @@ def crm_relance_no_answer(contact_id, relance_id):
         # Either channel may already have accepted its message. Keep the claim.
         app.logger.warning("CRM follow-up receipt unavailable error=%s", type(exc).__name__)
         return jsonify(error="Prochaine relance enregistrée. Envoi à vérifier dans l’historique avant de réessayer."), 502
-    relance.pop("delivery_pending")
+    uncertain = delivery.get("sms_uncertain") or delivery.get("email_uncertain")
+    if not uncertain:
+        relance.pop("delivery_pending")
     relance.update({"delivery": delivery, "messages_processed_at": _crm_now()})
     contact["updated_at"] = _crm_now()
     save_data(data)
+    if uncertain:
+        return jsonify(error="Prochaine relance enregistrée. Envoi à vérifier dans l’historique avant de réessayer."), 502
     return jsonify({
         "contact": _crm_contact_response(contact, data),
         "relance": relance,
@@ -21213,7 +21223,7 @@ def crm_rephrase():
         reformulation = _crm_ai(system_prompt, text)
         return jsonify({"texte": reformulation})
     except Exception as exc:
-        print("Erreur reformulation CRM:", exc)
+        print("Erreur reformulation CRM:", type(exc).__name__)
         return jsonify({"error": "La reformulation est momentanément indisponible"}), 502
 
 
@@ -21344,7 +21354,7 @@ def crm_contact_summary(contact_id):
             json.dumps(dossier, ensure_ascii=False), 600)
         return jsonify({"texte": texte})
     except Exception as exc:
-        print("Erreur synthèse CRM:", exc)
+        print("Erreur synthèse CRM:", type(exc).__name__)
         return jsonify({"error": "La synthèse est momentanément indisponible"}), 502
 
 
@@ -21426,7 +21436,7 @@ def crm_generate_message(contact_id):
         texte = _crm_ai(f"{constraint}, chaleureux et directement utilisable. N'invente aucune information.", f"Dossier: {json.dumps(facts, ensure_ascii=False)}\nObjectif: {context}")
         return jsonify({"texte": texte})
     except Exception as exc:
-        print("Erreur génération message CRM:", exc)
+        print("Erreur génération message CRM:", type(exc).__name__)
         return jsonify({"error": "La génération est momentanément indisponible"}), 502
 
 
