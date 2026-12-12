@@ -350,7 +350,10 @@ def test_frontend_has_shared_cnaps_vae_loading_and_safe_rendering():
         assert message in javascript
 
 
-def test_vae_javascript_renders_french_and_iso_dates_without_second_request():
+@pytest.mark.parametrize(("zone", "local_time"), [("UTC", "07:32"), ("Europe/Paris", "09:32")])
+def test_vae_javascript_renders_french_and_iso_dates_without_second_request(monkeypatch, zone, local_time):
+    # Offset-aware timestamps follow the browser. French dates without offsets stay local.
+    monkeypatch.setenv("TZ", zone)
     javascript = (Path(application.app.root_path) / "static/crm.js").read_text(encoding="utf-8")
     vae_code = javascript[javascript.index("const vaeDates="):javascript.index("function renderGestionError")]
     payload = {
@@ -397,7 +400,7 @@ process.stdout.write(JSON.stringify({{valid,unknownTone,missing,invalid:panel.in
     rendered = json.loads(completed.stdout)
 
     for expected in ("Réception livret 2", "65 %", "27 juil. 2026", "28 juil. 2026, 16:30",
-                     "4 août 2026, 07:32", "15 sept. 2026", "Plusieurs dossiers VAE sont liés (2)"):
+                     f"4 août 2026, {local_time}", "15 sept. 2026", "Plusieurs dossiers VAE sont liés (2)"):
         assert expected in rendered["valid"]
     for forbidden in ("undefined", "null", "Invalid Date", "Gestion Stagiaires est momentanément indisponible"):
         assert forbidden not in rendered["valid"]
