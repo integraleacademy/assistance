@@ -1,5 +1,25 @@
 # Remontée des inscriptions CRM vers Google Ads
 
+## Source HTTPS pour Google Data Manager
+
+Le compte Intégrale Academy **181-883-4145** possède déjà l’action **Inscription formation – CRM** (7728585067). Conserver son réglage secondaire, une conversion par clic et la fenêtre de 90 jours.
+
+1. La variable privée Render `GOOGLE_ADS_DM_KEY` active la source sur le service `assistance`. Générer 32 octets aléatoires indépendants au minimum, encodés en hexadécimal. Ne jamais communiquer cette clé. Sa suppression ferme la source. Une rotation impose de remplacer le mot de passe de lecture dans Google Ads.
+2. Dans le CRM, ouvrir **Administration → Google Ads · Inscriptions** avec un compte administrateur. Les boutons copient l’adresse du CSV, le nom d’utilisateur et un mot de passe dédié à sa lecture. Ce dernier est dérivé de la clé et ne donne aucun accès au CRM interactif.
+3. Associer une source **HTTPS** à l’action existante dans Google Ads Data Manager. Utiliser uniquement le fichier du CRM et l’accès dédié. Choisir les conversions hors connexion par identifiant de clic. Ne pas créer de seconde action.
+4. Associer GCLID, GBRAID, WBRAID, la date et l’heure (ISO 8601 avec décalage), la valeur en euros, la devise et l’identifiant de commande. Si ces champs sont proposés, associer la source de l’événement et les deux consentements. Conserver la personnalisation désactivée.
+5. Planifier une lecture quotidienne. Contrôler la première lecture et les diagnostics dans Google Ads. Un fichier avec ses seuls en-têtes signifie qu’aucune vente admissible n’est disponible. Ne jamais ajouter de conversion fictive.
+
+Seul le passage à **Converti** avec un prix positif et un clic lié à la dernière demande consentie après mise en place de la source peut créer un événement. Le prix est fixé au passage à Converti. L’export exclut les contacts sortis du statut, les retraits d’accord enregistrés, les identifiants modifiés, les ventes de plus de 90 jours et la file historique. Un retrait du flux ne corrige pas rétroactivement une vente déjà importée. Aucun nom, e-mail ou téléphone n’est transmis.
+
+Chaque nouvelle lecture fournit les mêmes identifiants de commande. L’état `available` indique une mise à disposition dans le fichier, sans présumer de la réception par Google. La synthèse accessible dans `/api/crm/google-ads/status` compte les ventes encore admissibles. L’ancienne API reste inactive pendant toute la durée de la connexion HTTPS, y compris les relances manuelles.
+
+Les étapes de connexion sont décrites dans [l’aide HTTPS de Google](https://support.google.com/google-ads/answer/14605515?hl=fr) et [la documentation de préparation des données](https://support.google.com/google-ads-data-manager/answer/14184381?hl=fr).
+
+## Ancienne intégration par API Google Ads
+
+Les instructions suivantes sont archivées pour les anciens déploiements. Ne pas les appliquer au service de production utilisant Data Manager.
+
 Cette intégration transmet une conversion hors ligne à Google Ads lorsqu’une fiche CRM passe réellement au statut **Converti** ou lorsqu’un dossier d’inscription est ouvert dans Gestion stagiaires.
 
 Elle ne dépend ni d’un export Excel, ni de Zapier, ni de Make. Elle utilise directement l’API Google Ads et reste totalement inactive tant que sa configuration Render n’est pas terminée.
