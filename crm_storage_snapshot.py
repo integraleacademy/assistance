@@ -1,8 +1,62 @@
 """Isolated JSON snapshots that reuse unchanged, read-only cached subtrees."""
 import copy
+import json
 
 
 _MISSING = object()
+
+
+def write_compact_json(data, stream):
+    """Keep the original file format, encoding large tables one row at a time.
+
+    JSONEncoder.encode uses the accelerated encoder. Encoding the whole file
+    in one call would also work but would allocate a second full JSON string.
+    """
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+    if not isinstance(data, dict) or not all(type(k) is str for k in data):
+        for chunk in encoder.iterencode(data):
+            stream.write(chunk)
+        return
+    stream.write("{")
+    for i, (key, value) in enumerate(data.items()):
+        if i:
+            stream.write(",")
+        stream.write(encoder.encode(key))
+        stream.write(":")
+        if type(value) is list:
+            stream.write("[")
+            for j, row in enumerate(value):
+                if j:
+                    stream.write(",")
+                stream.write(encoder.encode(row))
+            stream.write("]")
+        else:
+            # Maps of attachments or scores can also span many megabytes.
+            for chunk in encoder.iterencode(value):
+                stream.write(chunk)
+    stream.write("}")
+
+
+def mutable_copy(value, memo=None):
+    """Copy JSON trees without dispatching deepcopy for every key and scalar."""
+    kind = type(value)
+    if kind in (str, int, float, bool, type(None)):
+        return value
+    if memo is None:
+        memo = {}
+    if id(value) in memo:
+        return memo[id(value)]
+    if kind is dict:
+        result = memo[id(value)] = {}
+        for k, item in value.items():
+            result[k] = mutable_copy(item, memo)
+        return result
+    if kind is list:
+        result = memo[id(value)] = []
+        for item in value:
+            result.append(mutable_copy(item, memo))
+        return result
+    return copy.deepcopy(value, memo)
 
 
 def storage_snapshot(value, previous=_MISSING):
@@ -45,7 +99,7 @@ class ConcurrentEdit(RuntimeError):
 class WorkingData(dict):
     """Keep the original immutable snapshot by reference, outside the JSON."""
     def __init__(self, snapshot):
-        super().__init__(copy.deepcopy(snapshot))
+        super().__init__(mutable_copy(snapshot))
         self.base = snapshot
 
     def __deepcopy__(self, memo):

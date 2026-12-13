@@ -1251,7 +1251,8 @@ def test_global_search_only_indexes_visible_contact_fields_and_ranks_names_first
     assert "Object.values(c)" not in javascript
     assert "function contactSearchRank(c,q)" in javascript
     assert "crmActiveContacts().filter(c=>contactMatchesSearch(c,q))" in javascript
-    assert "contactSearchRank(a,q)-contactSearchRank(b,q)" in javascript
+    assert "found=q?topContactMatches(q):recent" in javascript
+    assert "a.rank-b.rank||a.name.localeCompare(b.name,'fr')" in javascript
     assert "filter(contact=>contact&&!contact.archived_at)" in javascript
     assert "normalizeGlobalSearch(label).includes(q)" in javascript
     assert "contactCoordinateSummary(c)" in javascript
@@ -1288,6 +1289,23 @@ assert(contactMatchesSearch(contact,'elodie'),'accent-insensitive name');
 assert(contactMatchesSearch(contact,'example.test'),'email search');
 assert(contactSearchRank(contact,'0612345678')===0,'exact canonical phone ranking');
 assert(contactSearchRank(contact,'0612')===1,'phone prefix ranking');
+const rows=[contact, ...Array.from({{length:30}},(_,i)=>({{
+  prenom:'Essai', nom:'Nom '+i, mail:'martin@example.test'
+}}))];
+const crmActiveContacts=()=>rows;
+const rank=contactSearchRank;
+let calls=0;
+contactSearchRank=(c,q)=>{{calls++;return rank(c,q)}};
+const matches=topContactMatches('martin');
+assert(matches.length===5&&matches[0]===contact,'exact name outranks email');
+assert(calls===rows.length,'rank each matching contact once');
+contact.nom='Durand';
+contact.telephone='07 88 77 66 55';
+assert(!topContactMatches('martin').includes(contact),'do not keep old name');
+assert(topContactMatches('durand')[0]===contact,'in-place name change');
+assert(!contactMatchesSearch(contact,'0612345678'),'discard old phone');
+assert(topContactMatches('+33788776655')[0]===contact,'in-place phone change');
+assert(!contactMatchesSearch({{...contact,commentaires:'private'}},'private'),'no private fields');
 console.log('CRM telephone search normalization: OK');
 """
     completed = subprocess.run(

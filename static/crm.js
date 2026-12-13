@@ -3291,9 +3291,45 @@ const normalizeGlobalSearch=value=>String(value||'').normalize('NFD').replace(/[
 const normalizePhoneSearch=value=>{let digits=String(value||'').replace(/\D/g,''),frenchPrefix=false;if(digits.startsWith('0033')){digits=digits.slice(4);frenchPrefix=true}else if(digits.startsWith('33')){digits=digits.slice(2);frenchPrefix=true}if(frenchPrefix&&digits.length===9)digits=`0${digits}`;return digits};
 const phoneSearchQuery=value=>{const raw=String(value||'').trim();if(!/^[+\d\s().\/-]+$/.test(raw))return'';const digits=normalizePhoneSearch(raw);return digits.length>=3?digits:''};
 const contactSearchFields=c=>[c.prenom,c.nom,c.mail,c.telephone,c.formation,c.lieu,c.statut];
-const searchable=c=>normalizeGlobalSearch(contactSearchFields(c).join(' '));
-const contactMatchesSearch=(contact,query)=>{const normalized=normalizeGlobalSearch(query);if(!normalized)return true;if(searchable(contact).includes(normalized))return true;const phoneQuery=phoneSearchQuery(query);return!!phoneQuery&&normalizePhoneSearch(contact.telephone).includes(phoneQuery)};
-function contactSearchRank(c,q){const phoneQuery=phoneSearchQuery(q),phone=normalizePhoneSearch(c.telephone);if(phoneQuery){if(phone===phoneQuery)return 0;if(phone.startsWith(phoneQuery))return 1;if(phone.includes(phoneQuery))return 2;return 3}const names=[c.nom,c.prenom,displayName(c),`${c.nom||''} ${c.prenom||''}`].map(normalizeGlobalSearch);if(names.some(value=>value===q))return 0;if(names.some(value=>value.startsWith(q)))return 1;if(names.some(value=>value.includes(q)))return 2;return 3}
+// Search only visible fields. The same contact may be edited in place by
+// another user between keystrokes, so invalidate the cached text by value.
+const contactSearchCache=new WeakMap();
+function contactSearchEntry(c){
+ const fields=contactSearchFields(c),cached=contactSearchCache.get(c);
+ if(cached&&fields.every((value,i)=>value===cached.fields[i]))return cached;
+ const entry={fields,text:normalizeGlobalSearch(fields.join(' ')),phone:normalizePhoneSearch(c.telephone)};
+ contactSearchCache.set(c,entry);
+ return entry;
+}
+function contactMatchesSearch(contact,query){
+ const normalized=normalizeGlobalSearch(query);
+ if(!normalized)return true;
+ const entry=contactSearchEntry(contact);
+ if(entry.text.includes(normalized))return true;
+ const phoneQuery=phoneSearchQuery(query);
+ return !!phoneQuery&&entry.phone.includes(phoneQuery);
+}
+function contactSearchRank(c,q){
+ const entry=contactSearchEntry(c),phoneQuery=phoneSearchQuery(q);
+ if(phoneQuery){
+  if(entry.phone===phoneQuery)return 0;
+  if(entry.phone.startsWith(phoneQuery))return 1;
+  return entry.phone.includes(phoneQuery)?2:3;
+ }
+ entry.name??=displayName(c);
+ entry.names??=[c.nom,c.prenom,entry.name,`${c.nom||''} ${c.prenom||''}`].map(normalizeGlobalSearch);
+ if(entry.names.some(value=>value===q))return 0;
+ if(entry.names.some(value=>value.startsWith(q)))return 1;
+ return entry.names.some(value=>value.includes(q))?2:3;
+}
+function topContactMatches(q){
+ // Rank each candidate once, never inside the sort comparator.
+ return crmActiveContacts().filter(c=>contactMatchesSearch(c,q)).map(c=>{
+  const entry=contactSearchEntry(c);
+  entry.name??=displayName(c);
+  return {contact:c,rank:contactSearchRank(c,q),name:entry.name};
+ }).sort((a,b)=>a.rank-b.rank||a.name.localeCompare(b.name,'fr')).slice(0,5).map(row=>row.contact);
+}
 const prepareGlobalContactLinks=()=>document.querySelectorAll('button[data-global-id]').forEach(button=>{const link=document.createElement('a');link.dataset.globalId=button.dataset.globalId;link.href=contactSheetUrl(button.dataset.globalId);link.target='_blank';link.rel='noopener';link.innerHTML=button.innerHTML;button.replaceWith(link)});
 new MutationObserver(prepareGlobalContactLinks).observe(globalResults,{childList:true});
 async function refreshCrmSectionData(section){
@@ -3329,7 +3365,7 @@ document.querySelectorAll('.sidebar a[data-nav]').forEach(link=>link.addEventLis
  navigateCrmSection(link.dataset.nav,link.href,link.dataset.label);
 }));
 globalResults.addEventListener('click',event=>{const link=event.target.closest('a[data-global-id]');if(!link)return;const contact=contacts.find(item=>String(item.id)===link.dataset.globalId);if(contact)saveRecent(contact);globalSearch.value='';globalResults.classList.remove('open')});
-const searchPages=C.external_meta?[]:[['Accueil','accueil','/crm'],['Calendrier','calendrier','/crm/calendrier'],['Notifications','notifications','/crm/notifications'],['Fil dossiers','fil-dossiers','/crm/fil-dossiers'],['Fil actu','fil-actu','/crm/fil-actu'],['Pistes','pistes','/crm/pistes'],['Relances','relances','/crm/relances'],['Inscrits','inscrits','/crm/inscrits'],['Disqualifiés','disqualifies','/crm/disqualifies'],['Contacts','contacts','/crm/contacts'],['Modèles','modeles','/crm/modeles']];const recentSearches=()=>JSON.parse(localStorage.getItem('crm-recent-searches')||'[]');const saveRecent=c=>{const next=[c.id,...recentSearches().filter(id=>id!==c.id)].slice(0,5);localStorage.setItem('crm-recent-searches',JSON.stringify(next))};function renderGlobalSearch(){const q=normalizeGlobalSearch(globalSearch.value),recent=recentSearches().map(id=>contacts.find(c=>c.id===id)).filter(contact=>contact&&!contact.archived_at).slice(0,5),found=q?crmActiveContacts().filter(c=>contactMatchesSearch(c,q)).sort((a,b)=>contactSearchRank(a,q)-contactSearchRank(b,q)||displayName(a).localeCompare(displayName(b),'fr')).slice(0,5):recent,pageFound=q?searchPages.filter(([label])=>normalizeGlobalSearch(label).includes(q)).slice(0,5):[];globalResults.innerHTML=(found.length&&!q?'<p>5 dernières pistes consultées</p>':'')+found.map(c=>`<button data-global-id="${c.id}"><span class="avatar">${initials(c)}</span><span>${globalContactName(c)}<small>${esc(c.formation||'Dossier')} · ${esc(c.statut)} · ${esc(contactCoordinateSummary(c))}</small></span></button>`).join('')+pageFound.map(([label,section,url])=>`<button data-global-page="${section}" data-global-url="${url}"><span class="avatar page-avatar">⌁</span><span><b>${esc(label)}</b><small>Ouvrir la rubrique CRM</small></span></button>`).join('')||(q?'<p>Aucun résultat trouvé</p>':'');globalResults.classList.toggle('open',!!q||!!found.length);document.querySelectorAll('[data-global-id]').forEach(b=>b.onclick=()=>{const c=contacts.find(x=>x.id===b.dataset.globalId);if(c)saveRecent(c);globalSearch.value='';globalResults.classList.remove('open');showContact(b.dataset.globalId)});document.querySelectorAll('[data-global-page]').forEach(b=>b.onclick=()=>{globalSearch.value='';globalResults.classList.remove('open');navigateCrmSection(b.dataset.globalPage,b.dataset.globalUrl)})}globalSearch.onfocus=()=>withCrmWorkspace(renderGlobalSearch);globalSearch.oninput=globalSearch.onfocus;
+const searchPages=C.external_meta?[]:[['Accueil','accueil','/crm'],['Calendrier','calendrier','/crm/calendrier'],['Notifications','notifications','/crm/notifications'],['Fil dossiers','fil-dossiers','/crm/fil-dossiers'],['Fil actu','fil-actu','/crm/fil-actu'],['Pistes','pistes','/crm/pistes'],['Relances','relances','/crm/relances'],['Inscrits','inscrits','/crm/inscrits'],['Disqualifiés','disqualifies','/crm/disqualifies'],['Contacts','contacts','/crm/contacts'],['Modèles','modeles','/crm/modeles']];const recentSearches=()=>JSON.parse(localStorage.getItem('crm-recent-searches')||'[]');const saveRecent=c=>{const next=[c.id,...recentSearches().filter(id=>id!==c.id)].slice(0,5);localStorage.setItem('crm-recent-searches',JSON.stringify(next))};function renderGlobalSearch(){const q=normalizeGlobalSearch(globalSearch.value),recent=recentSearches().map(id=>contacts.find(c=>c.id===id)).filter(contact=>contact&&!contact.archived_at).slice(0,5),found=q?topContactMatches(q):recent,pageFound=q?searchPages.filter(([label])=>normalizeGlobalSearch(label).includes(q)).slice(0,5):[];globalResults.innerHTML=(found.length&&!q?'<p>5 dernières pistes consultées</p>':'')+found.map(c=>`<button data-global-id="${c.id}"><span class="avatar">${initials(c)}</span><span>${globalContactName(c)}<small>${esc(c.formation||'Dossier')} · ${esc(c.statut)} · ${esc(contactCoordinateSummary(c))}</small></span></button>`).join('')+pageFound.map(([label,section,url])=>`<button data-global-page="${section}" data-global-url="${url}"><span class="avatar page-avatar">⌁</span><span><b>${esc(label)}</b><small>Ouvrir la rubrique CRM</small></span></button>`).join('')||(q?'<p>Aucun résultat trouvé</p>':'');globalResults.classList.toggle('open',!!q||!!found.length);document.querySelectorAll('[data-global-id]').forEach(b=>b.onclick=()=>{const c=contacts.find(x=>x.id===b.dataset.globalId);if(c)saveRecent(c);globalSearch.value='';globalResults.classList.remove('open');showContact(b.dataset.globalId)});document.querySelectorAll('[data-global-page]').forEach(b=>b.onclick=()=>{globalSearch.value='';globalResults.classList.remove('open');navigateCrmSection(b.dataset.globalPage,b.dataset.globalUrl)})}globalSearch.onfocus=()=>withCrmWorkspace(renderGlobalSearch);globalSearch.oninput=globalSearch.onfocus;
 document.addEventListener('click',e=>{if(!searchBox.contains(e.target))globalResults.classList.remove('open')});
 globalSearch.onkeydown=async e=>{if(e.key==='Enter'){try{await ensureCrmWorkspace()}catch(error){return toast(error.message,true)}if(C.external_meta){globalResults.querySelector('[data-global-id]')?.click();return}C.section='contacts';history.pushState({},'',`/crm/contacts`);render();const x=document.querySelector('#listSearch');if(x){x.value=globalSearch.value;x.dispatchEvent(new Event('input'))}}};window.onpopstate=()=>location.reload();init();
 // Synchronisation collaborative légère : une seule requête à la fois, uniquement

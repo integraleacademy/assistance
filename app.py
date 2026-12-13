@@ -34,7 +34,9 @@ import crm_callback_email
 import crm_callback_notifications
 from crm_team_contacts import TEAM_CONTACTS
 from crm_read_cache import LastProjection, UpdateSnapshots
-from crm_storage_snapshot import ConcurrentEdit, WorkingData, reconcile, storage_snapshot
+from crm_storage_snapshot import (
+    ConcurrentEdit, WorkingData, mutable_copy, reconcile, storage_snapshot, write_compact_json,
+)
 from crm_memory_monitor import memory_phase
 from crm_email_signatures import brand_saved_template
 from contextvars import ContextVar
@@ -1614,7 +1616,7 @@ def _save_data_unlocked(data):
             # Le fichier est une base applicative, pas un document destiné à
             # être édité à la main. Le JSON compact réduit le volume, le temps
             # CPU et la durée du fsync sur le disque persistant Render.
-            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            write_compact_json(data, f)
             f.flush()
             os.fsync(f.fileno())
 
@@ -9948,7 +9950,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261212-crm-mobile-1"
+CRM_ASSET_VERSION = "20261213-crm-performance-1"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -11317,10 +11319,18 @@ def _meta_apply_contact_answers(contact, crm_payload, answer_rows, *, fields=Non
 def _crm_backfill_meta_submissions(data):
     """Répare automatiquement les pistes déjà créées avant le mapping des réponses."""
     changed, source_contacts = False, set()
-    for submission in data.get("crm_meta_lead_submissions", []):
+    submissions = data.get("crm_meta_lead_submissions", [])
+    if not submissions:
+        return False
+    by_id = {}
+    for row in data.get("crm_contacts", []):
+        if isinstance(row, dict) and isinstance(row.get("id"), (str, int)):
+            by_id.setdefault(row["id"], row)  # First match, as in _crm_contact.
+    for submission in submissions:
         if not isinstance(submission, dict):
             continue
-        contact = _crm_contact(data, submission.get("contact_id"))
+        target = submission.get("contact_id")
+        contact = by_id.get(target) if isinstance(target, (str, int)) else _crm_contact(data, target)
         raw_payload = submission.get("raw_payload")
         if not contact or not isinstance(raw_payload, dict):
             continue
@@ -18760,14 +18770,10 @@ def _crm_default_sale_price(contact):
     return fee if fee is not None else ""
 
 
-def _crm_workspace_backfill(contact):
-    """Ajoute les champs du poste de travail sans altérer les données existantes."""
-    changed = False
-    default_sale_price = _crm_default_sale_price(contact)
-    defaults = {
+def _crm_workspace_display_defaults(contact):
+    return {
         "commercial": "",
         "tags": "",
-        "prix_vente": default_sale_price,
         "cout_estime": "",
         "disqualification_reason": "",
         "disqualification_detail": "",
@@ -18776,6 +18782,14 @@ def _crm_workspace_backfill(contact):
         "converted_at": "",
         "status_changed_at": contact.get("updated_at") or contact.get("created_at") or "",
     }
+
+
+def _crm_workspace_backfill(contact):
+    """Ajoute les champs du poste de travail sans altérer les données existantes."""
+    changed = False
+    defaults = _crm_workspace_display_defaults(contact)
+    default_sale_price = _crm_default_sale_price(contact)
+    defaults["prix_vente"] = default_sale_price
     for key, value in defaults.items():
         if key not in contact:
             contact[key] = value
@@ -18920,17 +18934,37 @@ def _crm_read_model_key():
     return _data_file_signature(), wedof_signature, int(time.time() // 60)
 
 
+def _crm_projection_clock(snapshot, minute):
+    """Invalidate on Paris day changes, callback cutoffs and at least every 5 min.
+
+    The agenda itself is a dependency. While it is unchanged, the number of
+    elapsed starts changes whenever a booking ceases to be a future callback.
+    As in _crm_next_phone_appointment, naive timestamps are interpreted as UTC.
+    """
+    now = datetime.datetime.now(pytz.timezone("Europe/Paris"))
+    elapsed = 0
+    for item in snapshot.get("crm_calendly_appointments", []):
+        try:
+            start = datetime.datetime.fromisoformat(str(item.get("start_time") or "").replace("Z", "+00:00"))
+        except (ValueError, TypeError):
+            continue
+        if start.tzinfo is None:
+            start = pytz.UTC.localize(start)
+        elapsed += start <= now
+    return now.date(), elapsed, minute // 5
+
+
 def _crm_prepare_read_snapshot(snapshot, key):
     """Only copy the sections migrations can modify; keep other reads shared."""
     dependencies = tuple(snapshot.get(field) for field in (
         "crm_contacts", "crm_calendly_appointments", "crm_statuses",
         "crm_meta_lead_submissions", "formation_sessions", "secretariat_demandes",
-    )) + (key[1:],)
+    )) + (key[1], _crm_projection_clock(snapshot, key[2]))
 
     def build():
         prepared = dict(snapshot)
         for field in ("crm_contacts", "secretariat_demandes"):
-            prepared[field] = copy.deepcopy(snapshot.get(field, []))
+            prepared[field] = mutable_copy(snapshot.get(field, []))
         # These are the same normalizers installed around load_data in crm_app.
         if globals().get("_crm_location_normalization_installed"):
             from crm_location_normalization import canonicalize_crm_locations
@@ -18941,7 +18975,7 @@ def _crm_prepare_read_snapshot(snapshot, key):
         _crm_prepare_contacts(prepared)
         repairs = _crm_backfill_callback_requests(prepared)
         return {"crm_contacts": prepared["crm_contacts"], "secretariat_demandes": prepared["secretariat_demandes"],
-                "_crm_callback_repairs": repairs}
+                "_crm_callback_repairs": repairs, "_crm_projection_id": object()}
 
     data = dict(snapshot)
     data["_crm_read_revision"] = key
@@ -18983,6 +19017,21 @@ def _crm_prepared_read_model():
         return data
 
 
+def _crm_only_missing_defaults(stored, prepared):
+    """Only defer additive display defaults. Never defer changes to existing
+    fields, conversions, journal entries or generated follow-up identifiers.
+    """
+    if stored.get("statut") == "Converti" or stored.get("converted_at"):
+        return False
+    if len(stored) >= len(prepared) or not stored.items() <= prepared.items():
+        return False
+    # Keep the existing price migration, including when a legacy contact had
+    # no price. A note-only PATCH must never assign a sale price by itself.
+    defaults = _crm_workspace_display_defaults(stored)
+    defaults.update(statut_secondaire="", relances=[], relance_date="")
+    return all(k in defaults and prepared[k] == defaults[k] for k in prepared.keys() - stored.keys())
+
+
 def _crm_persist_prepared_contact_if_idle(prepared_contact, model_key=None):
     """Persist a one-time legacy migration without ever waiting behind Intégrale EDOF."""
     acquired = _CRM_RECONCILIATION_LOCK.acquire(blocking=False)
@@ -18992,7 +19041,8 @@ def _crm_persist_prepared_contact_if_idle(prepared_contact, model_key=None):
         if not model_key or model_key != _CRM_READ_MODEL_KEY or model_key[0] != _data_file_signature():
             return False
         stored = _crm_contact(_load_data_snapshot(), prepared_contact.get("id"))
-        if stored is None or stored == prepared_contact:
+        if (stored is None or stored == prepared_contact
+                or _crm_only_missing_defaults(stored, prepared_contact)):
             return False
         data = load_data()
         if model_key[0] != _data_file_signature():
@@ -19249,11 +19299,12 @@ def _crm_contacts_payload(data):
 
 
 def _crm_workspace_contacts(data, section):
-    # The prepared revision includes disk, EDOF and time-based changes. Cache
-    # just two lists, since only the activity views require a different shape.
+    # Keep user-specific revisions and responses separate. Only reuse the two
+    # shared summary lists while their inputs (including CNAPS) are unchanged.
     section = str(section or "").strip().lower()
     return _CRM_PROJECTIONS.get(
-        ("workspace_contacts", section in CRM_ACTIVITY_SECTIONS), data["_crm_read_revision"],
+        ("workspace_contacts", section in CRM_ACTIVITY_SECTIONS),
+        (data.get("_crm_projection_id", data["_crm_read_revision"]), data.get("crm_cnaps_scoring_snapshots")),
         lambda: _crm_contact_summaries_payload(data, section, prepared=True)[0], immutable=True,
     )
 
@@ -20196,6 +20247,11 @@ def crm_contact_cnaps_card_validity(contact_id):
 def _crm_patch_contact_locked(data, contact, contact_id):
     """Apply one contact PATCH while the caller holds the CRM write lock."""
     payload = request.get_json(silent=True) or {}
+    if contact.get("statut") != "Converti" and not contact.get("converted_at"):
+        # Materialize deferred defaults before changing status, dates or training.
+        for field, value in _crm_workspace_display_defaults(contact).items():
+            contact.setdefault(field, value)
+        contact.setdefault("statut_secondaire", "")
     proposed = {**contact, **payload}
     explicit_ft = (payload.get("statut_demande_financement_ft")
                    or CRM_FT_STATUS_BY_SECONDARY.get(payload.get("statut_secondaire")))
