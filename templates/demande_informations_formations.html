@@ -449,6 +449,34 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
     }
+    {% if not secretariat %}
+    .guided [hidden], .form-progress [hidden] { display:none !important; }
+    .guided .form-step:not(.current) { height:0; visibility:hidden; }
+    .guided .step-title:focus { outline:none; }
+    .guided input[aria-invalid=true], .guided select[aria-invalid=true] { border-color:#af382e; }
+    .guided .validation { color:#972820; margin:12px 0 0; font-size:14px; }
+    .guided .journey-hint { color:var(--academy-muted); font-size:13px; text-align:right; }
+    .guided .step5-card label { margin-top:0 !important; }
+    .guided .step5-card .yn-btn { min-height:52px; }
+    .guided .review-row { background:transparent; color:var(--academy-muted); display:flex; align-items:center;
+      justify-content:space-between; gap:12px; width:100%; text-align:left; border:none; border-bottom:1px solid var(--academy-line);
+      font:inherit; font-size:14px; line-height:1.55; padding:13px 0; }
+    .review-row > span:first-child { min-width:0; display:grid; gap:6px; }
+    .review-row strong { display:block; font-size:16px; color:var(--academy-navy); overflow-wrap:anywhere; }
+    .review-row > span:last-child { color:#795806; font-weight:700; font-size:13px; }
+    .guided .submission-choice { font-size:14px; }
+    .guided .submission-choice input { flex-basis:20px; width:20px; height:20px; }
+    .guided .submission-links button { min-height:40px; }
+    .guided .progress-bar { transition:width .25s ease; }
+    @media(max-width:540px) {
+      .guided .step5-card { padding:17px; }
+      .guided .journey-hint { font-size:12px; }
+      .guided .submit { min-width:0; }
+      .guided .form-actions { gap:8px; padding-inline:12px; }
+      .guided .form-actions button { padding-inline:12px; }
+    }
+    @media(prefers-reduced-motion:reduce) { .guided .progress-bar { transition:none; } }
+    {% endif %}
   </style>
 </head>
 <body>
@@ -509,13 +537,15 @@
       <section class="section active" id="step1" data-step="1">
         <h2 class="step-title"><span class="step-num">1</span> Informations générales</h2>
         <div class="grid">
-          <div><label for="nom">Nom</label><input id="nom" name="nom" required></div>
-          <div><label for="prenom">Prénom</label><input id="prenom" name="prenom" required></div>
-          <div><label for="mail">Mail</label><input id="mail" type="email" name="mail" required></div>
-          <div><label for="mail_confirm">Confirmation mail</label><input id="mail_confirm" type="email" name="mail_confirm" required></div>
-          <div class="full"><label for="telephone">Numéro de téléphone</label><input id="telephone" name="telephone" required></div>
+          <div><label for="nom">Nom</label><input id="nom" name="nom" autocomplete="family-name" enterkeyhint="next" required></div>
+          <div><label for="prenom">Prénom</label><input id="prenom" name="prenom" autocomplete="given-name" enterkeyhint="next" required></div>
+          <div><label for="mail">Adresse e-mail</label><input id="mail" type="email" name="mail" autocomplete="email" enterkeyhint="next" required></div>
+          <div><label for="mail_confirm">Confirmation de l’e-mail</label><input id="mail_confirm" type="email" name="mail_confirm" autocomplete="off" enterkeyhint="next" required></div>
+          <div class="full"><label for="telephone">Numéro de téléphone</label><input id="telephone" name="telephone" type="tel" autocomplete="tel" enterkeyhint="done" required></div>
         </div>
-        {% if not secretariat %}<p class="draft-notice">Vos réponses sont enregistrées au fil de la saisie. Si vous interrompez le formulaire, Intégrale Academy peut vous recontacter au sujet de votre projet. <a href="https://integraleacademy.com/politique-confidentialite" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a></p>{% endif %}
+        {% if not secretariat %}
+        <p id="presetCourse" class="small-note" hidden></p>
+        <p class="draft-notice">Vos réponses sont enregistrées au fil de la saisie. Nous mesurons aussi la progression dans ce formulaire. Si vous interrompez le formulaire, Intégrale Academy peut vous recontacter au sujet de votre projet. <a href="https://integraleacademy.com/politique-confidentialite" target="_blank" rel="noopener noreferrer">Politique de confidentialité</a></p>{% endif %}
       </section>
 
       <div class="nav-actions form-actions">
@@ -772,6 +802,10 @@
           </div>
         </div>
         {% if not secretariat %}
+        <div id="journeyReview" hidden>
+          <p class="small-note">Vérifiez votre demande. Sélectionnez une réponse pour la modifier.</p>
+          <div id="reviewAnswers"></div>
+        </div>
         <div id="submissionChoice" class="submission-choice hidden">
           <input type="hidden" name="version_accord_mesure" value="{{ training_ads_notice_version }}">
           <label for="requestConsent">
@@ -843,6 +877,21 @@
 
 <script>
     const form = document.getElementById('infosForm');
+    // A first visit through a legacy ad may not have a website preference yet.
+    // The pending value is kept in this tab only. Remove it from the visible URL immediately.
+    const pendingClick = (() => {
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      if (!fragment.has('ia_pending')) return null;
+      const raw = fragment.get('ia_pending');
+      fragment.delete('ia_pending');
+      try {
+        history.replaceState(history.state, '', location.pathname + location.search + (fragment.size ? '#' + fragment : ''));
+      } catch { return null; }
+      if (!{{ (request.args.get('ia_ads') == 'ask' and not ads_disabled and not secretariat)|tojson }}
+          || navigator.doNotTrack === '1' || navigator.globalPrivacyControl === true) return null;
+      const match = /^(gclid|gbraid|wbraid)\.([a-zA-Z0-9._~+=\/-]{1,512})$/.exec(raw);
+      return match && {key:match[1], value:match[2]};
+    })();
     {% if not secretariat and preselected_formation == 'VTC' %}
     // The short-lived reference belongs only to this form. Keep it across a reload, out of shared URLs.
     const incomingTicket = new URLSearchParams(location.hash.slice(1)).get('vtc_form');
@@ -963,6 +1012,8 @@
     const dismissSendingError = document.getElementById('dismissSendingError');
     const pendingTitle = sendingTitle.textContent;
     const pendingDescription = sendingDescription.textContent;
+    let publicJourney = null;
+    const journeyTicket = {{ (training_journey_ticket() if training_journey_ticket is defined and not secretariat else '')|tojson }};
     let currentStep = 0;
     let step5ManualIndex = null;
 
@@ -970,6 +1021,7 @@
     // Ainsi, une erreur ultérieure sur un champ optionnel ne peut pas désactiver
     // les boutons « Retour » et « Continuer ma demande ».
     prevBtns.forEach((prevBtn) => prevBtn.addEventListener('click', () => {
+      if (publicJourney) return publicJourney.back();
       if (currentStep === 4 && step5ManualIndex !== null && step5ManualIndex > 0) {
         step5ManualIndex = getPreviousStep5Index();
         updateStep5Flow();
@@ -979,6 +1031,7 @@
       goToSlide(currentStep - 1);
     }));
     nextBtns.forEach((nextBtn) => nextBtn.addEventListener('click', () => {
+      if (publicJourney) return publicJourney.next();
       if (currentStep === 4) {
         goNextStep5();
         return;
@@ -1126,9 +1179,10 @@
         btn.addEventListener('click', () => {
           datesSelect.value = r.label;
           datesSelect.dispatchEvent(new Event('change'));
+          if (currentStep === 3) publicJourney?.next();
         });
         if (datesSelect.value && datesSelect.value === r.label) btn.classList.add('active');
-        if (!datesSelect.value && datesSelect.required && formation.value !== unavailableWebsiteFormation) {
+        if (isSecretariat && !datesSelect.value && datesSelect.required && formation.value !== unavailableWebsiteFormation) {
           btn.classList.add('active');
           datesSelect.value = r.label;
           dateExamen.value = (r.date_examen || '').trim();
@@ -1161,8 +1215,13 @@
     let centreFrameTimeout = null;
 
     function prepareGoogleClickForSubmission() {
-      const allow = requestConsent?.checked && requestConsent.value === 'avec_mesure' && {{ (not ads_disabled and not secretariat)|tojson }};
+      const allow = navigator.doNotTrack !== '1' && navigator.globalPrivacyControl !== true
+        && requestConsent?.checked && requestConsent.value === 'avec_mesure' && {{ (not ads_disabled and not secretariat)|tojson }};
       const params = allow ? new URLSearchParams(location.search) : null;
+      if (params && pendingClick) {
+        for (const key of ['gclid','gbraid','wbraid']) params.delete(key);
+        params.set(pendingClick.key, pendingClick.value);
+      }
       for (const name of googleAdsAttributionNames) {
         const input = googleAdsAttributionFields[name];
         if (!input.hasAttribute('data-ad-measurement')) continue;
@@ -1428,6 +1487,7 @@
     }
 
     function updateStep5Flow() {
+      if (publicJourney) return;
       const previousIndex = step5ManualIndex;
       const q1Done = !!cpfConsulte.value && (cpfConsulte.value !== 'OUI' || !!cpfMontant.value.trim());
       const q2Done = q1Done && isStep5Question2Complete();
@@ -1455,6 +1515,7 @@
     }
 
     function updateCnapsFlow() {
+      if (publicJourney) return;
       if (!cnapsQuestions.length) return;
       const cnapsDone = !!(cnapsOkSelect && cnapsOkSelect.value);
       const gardeDone = !!(gardeVueSelect && gardeVueSelect.value);
@@ -1476,6 +1537,7 @@
     }
 
     function shouldShowSubmitOnStep5() {
+      if (publicJourney) return publicJourney.reviewing();
       if (isSecretariat) return currentStep === 5;
       return currentStep === 4 && step5ManualIndex === 4;
     }
@@ -1550,6 +1612,7 @@
         pill.classList.toggle('done', i < currentStep);
         pill.classList.toggle('active', i === currentStep);
       });
+      publicJourney?.render();
     }
     function goToSlide(index) {
       currentStep = Math.max(0, Math.min(index, slides.length - 1));
@@ -1558,6 +1621,7 @@
     }
 
     function scrollToFormTop() {
+      if (publicJourney) return publicJourney.focus();
       const formShell = document.querySelector('.form-shell');
       if (formShell && typeof formShell.scrollIntoView === 'function') {
         formShell.scrollIntoView({
@@ -1588,6 +1652,7 @@
 
     formation.addEventListener('change', () => {
       step5ManualIndex = null;
+      if (publicJourney) publicJourney.changedCourse();
       showLocationCards(formation.value);
       blocCnaps.classList.toggle('hidden', !['A3P', 'APS'].includes(formation.value));
       const level3 = formation.value === 'SSIAP3';
@@ -1731,6 +1796,10 @@
     });
 
     form.addEventListener('submit', async (e) => {
+      if (publicJourney && !publicJourney.canSend()) {
+        e.preventDefault();
+        return;
+      }
       if (hasSubmitted || (requestConsent && !requestConsent.checked)) {
         e.preventDefault();
         return;
@@ -1748,15 +1817,15 @@
         return;
       }
 
-      if (blocFranceTravail.classList.contains('hidden')) {
+      if (!publicJourney && blocFranceTravail.classList.contains('hidden')) {
         blocFranceTravail.querySelector('select').required = false;
       }
 
-      if (blocPerso.classList.contains('hidden')) {
+      if (!publicJourney && blocPerso.classList.contains('hidden')) {
         blocPerso.querySelector('select').required = false;
       }
 
-      if (blocCpfMontant.classList.contains('hidden')) {
+      if (!publicJourney && blocCpfMontant.classList.contains('hidden')) {
         cpfMontant.required = false;
       }
 
@@ -1780,7 +1849,7 @@
       try {
         const response = await fetch(form.action, {
           method: 'POST',
-          headers: { Accept: 'application/json' },
+          headers: { Accept: 'application/json', ...(journeyTicket ? { 'X-Training-Journey': journeyTicket } : {}) },
           body: new URLSearchParams(new FormData(form)),
         });
         if (response.status === 409) {
@@ -1791,6 +1860,7 @@
             sessions[centre][code] = change.session_choices.concat(change.full_sessions || []);
             websiteChoice = null;
             unavailableWebsiteFormation = code;
+            publicJourney?.recheckDates();
             resetSendingState();
             loadDates();
             goToSlide(3);
@@ -1803,6 +1873,7 @@
         const { confirmation_url } = await response.json();
         if (!confirmation_url) throw new Error('Missing confirmation');
         abandonedDraftSent = true;
+        publicJourney?.received();
         window.location.assign(confirmation_url);
       } catch {
         hasSubmitted = false;
@@ -1817,7 +1888,7 @@
     });
 
     function sendAbandonedDraft() {
-      if (hasSubmitted || abandonedDraftSent) return;
+      if (hasSubmitted || abandonedDraftSent || (publicJourney && !publicJourney.started())) return;
       abandonedDraftSent = true;
       sendDraft('abandoned');
     }
@@ -1839,6 +1910,7 @@
             target.value = btn.dataset.value;
             target.dispatchEvent(new Event('change', { bubbles: true }));
             sync();
+            publicJourney?.answered(target);
           });
         });
         target.addEventListener('change', sync);
@@ -1859,6 +1931,11 @@
       document.getElementById('sourceSecretariat').value = '1';
     }
     const preselectedFormation = {{ preselected_formation|default('')|tojson }};
+    if (!isSecretariat && preselectedFormation === 'SSIAP2' && !Array.from(formation.options).some(option => option.value === 'SSIAP2')) {
+      // A direct SSIAP 2 enquiry can request the upcoming dates even with no open session.
+      formation.add(new Option('Chef d’équipe de sécurité incendie SSIAP 2', 'SSIAP2'));
+      locationOptions.find(option => option.querySelector('input').value === 'cote_azur').dataset.formations += ' SSIAP2';
+    }
     if (preselectedFormation && Array.from(formation.options).some((option) => option.value === preselectedFormation)) {
       formation.value = preselectedFormation;
     }
@@ -1870,6 +1947,9 @@
     updateStep5Flow();
     currentStep = 0;
     step5ManualIndex = null;
+    {% if not secretariat %}
+    {% include 'training_journey.js' %}
+    {% endif %}
     updateStep();
 
     centreSwitchNote.addEventListener('click', () => {

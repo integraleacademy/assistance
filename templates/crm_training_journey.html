@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Suivi du formulaire · Intégrale Academy</title>
+  <link rel="icon" href="/static/favicon-crm.svg">
+  <style>
+    *{box-sizing:border-box}body{margin:0;color:#1c2e49;background:#f5f6f8;font:15px/1.5 system-ui,sans-serif}
+    header{background:#26364f}nav,main{max-width:1110px;margin:auto;padding:0 24px}nav,form,.numbers{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+    nav{min-height:66px;justify-content:space-between}a{color:white;text-underline-offset:4px}main{padding-block:36px 64px}
+    h1,h2,p{margin:0 0 12px}h1{font-size:clamp(28px,4vw,40px);line-height:1.15;letter-spacing:-.05em}
+    h2{font-size:21px;letter-spacing:-.025em}p{color:#516078}strong{color:#1c2e49}
+    form{margin:24px 0;align-items:end}label,.eyebrow{font-weight:700;font-size:13px}.eyebrow{letter-spacing:.1em;color:#87620f;text-transform:uppercase;margin-bottom:8px}
+    select,button{display:block;width:100%;margin-top:5px;border:1px solid #d5dbe5;color:#182a47;background:#fff;border-radius:10px;padding:12px;font:500 15px system-ui}
+    button{width:auto;background:#243654;color:white;font-weight:650;cursor:pointer;padding-inline:24px}select:focus-visible,button:focus-visible{outline:3px solid #d7a221}
+    .numbers{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:24px}
+    .numbers div,section{background:white;border:1px solid #e1e4eb;border-radius:15px;padding:16px}
+    dt{color:#526079;font-size:13px}dd{font-size:28px;line-height:1.2;font-weight:760;letter-spacing:-.04em;margin:8px 0 0}
+    .numbers .final{background:#fff7df;border-color:#f1da98}section{padding:24px;margin-bottom:20px}
+    table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;font-size:14px;padding:11px 9px;border-bottom:1px solid #eef0f4}
+    th:first-child{text-align:left}th{font-weight:600}thead th{color:#53617a;background:#f6f8fb;font-size:13px}
+    .warn{background:#fff3d4;color:#775305;padding:4px 10px;border-radius:8px;font-weight:700}
+    .notes{font-size:13px;line-height:1.65}a:focus-visible{outline:3px solid gold}
+    @media(max-width:910px){.numbers{grid-template-columns:repeat(3,1fr)}}
+    @media(max-width:650px){main,nav{padding-inline:15px}nav{font-size:13px;gap:6px}.numbers{grid-template-columns:repeat(2,1fr)}label,button{width:100%}form{gap:9px}
+      section{padding:17px}table,tbody{display:block}thead{position:absolute;clip-path:inset(100%);height:1px;overflow:hidden}
+      tr{display:grid;grid-template-columns:repeat(4,1fr);row-gap:11px;border-top:1px solid #e3e7ed;padding:14px 0}th,td{border:0;padding:0;text-align:center}
+      th{grid-column:1/-1}td:before{display:block;content:attr(data-label);font-size:10px;color:#516078;margin-bottom:5px}}
+  </style>
+</head>
+<body>
+<header><nav><a href="/crm">← CRM</a><a href="/admin/google-ads">Inscriptions Google Ads →</a></nav></header>
+<main>
+  <div class="eyebrow">Intégrale Academy · Demandes de formation</div>
+  <h1>Suivi du formulaire</h1>
+  <p>Du premier écran à la demande enregistrée dans le CRM.</p>
+  <form method="get">
+    <label>Formation<select name="formation"><option value="">Toutes les formations</option>
+      {% for id, title in courses.items() %}<option value="{{ id }}" {% if id == course %}selected{% endif %}>{{ title }}</option>{% endfor %}
+    </select></label>
+    <label>Origine<select name="source"><option value="">Toutes les origines</option>
+      <option value="google" {% if paid_only %}selected{% endif %}>Google Ads avec accord</option></select></label>
+    <label>Période<select name="jours">{% for i,label in [(1,'24 dernières heures'),(7,'7 derniers jours'),(30,'30 derniers jours')] %}
+      <option value="{{ i }}" {% if i == days %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button>Actualiser</button>
+  </form>
+  <dl class="numbers">
+    {% for k, label in [('opened','Ouvertures'),('started','Commencés'),('active','En cours'),('exits','Abandons'),('finished','Demandes reçues')] %}
+      <div><dt>{{ label }}</dt><dd>{{ totals[k] }}</dd></div>
+    {% endfor %}
+    <div class="final"><dt>Finalisation</dt><dd>{{ ((100 * totals.finished / totals.started)|round(1)|string|replace('.', ',') ~ ' %') if totals.started else '—' }}</dd></div>
+  </dl>
+  <section>
+    <h2>Où les candidats s’arrêtent-ils ?</h2>
+    {% set most=rows|max(attribute='exits') %}
+    {% if not totals.opened %}<p>Aucun parcours enregistré sur cette sélection. Le suivi commence à la mise en ligne du formulaire.</p>
+    {% elif most.exits %}<p>Le plus d’arrêts ont eu lieu au champ <strong>« {{ most.label }} »</strong>. {{ most.exits }} sur {{ most.views }} parcours passés par ce champ s’y sont arrêtés.</p>
+    {% else %}<p>Aucun abandon après le début de la saisie.</p>{% endif %}
+    <p>{{ totals.untouched }} ouverture{{ 's' if totals.untouched != 1 else '' }} sans saisie et sans suite.</p>
+    <table><thead><tr><th>Question ou champ</th><th>Passages</th><th>En cours</th><th>Abandons</th><th>Taux</th></tr></thead>
+      <tbody>{% for row in rows %}<tr>
+        <th scope="row">{{ row.label }}</th><td data-label="Passages">{{ row.views }}</td><td data-label="En cours">{{ row.active }}</td>
+        <td data-label="Abandons"><span {% if row.exits %}class="warn"{% endif %}>{{ row.exits }}</span></td>
+        <td data-label="Taux">{{ ((100 * row.exits / row.views)|round(1)|string|replace('.', ',') ~ ' %') if row.views else '—' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table>
+  </section>
+  <div class="notes">
+    <p>Un parcours commence à la première saisie. Une sortie ou 30 minutes d’inactivité après le début du parcours comptent comme un abandon. Reprendre le même formulaire corrige le compteur. Les questions affichées dépendent de la formation et des réponses. Un retour sur le même champ compte une seule fois.</p>
+    <p>La finalisation rapporte les demandes enregistrées aux formulaires commencés. Le taux par ligne rapporte les abandons aux passages sur ce champ. Le filtre Google Ads retient les clics identifiés avec accord. L’attribution des ventes est consultable dans Google Ads.</p>
+    <p>Ces statistiques couvrent les formulaires publics depuis l’activation du suivi. Le compteur conserve le parcours 30 jours sans coordonnées, réponses, ni identifiant publicitaire. Les demandes et brouillons du CRM sont traités séparément.</p>
+  </div>
+</main></body></html>

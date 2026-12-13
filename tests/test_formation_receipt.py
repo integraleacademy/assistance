@@ -104,13 +104,12 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
             page.locator(f'[data-for="{question}"] button[data-value="{value}"]').click()
 
         answer("cpfConsulte", "NON")
-        next_step.click()
         answer("franceTravail", "NON")
         answer("financementPerso", "NON")
-        next_step.click()
         answer("identiteNumerique", "NON")
-        next_step.click()
         answer("souhaiteDevis", "NON")
+        playwright.expect(page.locator("#journeyReview")).to_be_visible()
+        playwright.expect(page.locator("#reviewAnswers")).to_contain_text("Camille")
         submit = page.locator('[data-nav="submit"]:visible')
         playwright.expect(choice).to_be_visible()
         assert not choice.is_checked() and choice.get_attribute("required") is not None
