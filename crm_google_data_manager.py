@@ -25,7 +25,8 @@ NOTICE = "2026-12-12.1"
 WINDOW = timedelta(days=90)
 PARIS = ZoneInfo("Europe/Paris")
 COLUMNS = ("GCLID", "GBRAID", "WBRAID", "Conversion Date and Time", "Conversion Value",
-           "Conversion Currency", "Order ID", "Event Source", "Ad User Data", "Ad Personalization")
+           "Conversion Currency", "Order ID", "Event Source", "Ad User Data", "Ad Personalization",
+           "Record Type")
 
 
 def configured():
@@ -150,7 +151,7 @@ def feed_rows(snapshot, *, now=None):
         seen.add(order)
         identifiers = [value if name == key else "" for name in ("gclid", "gbraid", "wbraid")]
         yield (*identifiers, date.astimezone(PARIS).isoformat(timespec="seconds"), price,
-               "EUR", order, "OTHER", "GRANTED", "DENIED")
+               "EUR", order, "OTHER", "GRANTED", "DENIED", "VENTE")
 
 
 def _private(response):
@@ -182,6 +183,13 @@ def register(legacy):
         writer.writerow(COLUMNS)
         rows = list(feed_rows(legacy._load_data_snapshot()))
         writer.writerows(rows)
+        if not rows:
+            # Data Manager cannot discover the schema of a header-only CSV.
+            # Filter on Record Type = VENTE in Google. Even without that filter
+            # this line has no click, timestamp, price, order or consent.
+            marker = {"Record Type": "STRUCTURE", "Ad User Data": "DENIED",
+                      "Ad Personalization": "DENIED"}
+            writer.writerow([marker.get(column, "") for column in COLUMNS])
         if request.method == "GET":
             app.logger.info("Google Data Manager HTTPS lecture autorisée, lignes=%d", len(rows))
         response = _private(Response(stream.getvalue(), mimetype="text/csv"))

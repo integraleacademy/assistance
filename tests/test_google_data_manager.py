@@ -49,6 +49,7 @@ def test_one_sale_remains_stable_across_imports_and_edits(key):
     assert row["Conversion Date and Time"] == "2026-12-12T12:45:50+01:00"
     assert row["Conversion Value"] == "1720.50" and row["Conversion Currency"] == "EUR"
     assert row["Ad User Data"] == "GRANTED" and row["Ad Personalization"] == "DENIED"
+    assert row["Record Type"] == "VENTE"
     assert all(c[k] not in str(rows) for k in ("nom", "mail", "telephone", "id"))
     c["prix_vente"] = "2120"
     assert not dm.record_sale(c, now=NOW)
@@ -123,7 +124,13 @@ def test_private_csv_needs_separate_credential_and_tls(app, monkeypatch):
     app._load_data_snapshot.assert_not_called()
     empty = client.get(url, auth=auth)
     assert empty.status_code == 200 and empty.mimetype == "text/csv"
-    assert list(csv.reader(io.StringIO(empty.text))) == [list(dm.COLUMNS)]
+    reader = csv.DictReader(io.StringIO(empty.text))
+    assert reader.fieldnames == list(dm.COLUMNS)
+    marker, = reader
+    assert {k: v for k, v in marker.items() if v != ""} == {
+        "Record Type": "STRUCTURE", "Ad User Data": "DENIED", "Ad Personalization": "DENIED"
+    }
+    assert legacy_ads.offline_measurement_summary({"crm_contacts": []})["available"] == 0
     assert "no-store" in empty.headers["Cache-Control"]
     assert client.post(url, auth=auth).status_code == 405
     monkeypatch.delenv("GOOGLE_ADS_DM_KEY")
@@ -138,6 +145,7 @@ def test_admin_only_copy_action(app):
         session["user_email"] = "admin@example.invalid"
     page = client.get(url)
     assert page.status_code == 200 and dm.ACTION in page.text and dm._password() not in page.text
+    assert all(field in page.text for field in ("Record Type", "VENTE", "STRUCTURE"))
     assert "no-store" in page.headers["Cache-Control"] and "DENY" == page.headers["X-Frame-Options"]
     assert client.post(url + "/copier").status_code == 403
     headers = {"Origin": "https://example.invalid", "X-CRM-Action": "copy"}
@@ -180,6 +188,7 @@ def test_actual_form_to_convert_button_and_authenticated_import(app, monkeypatch
     result = app.app.test_client().get(dm.ORIGIN + dm.PATH, auth=(dm.USERNAME, dm._password()))
     rows = list(csv.DictReader(io.StringIO(result.text)))
     assert len(rows) == 1 and rows[0]["Conversion Value"] == "1700.00"
+    assert rows[0]["Record Type"] == "VENTE"
     assert rows[0]["GCLID"] == "Synthetic_Test" and "example.invalid" not in result.text
     assert legacy_ads.offline_measurement_summary(store)["available"] == 1
     assert legacy_ads.offline_measurement_summary(store)["counts"]["blocked"] == 1
@@ -187,3 +196,6 @@ def test_actual_form_to_convert_button_and_authenticated_import(app, monkeypatch
     app.load_data.assert_not_called()
     contact["statut"] = "Disqualifié"
     assert not list(dm.feed_rows(store))
+    result = app.app.test_client().get(dm.ORIGIN + dm.PATH, auth=(dm.USERNAME, dm._password()))
+    assert [r["Record Type"] for r in csv.DictReader(io.StringIO(result.text))] == ["STRUCTURE"]
+    assert "Synthetic_Test" not in result.text
