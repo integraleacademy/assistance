@@ -108,11 +108,12 @@ def _busy_intervals(host, start, end, collection):
 
 def _available_starts(events, start, end, now, collection):
     shared = [event for event in events if 'host' in event]
-    busy = {}
-    for host in {event['host'] for event in shared}:
-        earliest = max(now + timedelta(minutes=1), start - max(event['before'] for event in shared))
-        latest = end + max(event['duration'] + event['after'] for event in shared)
-        busy[host] = _busy_intervals(host, earliest, latest, collection)
+
+    def busy_times(host):
+        own = [event for event in shared if event['host'] == host]
+        earliest = max(now + timedelta(minutes=1), start - max(event['before'] for event in own))
+        latest = end + max(event['duration'] + event['after'] for event in own)
+        return _busy_intervals(host, earliest, latest, collection)
 
     def times(event):
         rows = collection('/event_type_available_times', {
@@ -120,7 +121,16 @@ def _available_starts(events, start, end, now, collection):
         })
         openings = {instant(row['start_time']) for row in rows
                     if row['status'] == 'available' and row.get('invitees_remaining', 1) > 0}
-        openings = {opening for opening in openings if start <= opening < end}
+        return {opening for opening in openings if start <= opening < end}
+
+    # The two kinds of GET are independent. Keep the same four-request limit
+    # and publish nothing until every provider response has been validated.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {host: pool.submit(busy_times, host) for host in {event['host'] for event in shared}}
+        available = list(pool.map(times, events))
+        busy = {host: job.result() for host, job in jobs.items()}
+
+    def eligible_times(event, openings):
         if 'host' not in event:
             return openings
         hours = _working_intervals(event['schedule'], start, end + event['duration'])
@@ -134,8 +144,7 @@ def _available_starts(events, start, end, now, collection):
                 eligible.add(opening)
         return eligible
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        return set().union(*pool.map(times, events))
+    return set().union(*(eligible_times(event, slots) for event, slots in zip(events, available)))
 
 
 class CassandreCalendar:
@@ -152,8 +161,13 @@ class CassandreCalendar:
         # Readers can display the previous successful result while the provider
         # is busy. Writers replace the entire tuple and never mutate its starts.
         cached = self.windows.get((account, first, length))
-        if not cached or cached[2].astimezone(PARIS).date() != now.astimezone(PARIS).date():
+        if (not cached or now - cached[2] >= timedelta(minutes=3)
+                or cached[2].astimezone(PARIS).date() != now.astimezone(PARIS).date()):
             return None
+        return self._summary(cached, first, length, now)
+
+    @staticmethod
+    def _summary(cached, first, length, now):
         days = {(first + i * DAY).isoformat(): 0 for i in range(length)}
         for opening in cached[1]:
             if opening > now:
@@ -166,8 +180,23 @@ class CassandreCalendar:
         start = max(now + timedelta(minutes=1), datetime.combine(first, time.min, PARIS).astimezone(UTC))
         if start >= end:
             return days
-        # Serialize cache misses. Navigating between the five tiles shares this window.
+        key = (account, first, length)
+        previous = self.windows.get(key)
+
+        def fresh(entry):
+            return (entry is not None and monotonic() < entry[0]
+                    and entry[2].astimezone(PARIS).date() == now.astimezone(PARIS).date())
+
+        # Do not make a recent overview wait behind a slow read of another
+        # date. Entries are immutable and always scoped to one account.
+        if not refresh and fresh(previous):
+            return self._summary(previous, first, length, now)['days']
         with self.lock:
+            cached = self.windows.get(key)
+            # Concurrent refresh clicks for this same window share one result.
+            if fresh(cached) and (not refresh or cached is not previous):
+                return self._summary(cached, first, length, now)['days']
+            checked = monotonic()
             if account != self.catalog_key or monotonic() >= self.catalog_until:
                 types = [event for event in list_types() if event.get('active') and event.get('booking_method') != 'poll']
                 with ThreadPoolExecutor(max_workers=4) as pool:
@@ -177,12 +206,9 @@ class CassandreCalendar:
                     raise RuntimeError('Aucun agenda actif pour Cassandre n’a été identifié dans Calendly.')
                 self.events = events
                 self.catalog_key, self.catalog_until = account, monotonic() + 300
-                refresh = True
-            key = (account, first, length)
-            cached = self.windows.get(key)
-            if refresh or cached is None or monotonic() >= cached[0] or cached[2].astimezone(PARIS).date() != now.astimezone(PARIS).date():
-                starts = _available_starts(self.events, start, end, now, collection)
-                if len(self.windows) >= 32 and key not in self.windows:
-                    self.windows.pop(next(iter(self.windows)))
-                self.windows[key] = (monotonic() + 45, frozenset(starts), now)
-            return self.last_known(first, length, now, account)["days"]
+            starts = _available_starts(self.events, start, end, now, collection)
+            if len(self.windows) >= 32 and key not in self.windows:
+                self.windows.pop(next(iter(self.windows)))
+            cached = (checked + 45, frozenset(starts), now)
+            self.windows[key] = cached
+            return self._summary(cached, first, length, now)['days']

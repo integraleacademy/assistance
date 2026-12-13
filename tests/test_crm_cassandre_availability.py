@@ -297,3 +297,123 @@ def test_calendar_tiles_selected_day_refresh_and_failure_in_browser(tmp_path, mo
             playwright.expect(total).to_have_text('5')
         finally:
             browser.close()
+
+
+def test_recent_aggregate_does_not_wait_for_another_date_and_expires():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    crm = calendar.CassandreCalendar()
+    held, release = Event(), Event()
+
+    def read(path, params):
+        if path == '/event_type_memberships':
+            return [{'member': CASSANDRE}]
+        if '2026-11-25' in params['end_time']:
+            held.set()
+            assert release.wait(5)
+            return []
+        return [slot('2026-11-16T08:00:00Z')]
+
+    args = (NOW, 'account', lambda: [event('solo')], read)
+    expected = crm.counts(TODAY, 7, *args)
+    assert expected['2026-11-16'] == 1
+    assert crm.last_known(TODAY, 7, NOW, 'other') is None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(crm.counts, date(2026, 11, 25), 1, *args)
+        try:
+            assert held.wait(3)
+            assert pool.submit(crm.counts, TODAY, 7, *args).result(timeout=1) == expected
+        finally:
+            release.set()
+        assert future.result() == {'2026-11-25': 0}
+    assert crm.last_known(TODAY, 7, NOW + timedelta(seconds=179), 'account')['days'] == expected
+    assert crm.last_known(TODAY, 7, NOW + timedelta(minutes=3), 'account') is None
+
+
+def test_parallel_provider_reads_still_remove_unavailable_slots():
+    from threading import Barrier
+
+    together = Barrier(2)
+    shared = {'uri': 'event', 'host': 'host', 'duration': timedelta(minutes=15),
+              'before': timedelta(), 'after': timedelta(), 'schedule': {
+                  'timezone': 'Europe/Paris',
+                  'rules': [{'type': 'wday', 'wday': 'monday',
+                             'intervals': [{'from': '08:00', 'to': '15:00'}]}]}}
+    start = datetime(2026, 11, 16, 8, tzinfo=UTC)
+
+    def read(path, params):
+        together.wait(timeout=3)
+        if path == '/user_busy_times':
+            return [{'start_time': '2026-11-16T08:00:00Z', 'end_time': '2026-11-16T08:30:00Z'}]
+        assert path == '/event_type_available_times'
+        return [slot('2026-11-16T08:15:00Z'), slot('2026-11-16T08:45:00Z')]
+
+    assert calendar._available_starts([shared], start, start + calendar.DAY, NOW, read) == {
+        start + timedelta(minutes=45)}
+
+
+def test_background_refresh_keeps_valid_counts_and_stops_when_leaving(tmp_path, monkeypatch):
+    from urllib.parse import urlsplit
+    pw = pytest.importorskip('playwright.sync_api')
+    monkeypatch.setattr(application, 'DATA_FILE', str(tmp_path / 'calendar.json'))
+    client = application.app.test_client()
+    with client.session_transaction() as session:
+        session['user_email'] = calendar.HOST_EMAIL
+    pending, calls, errors = [], [], []
+    days = {f'2026-11-{day}': 1 for day in range(16, 21)}
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.netloc != 'calendar.test' or route.request.method != 'GET':
+            return route.abort()
+        if url.path.endswith('/cassandre-availability'):
+            calls.append(url.query)
+            if len(calls) == 1:
+                return route.fulfill(json={'days': days})
+            pending.append(route)
+            return
+        if url.path.startswith('/api/'):
+            return route.fulfill(json={'contacts': [], 'appointments': [], 'unchanged': True})
+        result = client.get(url.path)
+        return route.fulfill(body=result.data, content_type=result.content_type, status=result.status_code)
+
+    with pw.sync_playwright() as driver:
+        try:
+            browser = driver.chromium.launch()
+        except pw.Error as exc:
+            pytest.skip(str(exc))
+        try:
+            page = browser.new_page(timezone_id='Europe/Paris')
+            page.on('pageerror', lambda exc: errors.append(str(exc)))
+            page.clock.install(time='2026-11-16T08:15:00Z')
+            page.route('**/*', serve)
+            page.goto('https://calendar.test/crm/calendrier')
+            total = page.locator('.cassandre-total strong')
+            pw.expect(total).to_have_text('5')
+            with page.expect_request('**/cassandre-availability*'):
+                page.clock.fast_forward(47_000)
+            pw.expect(page.locator('.cassandre-updated')).to_contain_text('Actualisation en cours')
+            pw.expect(total).to_have_text('5')
+            assert len(pending) == 1
+            pending.pop().fulfill(json={'days': dict(days, **{'2026-11-16': 4})})
+            pw.expect(total).to_have_text('8')
+            with page.expect_request('**/cassandre-availability*'):
+                page.clock.fast_forward(47_000)
+            pw.expect(page.locator('.cassandre-panel')).to_have_attribute('aria-busy', 'true')
+            pending.pop().fulfill(status=503, json={'error': 'Indisponible'})
+            pw.expect(total).to_have_text('8')
+            pw.expect(page.locator('.cassandre-updated')).to_contain_text('À revérifier')
+            with page.expect_request('**/cassandre-availability*'):
+                page.clock.fast_forward(181_000)
+            pw.expect(total).to_have_text('—')
+            pending.pop().fulfill(json={'days': days})
+            pw.expect(total).to_have_text('5')
+            assert len(calls) == 4
+            page.get_by_role('link', name='Contacts', exact=True).click()
+            pw.expect(page.locator('#workspaceList')).to_be_visible()
+            page.clock.fast_forward(65_000)
+            assert len(calls) == 4
+            assert not errors
+        finally:
+            browser.close()

@@ -73,7 +73,7 @@ function reminderOriginMatches(contact,selectedOrigin,excludeMeta){const label=s
 function leadOriginMatches(contact,excludeMeta){return!excludeMeta||sourceLabel(contact)!=='META'}
 function nextAction(contact){if(contact.archived_at)return'Fiche archivée';const manual=String(contact.prochaine_action_manuelle||'').trim();if(manual)return manual;if(contact.statut==='Disqualifié')return contact.reactivation_date?`Réactivation prévue le ${new Date(contact.reactivation_date+'T12:00:00').toLocaleDateString('fr-FR')}`:'Aucune réactivation planifiée';if(isOverdue(contact))return`Relance en retard depuis le ${new Date(contact.relance_date+'T12:00:00').toLocaleDateString('fr-FR')}`;if(contact.relance_date)return`Relance prévue le ${new Date(contact.relance_date+'T12:00:00').toLocaleDateString('fr-FR')}`;if(!contact.telephone&&!contact.mail)return'Compléter les coordonnées';if(!hasContact(contact))return'Contacter cette nouvelle piste';if(!contact.formation||!contact.lieu)return'Compléter le projet de formation';if(contact.statut==='Converti')return'Suivre le dossier d’inscription';return'Programmer la prochaine action'}
 function filterOptions(values,current,label,esc){return`<option value="">${esc(label)}</option>${[...new Set(values.filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'fr')).map(value=>`<option value="${esc(value)}" ${current===value?'selected':''}>${esc(value)}</option>`).join('')}`}
-function filteredContacts(type,ctx){const filters=state.filters[type]||{},q=normalize(filters.q),duplicates=duplicateMap(ctx.contacts),flagRank={green:0,'':1,red:2};return ctx.contacts.filter(contact=>{if(type==='pistes'&&['Converti','Disqualifié'].includes(contact.statut))return false;if(type==='inscrits'&&contact.statut!=='Converti')return false;if(type==='disqualifies'&&contact.statut!=='Disqualifié')return false;if(!filters.archived&&contact.archived_at)return false;if(filters.archived==='only'&&!contact.archived_at)return false;if(filters.formation&&contact.formation!==filters.formation)return false;if(filters.lieu&&contact.lieu!==filters.lieu)return false;if(filters.origin&&sourceLabel(contact)!==filters.origin)return false;if(type==='pistes'&&!leadOriginMatches(contact,filters.excludeMeta))return false;if(filters.commercial&&teamName(contact,ctx.C)!==filters.commercial)return false;if(filters.flag==='none'&&(contact.qualification_flag||''))return false;if(['green','red'].includes(filters.flag)&&contact.qualification_flag!==filters.flag)return false;if(filters.priority==='high'&&priority(contact)<50)return false;if(filters.priority==='stale'&&daysSince(lastActivity(contact)?.date||contact.created_at)<3)return false;if(filters.priority==='duplicate'&&!duplicates.has(contact.id))return false;if(q&&!normalize(`${contact.prenom} ${contact.nom} ${contact.mail} ${contact.telephone} ${contact.formation} ${contact.commentaires}`).includes(q))return false;return true}).sort((a,b)=>filters.sort==='flag'?(flagRank[a.qualification_flag||'']-flagRank[b.qualification_flag||'']||priority(b)-priority(a)||new Date(b.created_at)-new Date(a.created_at)):(priority(b)-priority(a)||new Date(b.created_at)-new Date(a.created_at)))}
+function filteredContacts(type,ctx,duplicates=duplicateMap(ctx.contacts)){const filters=state.filters[type]||{},q=normalize(filters.q),flagRank={green:0,'':1,red:2};return ctx.contacts.filter(contact=>{if(type==='pistes'&&['Converti','Disqualifié'].includes(contact.statut))return false;if(type==='inscrits'&&contact.statut!=='Converti')return false;if(type==='disqualifies'&&contact.statut!=='Disqualifié')return false;if(!filters.archived&&contact.archived_at)return false;if(filters.archived==='only'&&!contact.archived_at)return false;if(filters.formation&&contact.formation!==filters.formation)return false;if(filters.lieu&&contact.lieu!==filters.lieu)return false;if(filters.origin&&sourceLabel(contact)!==filters.origin)return false;if(type==='pistes'&&!leadOriginMatches(contact,filters.excludeMeta))return false;if(filters.commercial&&teamName(contact,ctx.C)!==filters.commercial)return false;if(filters.flag==='none'&&(contact.qualification_flag||''))return false;if(['green','red'].includes(filters.flag)&&contact.qualification_flag!==filters.flag)return false;if(filters.priority==='high'&&priority(contact)<50)return false;if(filters.priority==='stale'&&daysSince(lastActivity(contact)?.date||contact.created_at)<3)return false;if(filters.priority==='duplicate'&&!duplicates.has(contact.id))return false;if(q&&!normalize(`${contact.prenom} ${contact.nom} ${contact.mail} ${contact.telephone} ${contact.formation} ${contact.commentaires}`).includes(q))return false;return true}).sort((a,b)=>filters.sort==='flag'?(flagRank[a.qualification_flag||'']-flagRank[b.qualification_flag||'']||priority(b)-priority(a)||new Date(b.created_at)-new Date(a.created_at)):(priority(b)-priority(a)||new Date(b.created_at)-new Date(a.created_at)))}
 function listToolbar(type,ctx){const f=state.filters[type]||{},origins=[...workspaceLeadOriginOptions,...ctx.contacts.map(sourceLabel)],commercials=ctx.contacts.map(c=>teamName(c,ctx.C));return`<section class="workspace-toolbar"><div class="workspace-search"><span>⌕</span><input id="workspaceSearch" value="${ctx.esc(f.q||'')}" placeholder="Rechercher nom, e-mail, téléphone…"></div><select id="workspaceFormation">${filterOptions(ctx.contacts.map(c=>c.formation),f.formation,'Toutes les formations',ctx.esc)}</select><select id="workspaceLocation">${filterOptions(ctx.contacts.map(c=>c.lieu),f.lieu,'Tous les lieux',ctx.esc)}</select><select id="workspaceOrigin">${filterOptions(origins,f.origin,'Toutes les origines principales',ctx.esc)}</select>${type==='pistes'?`<label class="reminder-origin-exclusion"><input type="checkbox" id="workspaceExcludeMeta" ${f.excludeMeta?'checked':''}> Exclure META</label>`:''}<select id="workspaceCommercial">${filterOptions(commercials,f.commercial,'Tous les commerciaux',ctx.esc)}</select><select id="workspaceFlag"><option value="">Tous les flags</option><option value="green" ${f.flag==='green'?'selected':''}>Green Flag</option><option value="none" ${f.flag==='none'?'selected':''}>Sans flag</option><option value="red" ${f.flag==='red'?'selected':''}>Red Flag</option></select><select id="workspaceSort"><option value="priority" ${f.sort!=='flag'?'selected':''}>Tri par priorité</option><option value="flag" ${f.sort==='flag'?'selected':''}>Tri Green → aucun → Red</option></select><select id="workspacePriority"><option value="">Toutes les priorités</option><option value="high" ${f.priority==='high'?'selected':''}>Priorité élevée</option><option value="stale" ${f.priority==='stale'?'selected':''}>Sans contact récent</option><option value="duplicate" ${f.priority==='duplicate'?'selected':''}>Doublons détectés</option></select><select id="workspaceArchive"><option value="" ${!f.archived?'selected':''}>Fiches actives</option><option value="all" ${f.archived==='all'?'selected':''}>Actives et archivées</option><option value="only" ${f.archived==='only'?'selected':''}>Archives uniquement</option></select><button class="btn" id="saveWorkspaceFilter">☆ Enregistrer le filtre</button>${type==='pistes'?`<div class="workspace-view-toggle"><button data-workspace-view="kanban" class="${state.view==='kanban'?'active':''}">Kanban</button><button data-workspace-view="table" class="${state.view==='table'?'active':''}">Tableau</button></div>`:''}</section><div class="workspace-saved" id="workspaceSavedFilters"></div><div class="workspace-bulk" id="workspaceBulk" hidden><b><span id="workspaceSelectedCount">0</span> sélectionnée(s)</b><select id="workspaceBulkAction"><option value="">Choisir une action…</option><optgroup label="Statut">${ctx.S.map(status=>`<option value="status::${ctx.esc(status)}">${ctx.esc(status)}</option>`).join('')}</optgroup><optgroup label="Affecter">${ctx.C.team.map(member=>`<option value="commercial::${ctx.esc(member.first_name)}">${ctx.esc(member.name)}</option>`).join('')}</optgroup><option value="relance">Planifier une relance</option><option value="disqualify">Disqualifier avec un motif</option><option value="archive">Archiver</option><option value="restore">Restaurer</option></select><button class="btn blue" id="workspaceApplyBulk">Appliquer</button><button class="btn" id="workspaceClearSelection">Annuler</button></div>`}
 function priorityBadge(contact){const value=priority(contact),tone=value>=60?'danger':value>=35?'warning':'normal';return`<span class="workspace-priority ${tone}">${value>=60?'Urgent':value>=35?'À suivre':'Normal'} · ${value}</span>`}
 function appointmentCountsByContact(ctx){const counts=new Map();(ctx.appointments()||[]).forEach(appointment=>{const id=String(appointment.contact_id||''),status=normalize(appointment.status||'active');if(!id||!appointment.start_time||['canceled','cancelled'].includes(status))return;counts.set(id,(counts.get(id)||0)+1)});return counts}
@@ -88,7 +88,115 @@ function tableHead(type){if(type==='inscrits')return'<th>CONTACT</th><th>SESSION
 function tableRow(contact,type,ctx,duplicates,appointmentCount=0){let cells;if(type==='inscrits')cells=`<td><b>${ctx.esc(ctx.displayName(contact))}</b>${contactFlagBadge(contact)}<small>${ctx.esc(contact.mail||contact.telephone||'Coordonnées manquantes')}</small></td><td><b>${ctx.esc(contact.dates_formation||'Session non affectée')}</b><small>${ctx.esc(contact.formation||'—')} · ${ctx.esc(contact.lieu||'Centre non renseigné')}</small></td><td>${ctx.esc(contact.statut_demande_financement_ft||contact.cpf||'Non renseigné')}</td><td>${contact.wedof_status?ctx.esc(contact.wedof_status):'Ouvrir la fiche pour le suivi'}</td><td><b>${money(contact.prix_vente)}</b></td><td><button class="btn" data-open-contact="${contact.id}">Ouvrir</button></td>`;else if(type==='disqualifies')cells=`<td><b>${ctx.esc(ctx.displayName(contact))}</b>${contactFlagBadge(contact)}<small>${ctx.esc(contact.formation||'Formation non renseignée')}</small></td><td><b>${ctx.esc(contact.disqualification_reason||'Motif à compléter')}</b><small>${ctx.esc(contact.disqualification_detail||'')}</small></td><td>${ctx.esc(sourceLabel(contact))}</td><td>${contact.reactivation_date?new Date(contact.reactivation_date+'T12:00:00').toLocaleDateString('fr-FR'):'Non planifiée'}</td><td>${ctx.esc(teamName(contact,ctx.C))}</td><td><button class="btn blue" data-reactivate="${contact.id}">Réactiver</button></td>`;else if(type==='contacts')cells=`<td><b>${ctx.esc(ctx.displayName(contact))}</b>${contactFlagBadge(contact)}<small>${ctx.esc(contact.mail||contact.telephone||'Coordonnées manquantes')}${duplicates.has(contact.id)?' · Doublon détecté':''}</small></td><td>${originBadge(contact,ctx)}</td><td>${contactActivityBadges(contact,appointmentCount)}</td><td><b>${ctx.esc(contact.formation||'À définir')}</b><small>${ctx.esc(contact.lieu||'Lieu à définir')}</small></td><td>${priorityBadge(contact)}</td><td>${ctx.esc(nextAction(contact))}</td><td><div class="workspace-completeness"><i style="width:${contactCompleteness(contact)}%"></i></div><small>${contactCompleteness(contact)} %</small></td>`;else cells=`<td><b>${ctx.esc(ctx.displayName(contact))}</b>${contactFlagBadge(contact)}<small>${ctx.esc(contact.mail||contact.telephone||'Coordonnées manquantes')}${duplicates.has(contact.id)?' · Doublon détecté':''}</small></td><td><b>${ctx.esc(contact.formation||'À définir')}</b><small>${ctx.esc(contact.lieu||'Lieu à définir')}</small></td><td>${originBadge(contact,ctx)}</td><td>${contactActivityBadges(contact,appointmentCount)}</td><td>${priorityBadge(contact)}</td><td>${ctx.esc(nextAction(contact))}</td><td><div class="workspace-completeness"><i style="width:${contactCompleteness(contact)}%"></i></div><small>${contactCompleteness(contact)} %</small></td>`;return`<tr data-contact-row="${contact.id}" class="${contact.archived_at?'archived':''}"><td class="workspace-select-cell"><input type="checkbox" data-select-contact="${contact.id}" ${state.selected.has(contact.id)?'checked':''}></td>${cells}</tr>`}
 function listPage(type,ctx){const titles={pistes:['PIPELINE COMMERCIAL','Pistes','Priorisez les opportunités et faites avancer chaque dossier.'],inscrits:['SUIVI OPÉRATIONNEL','Inscrits','Sessions, financements et dossiers des candidats convertis.'],disqualifies:['ANALYSE DES PERTES','Disqualifiés','Comprenez les motifs de perte et programmez les réactivations.'],contacts:['BASE CLIENTS','Contacts','Une base complète, dédoublonnée et segmentable.']},title=titles[type]||titles.contacts;return ctx.header(...title)+listToolbar(type,ctx)+`<section id="workspaceList" class="workspace-list"></section>`}
 function renderSavedFilters(type,ctx){const root=document.querySelector('#workspaceSavedFilters');if(!root)return;const rows=JSON.parse(localStorage.getItem(`crm-saved-filters-${type}`)||'[]');root.innerHTML=rows.map((row,index)=>`<button type="button" data-load-filter="${index}">☆ ${ctx.esc(row.name)}</button>`).join('');root.querySelectorAll('[data-load-filter]').forEach(button=>button.onclick=()=>{state.filters[type]=rows[Number(button.dataset.loadFilter)].filters||{};ctx.render()})}
-function renderDirectory(type,ctx){const root=document.querySelector('#workspaceList');if(!root)return;const rows=filteredContacts(type,ctx),duplicates=duplicateMap(ctx.contacts),appointmentCounts=appointmentCountsByContact(ctx),columnCount=['contacts','pistes'].includes(type)?8:7;if(type==='pistes'&&state.view==='kanban'){root.className='workspace-list pipeline-board';root.innerHTML=ctx.S.filter(status=>!['Converti','Disqualifié'].includes(status)).map(status=>{const items=rows.filter(contact=>contact.statut===status);return`<section class="pipeline-column" data-drop-status="${ctx.esc(status)}"><header><b>${ctx.esc(status)}</b><span>${items.length}</span></header><div>${items.map(contact=>kanbanCard(contact,ctx,duplicates)).join('')||'<p class="pipeline-column-empty">Déposez une piste ici</p>'}</div></section>`}).join('')}else{root.className='workspace-list card workspace-table-card';root.innerHTML=`<div class="workspace-result-head"><b>${rows.length} résultat${rows.length>1?'s':''}</b><span>${type==='contacts'?`${duplicates.size} fiche(s) avec un doublon potentiel`:''}</span></div><div class="table-wrap"><table class="workspace-table ${['contacts','pistes'].includes(type)?'workspace-contacts-table':''}"><thead><tr><th><input type="checkbox" id="workspaceSelectAll"></th>${tableHead(type)}</tr></thead><tbody>${rows.map(contact=>tableRow(contact,type,ctx,duplicates,appointmentCounts.get(String(contact.id))||0)).join('')||`<tr><td colspan="${columnCount}" class="empty">Aucun résultat.</td></tr>`}</tbody></table></div>`}
+const contactBatchSize=50;
+function renderContactDirectory(root,ctx,rows,duplicates,appointmentCounts){
+ const total=rows.length;
+ const matchingIds=new Set(rows.map(row=>String(row.id)));
+ // A bulk operation must never include a contact excluded by the current filters.
+ for(const id of state.selected)if(!matchingIds.has(id))state.selected.delete(id);
+ root.className='workspace-list card workspace-table-card';
+ root.innerHTML=`
+  <div class="workspace-result-head"><b>${total} résultat${total>1?'s':''}</b><span>${duplicates.size} fiche(s) avec un doublon potentiel</span></div>
+  <div class="directory-choice" hidden>
+   <span></span><button type="button" class="btn"></button>
+  </div>
+  <div class="table-wrap">
+   <table class="workspace-table workspace-contacts-table">
+    <thead><tr><th><input type="checkbox" id="workspaceSelectAll" aria-label="Sélectionner les contacts affichés"></th>${tableHead('contacts')}</tr></thead>
+    <tbody></tbody>
+   </table>
+  </div>
+  <div class="directory-more">
+   <span role="status" aria-live="polite"></span>
+   <button type="button" class="btn" aria-controls="workspaceList">Afficher la suite</button>
+  </div>`;
+ const body=root.querySelector('tbody'),all=root.querySelector('#workspaceSelectAll');
+ const choice=root.querySelector('.directory-choice'),choose=choice.querySelector('button');
+ const footer=root.querySelector('.directory-more'),more=footer.querySelector('button');
+ let shown=0,observer;
+ const syncSelection=()=>{
+  const selected=body.querySelectorAll('[data-select-contact]:checked').length;
+  all.checked=shown>0&&selected===shown;
+  all.indeterminate=selected>0&&selected<shown;
+  all.disabled=!shown;
+  all.title=`Sélectionner les ${shown} contacts affichés`;
+  const hidden=state.selected.size-selected;
+  choice.hidden=!hidden&&(!all.checked||shown===total);
+  choice.querySelector('span').textContent=hidden
+   ? `${hidden} contact${hidden>1?'s':''} sélectionné${hidden>1?'s':''} hors des lignes affichées`
+   : `${selected} contacts affichés sélectionnés`;
+  choose.textContent=hidden?'Désélectionner les contacts non affichés':`Sélectionner les ${total} résultats`;
+  updateBulk();
+ };
+ const selectVisible=checked=>{
+  body.querySelectorAll('[data-select-contact]').forEach(input=>{
+   input.checked=checked;
+   if(checked)state.selected.add(input.dataset.selectContact);
+   else state.selected.delete(input.dataset.selectContact);
+  });
+  syncSelection();
+ };
+ all.onchange=()=>selectVisible(all.checked);
+ choose.onclick=()=>{
+  if(state.selected.size>body.querySelectorAll('[data-select-contact]:checked').length){
+   state.selected.clear();
+   body.querySelectorAll('[data-select-contact]:checked').forEach(input=>state.selected.add(input.dataset.selectContact));
+  }else matchingIds.forEach(id=>state.selected.add(id));
+  syncSelection();
+ };
+ body.onchange=event=>{
+  const input=event.target.closest('[data-select-contact]');
+  if(!input)return;
+  if(input.checked)state.selected.add(input.dataset.selectContact);
+  else state.selected.delete(input.dataset.selectContact);
+  syncSelection();
+ };
+ body.onclick=event=>{
+  if(event.target.closest('input,button,select,a'))return;
+  const row=event.target.closest('[data-contact-row]');
+  if(row)ctx.showContact(row.dataset.contactRow);
+ };
+ function appendBatch(){
+  if(!footer.isConnected||shown>=total){observer?.disconnect();return}
+  const batch=rows.slice(shown,shown+contactBatchSize);
+  body.insertAdjacentHTML('beforeend',batch.map(contact=>tableRow(contact,'contacts',ctx,duplicates,appointmentCounts.get(String(contact.id))||0)).join(''));
+  shown+=batch.length;
+  footer.querySelector('span').textContent=`${shown} sur ${total} contacts affichés`;
+  more.hidden=shown===total;
+  more.textContent=`Afficher les ${Math.min(contactBatchSize,total-shown)} suivants`;
+  if(more.hidden)observer?.disconnect();
+  syncSelection();
+ }
+ more.onclick=appendBatch;
+ if(!total){
+  body.innerHTML='<tr><td colspan="8" class="empty">Aucun résultat.</td></tr>';
+  footer.hidden=true;
+  syncSelection();
+  return;
+ }
+ appendBatch();
+ if(shown<total&&'IntersectionObserver' in window){
+  observer=new IntersectionObserver(entries=>{
+   if(!footer.isConnected){observer.disconnect();return}
+   if(entries.some(entry=>entry.isIntersecting))appendBatch();
+  },{rootMargin:'0px 0px 240px 0px'});
+  observer.observe(footer);
+  root.stopContactBatches=()=>observer.disconnect();
+ }
+}
+function renderDirectory(type,ctx){
+ const root=document.querySelector('#workspaceList');
+ if(!root)return;
+ root.stopContactBatches?.();
+ if(state.selectionType!==type){
+  state.selected.clear();
+  state.selectionType=type;
+ }
+ const duplicates=duplicateMap(ctx.contacts),rows=filteredContacts(type,ctx,duplicates);
+ const appointmentCounts=appointmentCountsByContact(ctx);
+ if(type==='contacts')return renderContactDirectory(root,ctx,rows,duplicates,appointmentCounts);
+ const columnCount=type==='pistes'?8:7;
+ if(type==='pistes'&&state.view==='kanban'){root.className='workspace-list pipeline-board';root.innerHTML=ctx.S.filter(status=>!['Converti','Disqualifié'].includes(status)).map(status=>{const items=rows.filter(contact=>contact.statut===status);return`<section class="pipeline-column" data-drop-status="${ctx.esc(status)}"><header><b>${ctx.esc(status)}</b><span>${items.length}</span></header><div>${items.map(contact=>kanbanCard(contact,ctx,duplicates)).join('')||'<p class="pipeline-column-empty">Déposez une piste ici</p>'}</div></section>`}).join('')}else{root.className='workspace-list card workspace-table-card';root.innerHTML=`<div class="workspace-result-head"><b>${rows.length} résultat${rows.length>1?'s':''}</b><span>${type==='contacts'?`${duplicates.size} fiche(s) avec un doublon potentiel`:''}</span></div><div class="table-wrap"><table class="workspace-table ${['contacts','pistes'].includes(type)?'workspace-contacts-table':''}"><thead><tr><th><input type="checkbox" id="workspaceSelectAll"></th>${tableHead(type)}</tr></thead><tbody>${rows.map(contact=>tableRow(contact,type,ctx,duplicates,appointmentCounts.get(String(contact.id))||0)).join('')||`<tr><td colspan="${columnCount}" class="empty">Aucun résultat.</td></tr>`}</tbody></table></div>`}
  root.querySelectorAll('[data-contact-row],[data-contact-id]').forEach(element=>element.addEventListener('click',event=>{if(event.target.closest('input,button,select,a'))return;const id=element.dataset.contactRow||element.dataset.contactId;ctx.showContact(id)}));root.querySelectorAll('[data-open-contact]').forEach(button=>button.onclick=()=>ctx.showContact(button.dataset.openContact));root.querySelectorAll('[data-reactivate]').forEach(button=>button.onclick=async()=>{await ctx.api('/api/crm/contacts/bulk',{method:'PATCH',body:JSON.stringify({ids:[button.dataset.reactivate],action:'status',value:'Nouveaux'})});await ctx.reloadContacts();ctx.render()});root.querySelectorAll('[data-select-contact]').forEach(input=>input.onchange=()=>{input.checked?state.selected.add(input.dataset.selectContact):state.selected.delete(input.dataset.selectContact);updateBulk()});document.querySelector('#workspaceSelectAll')?.addEventListener('change',event=>{rows.forEach(contact=>event.target.checked?state.selected.add(contact.id):state.selected.delete(contact.id));renderDirectory(type,ctx);updateBulk()});if(type==='pistes'&&state.view==='kanban'){root.querySelectorAll('.pipeline-card').forEach(card=>card.ondragstart=event=>event.dataTransfer.setData('text/plain',card.dataset.contactId));root.querySelectorAll('[data-drop-status]').forEach(column=>{column.ondragover=event=>{event.preventDefault();column.classList.add('drag-over')};column.ondragleave=()=>column.classList.remove('drag-over');column.ondrop=async event=>{event.preventDefault();column.classList.remove('drag-over');const id=event.dataTransfer.getData('text/plain'),contact=ctx.contacts.find(item=>item.id===id);if(!contact||contact.statut===column.dataset.dropStatus)return;Object.assign(contact,await ctx.api(`/api/crm/contacts/${id}`,{method:'PATCH',body:JSON.stringify({statut:column.dataset.dropStatus})}));ctx.toast('Piste déplacée');renderDirectory(type,ctx)}})}updateBulk()}
 function updateBulk(){const bar=document.querySelector('#workspaceBulk');if(!bar)return;bar.hidden=!state.selected.size;document.querySelector('#workspaceSelectedCount').textContent=state.selected.size}
 async function applyBulk(type,ctx){

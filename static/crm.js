@@ -1055,6 +1055,8 @@ function calendarContactMetrics(contact){
 }
 let calendarAvailability;
 let lastCalendarOverview, calendarDayRequest, displayedCalendarDate, displayedCalendarRows;
+const availabilityLifetime=45000,availabilityMaxAge=180000;
+let availabilityTimer;
 
 function createCalendarAvailability(panel) {
   const summary = panel.querySelector('.cassandre-days');
@@ -1100,6 +1102,12 @@ function createCalendarAvailability(panel) {
   function paint() {
     if (!panel.isConnected) return;
     const overview = cache.get('overview');
+    for (const entry of cache.values()) {
+      if (Date.now()-entry.checkedAt >= availabilityMaxAge) {
+        delete entry.days;
+        delete entry.checkedAt;
+      }
+    }
     const days = overview?.days;
     const appointmentsLabel = count => count > 1 ? 'places restantes' : 'place restante';
     total.textContent = days ? Object.values(days).reduce((sum,count)=>sum+count,0) : '—';
@@ -1122,9 +1130,9 @@ function createCalendarAvailability(panel) {
     }
     const error = overview?.error || selected?.error;
     updated.textContent = overview?.checkedAt
-      ? `Mis à jour à ${clock.format(overview.checkedAt)}${overview.pending ? ' · Actualisation en cours…' : ''}`
+      ? `Mis à jour à ${clock.format(overview.checkedAt)}${overview.error ? ' · À revérifier' : overview.pending ? ' · Actualisation en cours…' : ''}`
       : overview?.error ? 'Disponibilités inconnues' : 'Recherche des disponibilités…';
-    if (badge && selected?.checkedAt) badge.title = `Disponibilités vérifiées à ${clock.format(selected.checkedAt)}`;
+    if (badge) badge.title = selected?.checkedAt ? `Disponibilités vérifiées à ${clock.format(selected.checkedAt)}` : '';
     notice.hidden = !error;
     if (error) notice.querySelector('span').textContent = error;
     panel.setAttribute('aria-busy', String(Boolean(overview?.pending)));
@@ -1133,14 +1141,33 @@ function createCalendarAvailability(panel) {
   function seed(result) {
     const dates = [...summary.children].map(tile=>tile.dataset.date);
     const checkedAt = Date.parse(result?.checked_at);
-    if (!dates.length || !Number.isFinite(checkedAt) || window.CRMAppointmentState.parisDayKey(checkedAt)!==today
+    if (!dates.length || !Number.isFinite(checkedAt) || Date.now()-checkedAt>=availabilityMaxAge
+        || window.CRMAppointmentState.parisDayKey(checkedAt)!==today
         || !dates.every(date=>Number.isInteger(result?.days?.[date]) && result.days[date]>=0)) return;
     const entry = cache.get('overview') || {};
     if (entry.checkedAt >= checkedAt) return;
-    Object.assign(entry, {days:result.days, checkedAt, until:checkedAt+45000});
+    Object.assign(entry, {days:result.days, checkedAt, until:checkedAt+availabilityLifetime});
+    delete entry.error;
     cache.set('overview',entry);
     lastCalendarOverview = result;
     paint();
+  }
+
+  // Only an open, visible calendar needs background requests. Reuse the
+  // current totals while Calendly works and back off if the provider fails.
+  function scheduleAvailability(){
+    if(!panel.isConnected||document.hidden)return;
+    clearTimeout(availabilityTimer);
+    const active=[cache.get('overview')];
+    if(calendarSelectedDate>lastDay&&isCountedDate())active.push(cache.get(calendarSelectedDate));
+    const now=Date.now(),delays=[];
+    for(const entry of active){
+      if(!entry)continue;
+      if(!entry.pending)delays.push(Math.max(5000,entry.until-now+1000));
+      // Remove old figures even during a slow refresh or a retry backoff.
+      if(entry.checkedAt)delays.push(Math.max(0,entry.checkedAt+availabilityMaxAge-now));
+    }
+    if(delays.length)availabilityTimer=setTimeout(()=>load(),Math.min(...delays,60000));
   }
 
   function fetchDays(key, dates, force) {
@@ -1159,27 +1186,29 @@ function createCalendarAvailability(panel) {
     if (force) query.set('refresh','1');
     api(`/api/crm/calendly/cassandre-availability?${query}`, {timeout:45000}).then(result=>{
       if (!dates.every(date=>Number.isInteger(result?.days?.[date]) && result.days[date] >= 0)) throw Error('Calendly a renvoyé des disponibilités incomplètes.');
-      if (cache.get(key)!==entry) return;
+      if (!panel.isConnected || cache.get(key)!==entry) return;
       const checkedAt = Date.parse(result.checked_at) || Date.now();
       if (entry.checkedAt > checkedAt) return;
+      if (Date.now()-checkedAt>=availabilityMaxAge) throw Error('Les disponibilités doivent être revérifiées.');
       entry.days = Object.fromEntries(dates.map(date=>[date,result.days[date]]));
       entry.checkedAt = checkedAt;
-      entry.until = checkedAt + 45000;
+      entry.until = checkedAt + availabilityLifetime;
       if (key==='overview') lastCalendarOverview = {days:entry.days, checked_at:new Date(checkedAt).toISOString()};
     }).catch(error=>{
       entry.error = error.message;
-      entry.until = Date.now() + 15000;
-    }).finally(()=>{ entry.pending=false; paint(); });
+      entry.until = Date.now() + 60000;
+    }).finally(()=>{ entry.pending=false; paint(); scheduleAvailability(); });
   }
 
   function load(force=false) {
-    if (!panel.isConnected) return;
+    if (!panel.isConnected || document.hidden) return;
     updateDates();
     seed(lastCalendarOverview);
     const days = [...summary.children].map(tile=>tile.dataset.date);
     fetchDays('overview',days,force);
     if (calendarSelectedDate > lastDay && isCountedDate()) fetchDays(calendarSelectedDate,[calendarSelectedDate],force);
     paint();
+    scheduleAvailability();
   }
   summary.onclick = event=>{
     const tile=event.target.closest('button[data-date]');
@@ -3467,6 +3496,10 @@ async function refreshCrmSnapshot(){
  }catch(_){crmUpdateCursor='';crmUpdateRevision='';/* Reprendre un instantané complet après une application partielle. */}
  finally{crmRefreshInFlight=false;scheduleCrmRefresh()}
 }
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(availabilityTimer);
+  if(!document.hidden&&C.section==='calendrier')calendarAvailability?.load();
+});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){const remaining=CRM_VISIBILITY_REFRESH_MIN_MS-(Date.now()-lastCrmRefreshAt);if(remaining<=0){clearTimeout(crmRefreshTimer);refreshCrmSnapshot()}else scheduleCrmRefresh(remaining)}});scheduleCrmRefresh();
 if(!C.external_meta){
  window.setInterval(refreshWaitingCallNotice,20000);
