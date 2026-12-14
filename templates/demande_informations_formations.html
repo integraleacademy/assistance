@@ -450,6 +450,141 @@
       *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
     }
     {% if not secretariat %}
+    /* Public date picker: one full-width action per session. */
+    #step4 { container: dates / inline-size; }
+    #datesHeading { margin-bottom: 14px; }
+    .session-context, .session-context > span {
+      display: flex; align-items: center; gap: 7px;
+    }
+    .session-context {
+      flex-wrap: wrap; gap: 7px 14px; margin: 0 0 24px;
+      color: #525d6d; font-size: 14px; line-height: 1.4; font-weight: 550;
+    }
+    .session-context svg, .session-exam svg, .session-comparison svg {
+      width: 17px; height: 17px; flex: none; color: #a77710;
+      fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .session-context > span:has(#sessionCentre:empty) { display:none; }
+    .session-context > span + span { padding-left: 14px; border-left: 1px solid #dedcd4; }
+    .session-pills { grid-template-columns: minmax(0,1fr); gap: 12px; margin: 0; }
+    button.session-pill {
+      display: grid; grid-template-columns: auto minmax(0,1fr) auto auto;
+      align-items: center; column-gap: 16px; row-gap: 6px; min-height: 94px; padding: 17px 18px;
+      border: 1px solid #e0dfd8; background: #fff; color: var(--academy-navy);
+      box-shadow: 0 2px 6px #15273a05; transition: background .16s, border-color .16s, box-shadow .16s;
+    }
+    button.session-pill:is(:enabled:hover,:focus-visible,.active) {
+      border-color: #c69831; background: #fffbf0; box-shadow: 0 3px 12px #9667230d;
+    }
+    button.session-pill.active { box-shadow: inset 0 0 0 1px #c69831; }
+    .session-calendar {
+      position: relative; display: grid; width: 56px; text-align:center; background:#fff;
+      border-radius: 11px; box-shadow: inset 0 0 0 1px #e2ded1,0 2px 3px #1623340a; line-height:1;
+    }
+    .session-calendar::before, .session-calendar::after {
+      content: ""; position: absolute; top:-3px; left: 12px;
+      width: 3px; height: 8px; border-radius: 3px; background:#eeb83a;
+    }
+    .session-calendar::after { left: auto; right: 12px; }
+    .session-month {
+      display: block; padding: 7px 0 5px; background: var(--academy-navy); color:#fff;
+      border-radius: 10px 10px 0 0; text-transform: uppercase; font-weight: 700;
+      font-size: 10px; letter-spacing: .075em;
+    }
+    .session-day { font-size: 24px; font-weight: 750; padding: 5px 0 7px; letter-spacing:-.04em; }
+    .month-only .session-day { font-size: 15px; padding-block: 10px; }
+    .session-description { container: dateText / inline-size; grid-column: 2; display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+    .session-pill-title { margin: 0; font-size: 17px; line-height: 1.32; letter-spacing: -.025em; }
+    .session-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+    .session-end { display:inline-flex; align-items:center; gap: 8px; }
+    .session-end svg { width: 18px; height: 16px; color:#b88620; flex: none; }
+    .session-short { display: none; }
+    .session-pill-meta { color: #626a74; font-size: 13px; line-height: 1.45; }
+    .session-variant { font-size: 13px; font-weight: 700; color: #825e0b; line-height: 1.35; }
+    .session-exam { display: flex; gap: 6px; align-items: center; }
+    .session-exam svg { width: 15px; height: 15px; color: #79818a; }
+    .session-pill-badge {
+      grid-column: 3; margin: 0; padding: 6px 10px; font-size: 11.5px; line-height: 1.32;
+      font-weight: 650; border: 0; border-radius: 50px; gap: 6px; max-width: 152px; overflow-wrap:anywhere;
+    }
+    .session-pill-badge::before { content:''; flex: none; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+    .badge-warning { color:#865706; background:#fff3d4; }
+    .badge-warning::before { background:#e5a317; }
+    .badge-success { color:#27684b; background:#e9f6ee; }
+    .badge-success::before { background:#399563; }
+    .session-go {
+      display:grid; place-items:center; grid-column:4; width:26px; height:30px;
+      color: #7e8795; border-radius:50%;
+    }
+    .session-go svg { width:19px; height:19px; }
+    .session-pill:is(:enabled:hover,:focus-visible) .session-go { color:var(--academy-navy); }
+    .session-pill.active .session-go { color:white; background:var(--academy-navy); width:26px; height:26px; }
+    .session-pill:not(.active) .session-check, .session-pill.active .session-chevron,
+    .session-pill:disabled .session-chevron { display:none; }
+    .session-pill:disabled { background:#f8f8f6; }
+    .session-pill[role="status"] { color:var(--academy-navy); background:#fbfaf7; border-color:#e4dfd4; box-shadow:none; }
+    .session-pill:disabled .session-month { background:#6b7079; }
+    .session-pill:disabled .session-pill-title { color:#636976; }
+    .session-pill:disabled .session-calendar { filter: grayscale(1); }
+    .session-pill:has(.session-calendar[hidden]) .session-description { grid-column: 1 / 3; }
+    .session-pill:has(.session-pill-badge[hidden]) .session-description { grid-column-end: 4; }
+    .session-comparison { display:flex; align-items:center; gap:8px; margin-left:auto; }
+    .session-comparison:has(.hidden) {display:none;}
+    .session-comparison .centre-switch-note {
+      margin: 0; padding: 0; text-decoration:none; min-height:44px; font-size:13px;
+      line-height: 1.35; text-align:left;
+    }
+    .session-comparison .centre-switch-note:hover { text-decoration:underline; }
+    .session-comparison:has(.centre-switch-note:not(.hidden)) ~ .journey-hint { display:none; }
+    #step4 + .form-actions:has(.retry-btn:not(.hidden)) { flex-wrap:wrap; }
+    .form-actions:has(.retry-btn:not(.hidden)) .session-comparison { order: -1; flex-basis:100%; }
+    @container dateText (max-width: 339px) {
+      .session-dates.extended .session-long { display:none; }
+      .session-dates.extended .session-short { display:inline; }
+    }
+    @container dateText (max-width: 251px) {
+      .session-long { display:none; }
+      .session-short { display:inline; }
+    }
+    #datesHelp:empty { display:none; }
+    @container dates (max-width: 535px) {
+      button.session-pill { padding: 14px; column-gap: 14px; grid-template-columns:auto minmax(0,1fr) auto; }
+      .session-calendar, .session-go { grid-row:1 / span 2; }
+      .session-calendar { grid-column:1; }
+      .session-go { grid-column:3; width: 20px; }
+      .session-pill.active .session-go {width:20px; height:20px;}
+      .session-pill-badge { grid-row:2; grid-column:2; justify-self:start; max-width:100%; padding: 4px 9px; }
+      .session-description { grid-row:1; gap:4px; }
+      .session-pill:has(.session-pill-badge[hidden]) .session-description { grid-column-end:3; grid-row: 1/span 2; }
+      .session-pill:has(.session-calendar[hidden]) .session-pill-badge { grid-column:1 / 3; }
+    }
+    @container dates (max-width: 385px) {
+      #datesHeading { font-size: 20px; }
+      .session-context { font-size: 12.5px; gap: 6px 10px; margin-bottom: 20px; }
+      .session-context > span + span { padding-left: 10px; }
+      button.session-pill { padding: 14px 11px; column-gap: 10px; }
+      .session-calendar { width: 46px; }
+      .session-month { font-size: 9px; }
+      .session-day { font-size: 21px; }
+      .session-pill-title { font-size: 15px; }
+      .session-long { display: none; }
+      .session-short { display: inline; }
+      .session-end, .session-dates { column-gap:5px; }
+      .session-end svg, .session-go svg { width:16px; }
+      .session-go { width:16px; }
+      .session-pill-meta { font-size: 12.5px; }
+      .session-pill-badge { font-size: 11px; }
+    }
+    @container dates (max-width: 288px) {
+      .session-calendar {display:none;}
+      .session-pill .session-description, .session-pill .session-pill-badge { grid-column: 1/3; }
+      #datesHeading { font-size: 18px; }
+    }
+    @media (max-width:540px) {
+      .guided #step4 { padding-inline:16px; }
+      .guided .session-comparison .centre-switch-note { font-size: 12px; padding-inline:0; }
+      .session-comparison { gap: 5px; }
+    }
     .guided [hidden], .form-progress [hidden] { display:none !important; }
     .guided .form-step:not(.current) { height:0; visibility:hidden; }
     .guided .step-title:focus { outline:none; }
@@ -633,19 +768,72 @@
 
       </div><div class="form-step">
       <section class="section" id="step4" data-step="4">
+        {% if secretariat %}
         <h2 class="step-title" id="datesHeading" tabindex="-1"><span class="step-num">4</span> Dates de formation souhaitées</h2>
         <label for="datesSelect">Session souhaitée</label>
         <div id="sessionPills" class="session-pills" aria-live="polite"></div>
-        <select name="dates" id="datesSelect" required>
+        {% else %}
+        <h2 class="step-title" id="datesHeading" tabindex="-1"><span class="step-num">4</span> <span id="sessionHeadingText">Choisissez votre session</span></h2>
+        <div class="session-context" id="sessionContext">
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 8 10-5 10 5-10 5zM6 10v6c3 3 9 3 12 0v-6m4-2v7"/></svg>
+            <span id="sessionCourse"></span>
+          </span>
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            <span id="sessionCentre"></span>
+          </span>
+        </div>
+        <template id="sessionContent">
+          <span class="session-calendar" aria-hidden="true" hidden>
+            <span class="session-month"></span><span class="session-day"></span>
+          </span>
+          <span class="session-description">
+            <span class="session-pill-meta session-details" hidden></span>
+            <span class="session-pill-title">
+              <span class="session-dates" aria-hidden="true">
+                <span class="session-start"></span>
+                <span class="session-end">
+                  <svg viewBox="0 0 20 16" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h15m-5-5 5 5-5 5"/></svg>
+                  <span class="session-finish"></span>
+                </span>
+              </span>
+            </span>
+            <strong class="session-variant" hidden></strong>
+            <span class="session-pill-meta session-onsite" hidden></span>
+            <span class="session-pill-meta session-exam" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2.5" width="6" height="5" rx="1.5" fill="#fff"/><path d="m9 14 2 2 4-4"/></svg>
+              <span></span>
+            </span>
+          </span>
+          <span class="session-pill-badge" hidden></span>
+          <span class="session-go" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path class="session-chevron" d="m9 6 6 6-6 6"/>
+              <path class="session-check" d="m5 12 5 5 9-10"/>
+            </svg>
+          </span>
+        </template>
+        <div id="sessionPills" class="session-pills" role="group" aria-labelledby="datesHeading sessionContext" aria-live="polite"></div>
+        {% endif %}
+        <select name="dates" id="datesSelect" required aria-label="Dates de formation souhaitées">
           <option value="">— Sélectionnez —</option>
         </select>
         <input type="hidden" name="date_examen" id="dateExamen">
         <p class="small-note" id="datesHelp">Les dates proposées s’adaptent selon la formation et le centre choisi.</p>
+        {% if secretariat %}
         <button type="button" class="centre-switch-note hidden" id="centreSwitchNote"></button>
+        {% endif %}
       </section>
 
       <div class="nav-actions form-actions">
         <button type="button" class="close-btn" data-nav="prev">Retour</button>
+        {% if not secretariat %}
+        <span class="session-comparison">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg>
+          <button type="button" class="centre-switch-note hidden" id="centreSwitchNote"></button>
+        </span>
+        {% endif %}
         <button type="button" class="retry-btn" data-nav="next">Continuer ma demande</button>
         <button class="submit hidden" data-nav="submit" type="submit">ENVOYER ✉️</button>
       </div>
@@ -1110,6 +1298,130 @@
     const COTE_HEBERGEMENT_VTC = "<strong>Hébergement :</strong> pas d'hébergement sur place (solutions partenaires à proximité).";
     datesSelect.classList.add('hidden');
 
+    {% if not secretariat %}
+    // Only the visible dates are shortened. The CRM uses the exact catalogue label.
+    const shortMonths = {
+      janvier:'janv.', février:'févr.', mars:'mars', avril:'avr.', mai:'mai', juin:'juin',
+      juillet:'juil.', août:'août', septembre:'sept.', octobre:'oct.', novembre:'nov.', décembre:'déc.'
+    };
+    const sessionCourses = {
+      DESP_INIT:'DESP · Formation initiale', DESP_VAE:'DESP · VAE', APS:'APS', A3P:'A3P',
+      SSIAP:'SSIAP 1', SSIAP2:'SSIAP 2', SSIAP3:'SSIAP 3', VTC:'Chauffeur VTC'
+    };
+
+    function sessionDateRange(label) {
+      // The first month or year may be omitted, e.g. "Du 12 au 27 octobre 2027".
+      const parts = label.toLowerCase().match(/^(?:du\s+)?(\d{1,2})(?:er)?(?:\s+([a-zéû]+)(?:\s+(\d{4}))?)?\s+au\s+(\d{1,2})(?:er)?\s+([a-zéû]+)\s+(\d{4})$/);
+      if (!parts) return null;
+      const [, from, firstMonth, year, to, endMonth, endYear] = parts;
+      const month = firstMonth || endMonth;
+      if (!Object.prototype.hasOwnProperty.call(shortMonths, month) || !Object.prototype.hasOwnProperty.call(shortMonths, endMonth)) return null;
+      return {from, month, year, to, endMonth, endYear};
+    }
+
+    function sessionDateText(node, day, month, year) {
+      for (const style of ['long','short']) {
+        const date = document.createElement('span');
+        date.className = 'session-' + style;
+        const text = style === 'short' ? shortMonths[month] : month;
+        date.textContent = (Number(day) === 1 ? '1er' : Number(day)) + '\u00a0' + text + (year ? '\u00a0' + year : '');
+        node.append(date);
+      }
+    }
+
+    function sessionDetails(row, month, year) {
+      // Retain distinct group names and locations, including parallel sessions.
+      const place = document.getElementById('sessionCentre').textContent.trim();
+      const names = [place];
+      if (selectedCentre() === 'cote_azur') names.push('Puget', 'Puget-sur-Argens');
+      const normalize = value => value.toLowerCase().replace(/’/g, "'").replace(/\s+/g,' ').trim();
+      const locations = names.map(normalize);
+      let name = (row.session_name || '').trim();
+      const venue = (row.venue || '').trim();
+      const code = formation.value;
+      const courses = code === 'DESP_INIT' ? ['dirigeant', 'desp'] : [code, sessionCourses[code] || code];
+      const normalized = normalize(name).replace(/\(\s*([^)]*?)\s*\)/, '($1)');
+      if (month && year && courses.some(course => {
+        const base = normalize(course + ' ' + month + ' ' + year);
+        return normalized === base || locations.some(location => normalized === base + ' (' + location + ')');
+      })) name = '';
+      return [name, normalize(venue) !== normalize(place) ? venue : ''].filter(Boolean).join(' · ');
+    }
+
+    function presentSession(btn, row, formattedExam, badge) {
+      btn.append(document.getElementById('sessionContent').content.cloneNode(true));
+      const el = selector => btn.querySelector('.session-' + selector);
+      const full = (row.label || '').trim();
+      const onsite = full.match(/\((présentiel[^)]*)\)/i);
+      const formula = full.match(/\((avec SST|sans SST)\)|·\s*(SSIAP\s*1\s*(?:\+|sans)\s*SST)/i);
+      let label = full;
+      if (onsite) label = label.replace(onsite[0], '').trim();
+      if (formula) label = label.replace(formula[0], '').trim();
+      const embeddedExam = label.match(/\s*[-–—]\s*examen\s+le\s+([^,;]+)$/i);
+      const title = embeddedExam ? label.slice(0, embeddedExam.index).trim() : label;
+      const exam = formattedExam || embeddedExam?.[1] || '';
+      const range = sessionDateRange(title);
+      const vtc = formation.value === 'VTC' && title.match(/^(Examen théorique\s*·\s*semaine du (\d{1,2})(?:er)?\s+(\S+)\s+(\d{4}))(?:\s*·\s*(pratique semaine du .+))?$/i);
+      const calendar = (day, month) => {
+        if (!Object.prototype.hasOwnProperty.call(shortMonths, month)) return;
+        el('calendar').hidden = false;
+        el('month').textContent = shortMonths[month].replace('.', '');
+        el('day').textContent = day.padStart(2, '0');
+      };
+      let examLine = exam ? 'Examen le ' + exam : '';
+      if (range) {
+        const {from, month, year, to, endMonth, endYear} = range;
+        const spansYears = year && year !== endYear;
+        if (spansYears || month.length + endMonth.length + from.length + to.length > 18) el('dates').classList.add('extended');
+        calendar(from, month);
+        sessionDateText(el('start'), from, month, spansYears ? year : '');
+        sessionDateText(el('finish'), to, endMonth, endYear);
+        if (!spansYears && examLine.endsWith(' ' + endYear)) examLine = examLine.slice(0, -5);
+      } else if (vtc) {
+        // The website supplies weeks for these exams, not exact appointment times.
+        calendar(vtc[2], vtc[3].toLowerCase());
+        el('pill-title').textContent = vtc[1];
+        examLine = vtc[5] ? vtc[5].replace(/^pratique/i, 'Pratique') : '';
+        if (examLine.endsWith(' ' + vtc[4])) examLine = examLine.slice(0, -5);
+      } else {
+        // A free-text, month-only or single-date option must remain selectable.
+        const single = title.toLowerCase().match(/^(?:le\s+)?(\d{1,2})(?:er)?\s+(\S+)\s+\d{4}$/);
+        const monthOnly = title.toLowerCase().match(/^(\S+)\s+(\d{4})$/);
+        if (single) calendar(single[1], single[2]);
+        if (monthOnly) {
+          calendar(monthOnly[2], monthOnly[1]);
+          el('calendar').classList.add('month-only');
+        }
+        el('pill-title').textContent = title || full;
+      }
+      const details = sessionDetails(row, range?.month, range?.year || range?.endYear);
+      const variant = formula?.[1] || (formula?.[2] && (formula[2].includes('+') ? 'Avec SST' : 'Sans SST'));
+      if (details) { el('details').textContent = details; el('details').hidden = false; }
+      if (variant) {
+        el('variant').textContent = variant.replace(/^[a-z]/, c => c.toUpperCase());
+        el('variant').hidden = false;
+      }
+      if (onsite) {
+        el('onsite').textContent = onsite[1].replace(/^présentiel/i, 'Présentiel');
+        el('onsite').hidden = false;
+      }
+      if (examLine) {
+        el('exam').hidden = false;
+        el('exam').querySelector('span').textContent = examLine;
+      }
+      let availability = badge?.text;
+      if (row.full && !/complet/i.test(availability || '')) availability = 'Session complète';
+      if (availability) {
+        const indicator = el('pill-badge');
+        indicator.hidden = false;
+        indicator.classList.add(row.full ? 'badge-danger' : badge.className);
+        indicator.textContent = availability;
+      }
+      const extraExam = exam && !embeddedExam && !vtc ? 'Examen le ' + exam : '';
+      btn.setAttribute('aria-label', [details, full, extraExam, availability].filter(Boolean).join('. '));
+    }
+    {% endif %}
+
     function renderSessionPills(rows) {
       sessionPills.innerHTML = '';
       if (!rows.length) return;
@@ -1141,6 +1453,11 @@
         btn.className = 'session-pill';
         const fullLabel = (r.label || '').trim();
         const formattedExamDate = formatExamDateFr(r.date_examen);
+        const rawBadge = (r.badge || '').trim();
+        const badgeInfo = getBadgeInfo(rawBadge);
+        {% if not secretariat %}
+        presentSession(btn, r, formattedExamDate, badgeInfo);
+        {% else %}
         const examLine = formattedExamDate
           ? `<span class="session-pill-meta">📝 Examen : ${formattedExamDate}</span>`
           : '';
@@ -1152,8 +1469,6 @@
           .replace(/\s*\((présentiel[^)]*)\)/i, '')
           .replace(/\s*-\s*examen\s+le\s+[^,;]+$/i, '')
           .trim();
-        const rawBadge = (r.badge || '').trim();
-        const badgeInfo = getBadgeInfo(rawBadge);
         const badgeLine = badgeInfo
           ? `<span class="session-pill-badge ${badgeInfo.className}">${badgeInfo.text}</span>`
           : '';
@@ -1170,6 +1485,7 @@
           heading.textContent = sessionInfo;
           btn.prepend(heading);
         }
+        {% endif %}
         sessionPills.appendChild(btn);
         if (r.full) {
           btn.disabled = true;
@@ -1182,6 +1498,7 @@
           if (currentStep === 3) publicJourney?.next();
         });
         if (datesSelect.value && datesSelect.value === r.label) btn.classList.add('active');
+        if (!isSecretariat) btn.setAttribute('aria-pressed', String(btn.classList.contains('active')));
         if (isSecretariat && !datesSelect.value && datesSelect.required && formation.value !== unavailableWebsiteFormation) {
           btn.classList.add('active');
           datesSelect.value = r.label;
@@ -1388,10 +1705,16 @@
       }
 
       if (f === 'VTC') {
-        datesHelp.textContent = 'La formation Chauffeur VTC est accessible en continue : commencez votre formation dès maintenant.';
+        datesHelp.textContent = isSecretariat ? 'La formation Chauffeur VTC est accessible en continue : commencez votre formation dès maintenant.' : 'Vous pouvez commencer votre formation VTC à tout moment.';
       }
 
       const rows = sessionRows(f, f === 'DESP_VAE' ? 'cote_azur' : centre);
+      {% if not secretariat %}
+      const title = document.getElementById('sessionHeadingText');
+      title.textContent = rows.some(row => !row.full) ? 'Choisissez votre session' : 'Dates de formation';
+      document.getElementById('sessionCourse').textContent = sessionCourses[f] || formation.selectedOptions[0].textContent;
+      document.getElementById('sessionCentre').textContent = document.getElementById('name-' + centre)?.textContent || '';
+      {% endif %}
       const websiteSelected = websiteChoice && f === websiteChoice.formation && centre === websiteChoice.centre;
       if (centre && getAllowedCentresForFormation(f).length > 1) {
         centreSwitchNote.textContent = centre === 'paris'
@@ -1403,14 +1726,14 @@
         const o = document.createElement('option');
         o.value = '';
         if (f === 'VTC') {
-          o.textContent = 'La formation Chauffeur VTC est accessible en continue : commencez votre formation dès maintenant.';
-          datesHelp.textContent = 'La formation Chauffeur VTC est accessible en continue : commencez votre formation dès maintenant.';
+          o.textContent = datesHelp.textContent;
+          if (!isSecretariat) datesHelp.textContent = '';
         } else if (f === 'DESP_VAE') {
           o.textContent = 'Commencez votre VAE dès maintenant';
           datesHelp.textContent = 'La VAE est accessible en continu : commencez votre VAE dès maintenant.';
         } else {
           o.textContent = 'Aucune session disponible pour le moment';
-          datesHelp.textContent = 'Aucune session disponible pour le moment : un conseiller vous proposera des alternatives.';
+          datesHelp.textContent = isSecretariat ? 'Aucune session disponible pour le moment : un conseiller vous proposera des alternatives.' : 'Un conseiller formation Intégrale Academy vous proposera d’autres dates.';
         }
         datesSelect.appendChild(o);
         sessionPills.innerHTML = `<div class="session-pill active" role="status">${o.textContent}</div>`;
@@ -1421,7 +1744,7 @@
       if (f === 'DESP_VAE') {
         datesHelp.textContent = 'Tout le processus de VAE se déroule 100% en ligne à distance.';
       } else if (f !== 'VTC') {
-        datesHelp.textContent = 'Les dates proposées s’adaptent selon la formation et le centre choisi.';
+        datesHelp.textContent = isSecretariat ? 'Les dates proposées s’adaptent selon la formation et le centre choisi.' : '';
       }
       const availableRows = rows.filter(row => !row.full);
       datesSelect.required = availableRows.length > 0;
@@ -1646,6 +1969,7 @@
       dateExamen.value = selected ? (selected.dataset.dateExamen || '') : '';
       sessionPills.querySelectorAll('.session-pill').forEach((pill) => {
         pill.classList.toggle('active', pill.dataset.value === datesSelect.value);
+        if (!isSecretariat && pill.matches('button')) pill.setAttribute('aria-pressed', String(pill.classList.contains('active')));
       });
       updateStepReveal();
     });
