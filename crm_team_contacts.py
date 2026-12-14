@@ -4,10 +4,22 @@ import re
 import unicodedata
 
 
+AURELIE_NAME = "Aurélie BAYARD-CHAUSSEZ"
+
+
+def team_member_name(value):
+    """Recognize previous team labels in callbacks and calendar entries, without editing stored records."""
+    name = str(value or "").strip()
+    folded = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+    if folded in {"aurelie chaussez", "aurelie chausse", "aurelie bayard", "aurelie bayard-chaussez"}:
+        return AURELIE_NAME
+    return name
+
+
 # Existing, client-facing coordinates from the secretariat directory.
 # Never derive this directory from user accounts, CRM contacts or internal notes.
 TEAM_CONTACTS = (
-    {"id": "aurelie", "name": "Aurélie CHAUSSEZ", "role": "Relations clients et BTS",
+    {"id": "aurelie", "name": AURELIE_NAME, "role": "Relations clients et BTS",
      "direct": "04 87 83 06 15", "mobile": "07 69 39 04 57", "email": "aurelie@integraleacademy.com"},
     {"id": "cassandre", "name": "Cassandre MENARD", "role": "Responsable commerciale",
      "direct": "04 87 83 06 16", "mobile": "07 43 58 22 64", "email": "cassandre@integraleacademy.com"},

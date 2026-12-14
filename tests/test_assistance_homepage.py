@@ -9,11 +9,15 @@ def _homepage_source():
 
 
 def test_assistance_homepage_routes_visitors_to_the_right_contact():
-    source = _homepage_source()
+    from app import app
+    client = app.test_client()
+    source = client.get("/").get_data(as_text=True)
+    assert '<h3>Aurélie BAYARD-CHAUSSEZ</h3>' in source
+    assert source.count('aria-label="Appeler Aurélie BAYARD-CHAUSSEZ') == 2
+    assert "Aurélie BAYARD-CHAUSSEZ" in client.get("/poei-agent-securite-cannes").get_data(as_text=True)
 
     assert "Vous avez besoin" in source
     assert "Trouvez votre interlocuteur" in source
-    assert "Aurélie CHAUSSEZ" in source
     assert "Chargée des relations clients et Responsable des BTS" in source
     assert "aurelie@integraleacademy.com" in source
     assert "04 87 83 06 15" in source

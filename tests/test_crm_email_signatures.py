@@ -45,7 +45,7 @@ def test_saved_signature_gets_one_round_memoji_without_changing_message(signatur
 @pytest.mark.parametrize("body", [
     '<p>Votre interlocutrice est <strong>Cassandre MENARD</strong>.</p>',
     '<p><strong>Clément VAILLANT</strong><br>Directeur Intégrale Academy</p>',
-    '<p><strong>Aurélie CHAUSSEZ</strong><br>Responsable commerciale</p>',
+    '<p><strong>Aurélie BAYARD-CHAUSSEZ</strong><br>Responsable commerciale</p>',
     '<!-- EMAIL_SIGNATURE_START -->L’équipe commerciale<!-- EMAIL_SIGNATURE_END -->',
     'Cassandre MENARD\nResponsable commerciale Intégrale Academy',
 ])

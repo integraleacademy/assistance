@@ -137,6 +137,7 @@ def test_agenda_uses_the_assigned_adviser_for_all_portraits_including_future_cal
     day = "2090-11-20"
     hosts = [
         {"host_email": "aurelie@integraleacademy.com"},
+        {"host_name": "Aurélie CHAUSSEZ"},
         {"host_name": "Cassandre Ménard"},
         {"host_name": "CLEMENT"},
         {"host_name": "Intervenant extérieur"},
@@ -148,7 +149,8 @@ def test_agenda_uses_the_assigned_adviser_for_all_portraits_including_future_cal
     ]
     rows = client.get("/api/secretariat/agenda", query_string={"date": day}).json["appointments"]
     assert [(row["host"], row.get("host_avatar")) for row in rows] == [
-        ("Aurélie CHAUSSEZ", "aurelie"), ("Cassandre MENARD", "cassandre"), ("Clément VAILLANT", "clement"),
+        ("Aurélie BAYARD-CHAUSSEZ", "aurelie"), ("Aurélie BAYARD-CHAUSSEZ", "aurelie"),
+        ("Cassandre MENARD", "cassandre"), ("Clément VAILLANT", "clement"),
         ("Intervenant extérieur", None), ("", None),
     ]
     assert all("host_email" not in row and "waiting" not in row for row in rows)

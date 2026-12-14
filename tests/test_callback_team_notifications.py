@@ -37,6 +37,7 @@ def dispatch():
 
 
 @pytest.mark.parametrize(('owner', 'expected'), [
+    ('Aurélie BAYARD-CHAUSSEZ', [AURELIE]), ('Aurélie BAYARD', [AURELIE]),
     ('Aurélie CHAUSSEZ', [AURELIE]), ('aurelie', [AURELIE]), ('Cassandre Ménard', [CASSANDRE]),
     ('CLÉMENT VAILLANT', [CLEMENT]), (CLEMENT, [CLEMENT]), ('', [AURELIE, CASSANDRE, CLEMENT]),
     ('personne@example.com', []),
@@ -63,6 +64,7 @@ def test_new_requests_are_queued_at_intake_and_send_once(desk, kind, requested, 
     assert len(sent) == 1
     address, subject, plain, html = sent[0]
     assert address == AURELIE and 'Camille Exemple' in subject
+    assert 'Aurélie BAYARD-CHAUSSEZ' in plain and 'Aurélie BAYARD-CHAUSSEZ' in html
     assert 'Dossier <à vérifier>' in plain and 'Dossier &lt;à vérifier&gt;<br>Après 16 h.' in html
     assert 'tel:+33601020304' in html and f'{mail.CRM_URL}#rappel-{request_id}' in html
     assert '@media' in html and '<à vérifier>' not in html

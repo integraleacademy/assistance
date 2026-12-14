@@ -151,8 +151,8 @@ def test_generation_uses_request_and_optional_notes_without_side_effects(callbac
 
 
 @pytest.mark.parametrize("name, expected_name, mobile, direct, email", [
-    ("Aurélie", "Aurélie CHAUSSEZ", "07 69 39 04 57", "04 87 83 06 15", "aurelie@integraleacademy.com"),
-    ("AURELIE", "Aurélie CHAUSSEZ", "07 69 39 04 57", "04 87 83 06 15", "aurelie@integraleacademy.com"),
+    ("Aurélie", "Aurélie BAYARD-CHAUSSEZ", "07 69 39 04 57", "04 87 83 06 15", "aurelie@integraleacademy.com"),
+    ("AURELIE", "Aurélie BAYARD-CHAUSSEZ", "07 69 39 04 57", "04 87 83 06 15", "aurelie@integraleacademy.com"),
     ("Cassandre", "Cassandre MENARD", "07 43 58 22 64", "04 87 83 06 16", "cassandre@integraleacademy.com"),
 ])
 def test_generation_has_verified_mobile_when_team_requests_a_named_contact(

@@ -19,7 +19,7 @@ def test_message_link_displays_contact_fields_first_then_routing_fields():
     assert 'id="messageSuccess"' in page
     assert 'href="/secretariat/gestion"' not in page
     assert 'Autres demandes' not in page and 'Accéder aux autres demandes' not in page
-    for name, function in [('Cassandre MENARD', 'Responsable commerciale'), ('Aurélie CHAUSSEZ', 'Responsable BTS et relation clients'),
+    for name, function in [('Cassandre MENARD', 'Responsable commerciale'), ('Aurélie BAYARD-CHAUSSEZ', 'Responsable BTS et relation clients'),
                            ('Elsa DUQUESNE', 'Comptabilité'), ('Clément VAILLANT', 'Direction générale')]:
         assert f'value="{name}">{name} — {function}</option>' in page
 

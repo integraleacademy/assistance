@@ -5,6 +5,7 @@ import hashlib
 import json
 import uuid
 
+from crm_team_contacts import team_member_name
 from secretariat_calls import PARIS, date_label, folded, is_phone_appointment
 
 
@@ -49,7 +50,7 @@ def message_view(entry, *, staff=False):
         if kind not in EVENT_LABELS:
             continue
         history.append({"kind": kind, "label": EVENT_LABELS[kind], "when": date_label(event.get("at")),
-                        "by": event.get("by") or "", "text": event.get("text", "") if kind == "supplement" else ""})
+                        "by": team_member_name(event.get("by")), "text": event.get("text", "") if kind == "supplement" else ""})
     subject = SUBJECTS.get(entry.get("callback_motif"), "Message pour l’équipe")
     if entry.get("callback_motif") == "waiting" and entry.get("rdv"):
         subject += " · " + entry["rdv"]
@@ -58,7 +59,7 @@ def message_view(entry, *, staff=False):
             "status_label": {"pending": "Transmis", "in_progress": "En cours de prise en charge",
                              "processed": "Traité"}[state],
             "sent": date_label(entry.get("created_at") or entry.get("date")),
-            "recipient": entry.get("callback_recipient") or "Équipe", "due": date_label(entry.get("callback_due_at")),
+            "recipient": team_member_name(entry.get("callback_recipient")) or "Équipe", "due": date_label(entry.get("callback_due_at")),
             "note": str(entry.get("notes") or "") if staff or entry.get("desk_shared_note") is True else "", "events": history}
 
 
@@ -93,7 +94,7 @@ def meeting_host(meeting, users):
     email = str(meeting.get("host_email") or "").strip().casefold()
     if email in users:
         return users[email]
-    name = folded(meeting.get("host_name"))
+    name = folded(team_member_name(meeting.get("host_name")))
     matches = [user for user in users.values() if name and name in {folded(user["name"]), folded(user["first_name"])}]
     return matches[0] if len(matches) == 1 else None
 
@@ -117,7 +118,7 @@ def waiting_action(meeting, slots, reports, users, now):
         state = status(entry)
         progress = {"in_progress": "Pris en charge", "processed": "Signalement traité"}.get(state, "")
         progress = EVENT_LABELS.get(entry.get("callback_outcome"), progress)
-        return {"state": "sent", "recipient": entry["callback_recipient"], "when": date_label(entry["created_at"]),
+        return {"state": "sent", "recipient": team_member_name(entry["callback_recipient"]), "when": date_label(entry["created_at"]),
                 "progress": progress}
     if meeting["calendar_slot"]["start"] > now.timestamp() or meeting.get("response_status") == "answered":
         return None

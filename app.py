@@ -32,7 +32,7 @@ import training_information_sms
 import sys
 import crm_callback_email
 import crm_callback_notifications
-from crm_team_contacts import TEAM_CONTACTS
+from crm_team_contacts import AURELIE_NAME, TEAM_CONTACTS, team_member_name
 from crm_read_cache import LastProjection, UpdateSnapshots
 from crm_storage_snapshot import (
     ConcurrentEdit, WorkingData, mutable_copy, reconcile, storage_snapshot, write_compact_json,
@@ -1065,7 +1065,7 @@ def compute_plan_financement_simulation(formation, dates_txt, cpf_value, france_
 _CRM_ACCOUNTS = (
     ("clement@integraleacademy.com", "Clément VAILLANT", "admin", "CRM_CLEMENT_PASSWORD"),
     ("cassandre@integraleacademy.com", "Cassandre MENARD", "user", "CRM_CASSANDRE_PASSWORD"),
-    ("aurelie@integraleacademy.com", "Aurélie CHAUSSEZ", "user", "CRM_AURELIE_PASSWORD"),
+    ("aurelie@integraleacademy.com", AURELIE_NAME, "user", "CRM_AURELIE_PASSWORD"),
     ("elsa@integraleacademy.com", "Elsa DUQUESNE", "user", "CRM_ELSA_PASSWORD"),
 )
 
@@ -1082,7 +1082,7 @@ USERS = {
 
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
-app.jinja_env.globals.update(crm_fee_grids=CRM_FEE_GRIDS, crm_fee_year=PUBLIC_FEE_YEAR)
+app.jinja_env.globals.update(aurelie_name=AURELIE_NAME, crm_fee_grids=CRM_FEE_GRIDS, crm_fee_year=PUBLIC_FEE_YEAR)
 app.config["CRM_USE_PUBLIC_CALENDAR"] = bool(os.getenv("RENDER_SERVICE_ID"))
 from datetime import timedelta
 
@@ -4734,7 +4734,7 @@ def secretariat_waiting_call():
     entries = data.setdefault("secretariat_demandes", [])
     previous = next((row for row in entries if row.get("waiting_key") == key), None)
     if previous:
-        return _secretariat_private(jsonify(ok=True, recipient=previous["callback_recipient"], when=secretariat_calls.date_label(previous["created_at"])))
+        return _secretariat_private(jsonify(ok=True, recipient=team_member_name(previous["callback_recipient"]), when=secretariat_calls.date_label(previous["created_at"])))
     calendar = _crm_calendly_appointments_payload(data)
     slots = secretariat_messages.waiting_slots(calendar["appointments"], day)
     meeting = slots.get(key)
@@ -4743,7 +4743,7 @@ def secretariat_waiting_call():
         return _secretariat_private(jsonify(error="Ce créneau a changé ou ne peut pas être signalé. Actualisez l’agenda."), 409)
     host = secretariat_messages.meeting_host(meeting, USERS)
     if not host:
-        host = next((user for user in USERS.values() if user["name"] == payload.get("recipient")), None)
+        host = next((user for user in USERS.values() if user["name"] == team_member_name(payload.get("recipient"))), None)
     if not host:
         return _secretariat_private(jsonify(error="Choisissez le conseiller à prévenir."), 400)
     slot = meeting["calendar_slot"]
@@ -4923,7 +4923,7 @@ def api_secretariat_demandes():
         "formation_date_status": "a_definir" if payload.get("formation_date_status") == "a_definir" else "",
         "rentree_souhaitee": str(payload.get("rentree_souhaitee") or "").strip()[:100],
         "callback_motif": payload.get("callback_motif") if payload.get("callback_motif") in ("suivi", "formation") else "message",
-        "callback_recipient": str(payload.get("callback_recipient") or "").strip(),
+        "callback_recipient": team_member_name(payload.get("callback_recipient")),
         "telephone": str(payload.get("telephone", "")).strip(),
         "email": str(payload.get("email", "")).strip(),
         "crm_contact_id": str(payload.get("crm_contact_id", "")).strip(),
@@ -8164,7 +8164,7 @@ def _hebergement_reminder_email(reservation, arrival, *, logo_src=HEBERGEMENT_MA
     time_value = str(fields.get("arrival_time") or "")
     appointment = (time_value.replace(":", "h") if
                    re.fullmatch(r"(?:0[89]|1[0-6]):[0-5][0-9]|17:00", time_value) else "")
-    welcome = ("Je suis Aurélie BAYARD. C’est moi qui vous accueillerai à Intégrale Academy "
+    welcome = (f"Je suis {AURELIE_NAME}. C’est moi qui vous accueillerai à Intégrale Academy "
                "pour votre séjour pendant la formation A3P. À votre arrivée, présentez-vous à l’accueil "
                "du centre. Nous signerons ensemble votre convention d’hébergement et je vous remettrai vos clés.")
     hours = "Entre 08h00 et 17h00"
@@ -8191,7 +8191,7 @@ def _hebergement_reminder_email(reservation, arrival, *, logo_src=HEBERGEMENT_MA
         "À PRÉPARER AVANT DE PARTIR\n" + "\n".join(f"- {label}. {detail}" for label, detail in checklist),
         f"Si vous risquez d’arriver après 17 h\n{late}",
         f"{contact_invite}\n04 87 83 06 15 · aurelie@integraleacademy.com",
-        closing, "Aurélie BAYARD\nResponsable des BTS · Chargée des relations clients\nIntégrale Academy",
+        closing, f"{AURELIE_NAME}\nResponsable des BTS · Chargée des relations clients\nIntégrale Academy",
     ]
     markup = app.jinja_env.get_template("emails/hebergement_rappel.html").render(
         subject=subject, logo_src=logo_src, greeting=greeting, welcome=welcome,
@@ -14342,7 +14342,7 @@ def _crm_ensure_secretariat_publication(contact, entry):
     registration = {"OUI": "oui", "NON": "non"}.get(entry.get("inscrit_ft"))
     if text or registration:
         text = "\n".join(filter(None, [
-            f"Destinataire : {entry['callback_recipient']}" if entry.get("callback_recipient") else "",
+            f"Destinataire : {team_member_name(entry['callback_recipient'])}" if entry.get("callback_recipient") else "",
             f"À rappeler avant le {secretariat_calls.date_label(entry['callback_due_at'])}" if entry.get("callback_due_at") else "",
             _secretariat_formation_name(entry["formation"]) if entry.get("type") == "autre" and entry.get("formation") else "",
             f"Inscription à France Travail déclarée lors de l’appel : {registration}." if registration else "",
@@ -21734,7 +21734,7 @@ def _crm_callback_request_detail(entry):
     notes = str(entry.get("notes") or "").strip()
     appointment = str(entry.get("rdv") or "").strip()
     return "\n".join(filter(None, [
-        f"Destinataire : {entry['callback_recipient']}" if entry.get("callback_recipient") else "",
+        f"Destinataire : {team_member_name(entry['callback_recipient'])}" if entry.get("callback_recipient") else "",
         f"À rappeler avant le {secretariat_calls.date_label(entry['callback_due_at'])}" if entry.get("callback_due_at") else "",
         _secretariat_formation_name(entry["formation"]) if entry.get("formation") else "",
         "Motif : Suivi de dossier / Déjà inscrit" if entry.get("callback_motif") == "suivi" else "",
@@ -21971,7 +21971,7 @@ def _crm_callback_requests_payload(data):
             "email_delivery": crm_callback_email.summary(entry, contact),
             "team_notification": crm_callback_notifications.summary(entry),
             "notes": str(entry.get("notes") or ""),
-            "recipient": str(entry.get("callback_recipient") or ""),
+            "recipient": team_member_name(entry.get("callback_recipient")),
             "due_at": str(entry.get("callback_due_at") or ""),
             "due_label": secretariat_calls.date_label(entry.get("callback_due_at")),
             "formation": _secretariat_formation_name(entry["formation"]) if entry.get("formation") else "",

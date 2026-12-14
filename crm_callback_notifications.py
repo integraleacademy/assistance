@@ -8,12 +8,13 @@ from urllib.parse import quote
 
 from flask import render_template
 
+from crm_team_contacts import AURELIE_NAME, team_member_name
 from crm_callback_email import valid_email
 from secretariat_calls import date_label, folded, is_callback_request
 
 
 TEAM = {
-    'Aurélie CHAUSSEZ': 'aurelie@integraleacademy.com',
+    AURELIE_NAME: 'aurelie@integraleacademy.com',
     'Cassandre MENARD': 'cassandre@integraleacademy.com',
     'Clément VAILLANT': 'clement@integraleacademy.com',
 }
@@ -22,7 +23,7 @@ FIELD = 'callback_team_email'
 
 
 def recipients(entry):
-    value = str(entry.get('callback_recipient') or '').strip()
+    value = team_member_name(entry.get('callback_recipient'))
     name = folded(value)
     if not value or name in {'equipe', 'toute l equipe', 'non attribue', 'non precise'}:
         return list(TEAM.values())
@@ -81,7 +82,7 @@ def summary(entry):
 def message(legacy, entry):
     name = entry.get('nom') or ' '.join(filter(None, (entry.get('prenom'), entry.get('nom_famille'))))
     name = ' '.join(str(name or '').split())[:160] or 'Appelant non renseigné'
-    assigned = str(entry.get('callback_recipient') or '').strip()
+    assigned = team_member_name(entry.get('callback_recipient'))
     phone = str(entry.get('telephone') or '').strip()
     number = legacy._normaliser_telephone_sms(phone)
     email = str(entry.get('email') or '').strip()

@@ -72,7 +72,7 @@ def test_waiting_alert_is_scoped_idempotent_and_tracks_the_original_slot(desk):
     assert len(rows) == 1 and "0600000011" not in str(rows)
     action = rows[0]["waiting"]
     assert action["recipient"] == "Cassandre MENARD"
-    body = {"day": day, "key": action["key"], "recipient": "Aurélie CHAUSSEZ"}
+    body = {"day": day, "key": action["key"], "recipient": "Aurélie BAYARD-CHAUSSEZ"}
     assert app.app.test_client().post(WAIT, json=body).status_code == 401
     assert operator.post(WAIT, json=body).status_code == 403
     for expected in (201, 200):
@@ -129,7 +129,7 @@ def test_changed_slots_and_unknown_hosts_are_handled_at_send_time(desk):
         next_data = app.load_data()
         next_data["crm_calendly_appointments"][0] = dict(meeting, **changes)
         app.save_data(next_data)
-        assert operator.post(WAIT, json={**body, "recipient": "Aurélie CHAUSSEZ"}, headers=headers).status_code == 409
+        assert operator.post(WAIT, json={**body, "recipient": "Aurélie BAYARD-CHAUSSEZ"}, headers=headers).status_code == 409
     # Replaying an untouched stale snapshot must not undo the slot change.
     app.save_data(data)
     assert app.load_data()["crm_calendly_appointments"][0]["start_time"] == day + "T17:00:00+01:00"
@@ -137,8 +137,8 @@ def test_changed_slots_and_unknown_hosts_are_handled_at_send_time(desk):
     current = app.load_data()
     current["crm_calendly_appointments"][0] = dict(meeting)
     app.save_data(current)
-    result = operator.post(WAIT, json={**body, "recipient": "Aurélie CHAUSSEZ"}, headers=headers)
-    assert result.status_code == 201 and result.json["recipient"] == "Aurélie CHAUSSEZ"
+    result = operator.post(WAIT, json={**body, "recipient": "Aurélie BAYARD-CHAUSSEZ"}, headers=headers)
+    assert result.status_code == 201 and result.json["recipient"] == "Aurélie BAYARD-CHAUSSEZ"
 
 
 def test_message_can_be_claimed_supplemented_and_closed_with_an_explicit_outcome(desk):

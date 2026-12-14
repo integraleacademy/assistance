@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 import pytz
+from crm_team_contacts import team_member_name
 from secretariat_catalogue import SECURITY_AUTHORITY, authority_wording
 from candidate_scoring import normalize_cnaps_tracking_status
 from crm_cnaps_tracking import _cnaps_activity_code
@@ -414,7 +415,7 @@ def desk_summary(contact, callbacks, appointment, *, staff=True):
     callback = ""
     if first:
         callback = " · ".join(filter(None, [date_label(first.get("callback_due_at")) or "Échéance à préciser",
-                              first.get("callback_recipient") or "Équipe", first.get("notes", "")[:160] if staff else ""]))
+                              team_member_name(first.get("callback_recipient")) or "Équipe", first.get("notes", "")[:160] if staff else ""]))
     reminders = [r.get("scheduled_date") for r in contact.get("relances") or []
                  if isinstance(r, dict) and r.get("status") == "scheduled" and r.get("scheduled_date")]
     if not reminders and contact.get("relance_date") and contact.get("statut") == "A relancer":
