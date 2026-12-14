@@ -167,6 +167,12 @@ SSIAP2_ADMISSION = [
     ("Aptitude physique", "Certificat médical de moins de trois mois conforme à l’annexe VII de l’arrêté."),
 ]
 
+# These stable public URLs render a fresh calendar on the Academy site.
+# Keep the download online so even an older message opens the current edition.
+def _brochure_url(slug):
+    return f"https://integraleacademy.com/documents/doubles-pages/brochure-{slug}-2027.pdf"
+
+
 PROFESSIONAL_COURSES = {
     "PARCOURS_SECURITE_ALTERNANCE": {
         "assessment": "Évaluations des deux titres professionnels et examen SSIAP 1 à l’issue de leurs modules respectifs.",
@@ -176,6 +182,7 @@ PROFESSIONAL_COURSES = {
     },
     "A3P": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/a3p-apr",
+        "dossier_url": _brochure_url("a3p"),
         "audience": "Personnes qui souhaitent exercer la protection rapprochée de particuliers ou de personnalités.",
         "prerequisites": AUTHORIZATION_HELP,
         "duration": "328 h hors examen", "training_hours": "Environ 9 semaines",
@@ -189,6 +196,7 @@ PROFESSIONAL_COURSES = {
     },
     "APS": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/aps",
+        "dossier_url": _brochure_url("aps"),
         "audience": "Candidats à un premier poste de surveillance humaine ou de gardiennage.",
         "prerequisites": AUTHORIZATION_HELP,
         "format": "E-learning et présentiel", "rhythm": "175 heures au total. Vous commencez par 51 heures en distanciel, puis vous suivez 124 heures en présentiel à Puget-sur-Argens.",
@@ -200,6 +208,7 @@ PROFESSIONAL_COURSES = {
     },
     "SSIAP": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-1",
+        "dossier_url": _brochure_url("ssiap-1"),
         "audience": "Candidats à un poste de sécurité incendie dans un établissement recevant du public ou un immeuble de grande hauteur.",
         "prerequisites": "Secourisme en cours de validité, certificat médical de moins de trois mois et aptitude à renseigner une main courante.",
         "location": "Puget-sur-Argens (83)", "rhythm": "Cours, exercices pratiques et rondes sur installations techniques.",
@@ -222,7 +231,7 @@ PROFESSIONAL_COURSES = {
     },
     "SSIAP3": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-3",
-        "dossier_url": PUBLIC_CATALOGUE + "/documents/programme-ssiap-3.pdf",
+        "dossier_url": _brochure_url("ssiap-3"),
         "audience": "Professionnels souhaitant diriger un service de sécurité incendie en ERP ou en IGH.",
         "prerequisites": "Diplôme de niveau 4 minimum, ou SSIAP 2 (ou ancien ERP 2 / IGH 2) avec trois ans d’exercice comme chef d’équipe. PSC de moins de deux ans, SST ou PSE 1 en cours de validité.",
         "location": "Puget-sur-Argens (83)", "capacity": "10 stagiaires maximum",
@@ -234,6 +243,7 @@ PROFESSIONAL_COURSES = {
     },
     "DESP_INIT": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/desp-initial",
+        "dossier_url": _brochure_url("desp"),
         "audience": "Créateurs, repreneurs et futurs responsables d’une entreprise de sécurité privée.",
         "prerequisites": "Être majeur et maîtriser le français. L’admission est possible avec un niveau bac ou équivalent, une expérience à responsabilités ou un avis favorable à l’entretien d’admission.",
         "location": "Puget-sur-Argens ou Paris selon la session",
@@ -245,6 +255,7 @@ PROFESSIONAL_COURSES = {
     },
     "DESP_VAE": {
         "source_url": PUBLIC_CATALOGUE + "/formations-securite/desp-vae",
+        "dossier_url": _brochure_url("desp"),
         "audience": "Professionnels ayant déjà exercé des responsabilités de gestion, de management ou de direction en sécurité privée.",
         "prerequisites": "Expérience directement liée aux activités du titre. Le dossier de faisabilité permet d’étudier la recevabilité.",
         "location": "Accompagnement à distance", "duration": "Calendrier individuel",
@@ -259,6 +270,7 @@ PROFESSIONAL_COURSES = {
     "VTC": {
         "label": "Chauffeur VTC",
         "source_url": PUBLIC_CATALOGUE + "/vtc",
+        "dossier_url": _brochure_url("vtc"),
         "audience": "Candidats au métier de conducteur de voiture de transport avec chauffeur.",
         "prerequisites": "Permis B depuis 3 ans (2 ans en conduite accompagnée). Vérifier l’aptitude médicale et les conditions de délivrance de la carte VTC.",
         "duration": "105 h estimées", "format": "E-learning et pratique",

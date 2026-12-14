@@ -32,7 +32,7 @@
 {% block details %}
 {% call section("📄 Dossier de présentation", "dossier", lead="📄 Dossier") %}
   <p style="margin:0 0 12px;">Vous pouvez consulter le dossier complet de présentation de la formation APS.</p>
-  {{ button("Télécharger le dossier de présentation", "https://www.integraleacademy.com/dossiersfc", primary=true) }}
+  {{ button("Télécharger le dossier de présentation", brochure_url("APS"), primary=true) }}
 {% endcall %}
 
 {% call section("📅 Prochaine session", lead="📅 Prochaine") %}

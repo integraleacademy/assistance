@@ -2287,8 +2287,14 @@ def _aps_email_sessions(labels, requested=""):
     }
 
 
+def _training_brochure_url(formation_code):
+    code = str(formation_code or "").strip().upper()
+    return PROFESSIONAL_COURSES.get(code, {}).get("dossier_url", SECRETARIAT_DOSSIER_URL)
+
+
 def _render_training_email(template_name: str, **context) -> str:
     return app.jinja_env.get_template(f"emails/{template_name}").render(
+        brochure_url=_training_brochure_url,
         google_reviews_url=TRAINING_GOOGLE_REVIEWS_URL,
         google_rating=TRAINING_GOOGLE_RATING, **context,
     )
@@ -2304,7 +2310,10 @@ def build_vae_desp_email_html(prenom, devis_url, *, tuition=None, abandoned=Fals
         deposit=f"{deposit:,} €".replace(",", " "), balance=f"{tuition - deposit:,} €".replace(",", " "),
     )
     if abandoned:
-        return _render_email_template("vae_desp.html", **context, devis_button_html=_training_quote_button(devis_url))
+        return _render_email_template(
+            "vae_desp.html", **context, devis_button_html=_training_quote_button(devis_url),
+            dossier_url=_training_brochure_url("DESP_VAE"),
+        )
     return _render_training_email("training/vae_desp.html", **context, devis_url=devis_url)
 
 
@@ -2316,7 +2325,7 @@ def build_vae_desp_email_plain(prenom, devis_url, *, tuition=None):
         "Je fais suite à votre demande de renseignements concernant notre VAE Dirigeant d’Entreprise de Sécurité Privée (RNCP40385).\n"
         f"{DESP_VAE_EXPERIENCE} {DESP_VAE_LIVRET_1}\n\n"
         f"Tarif de la VAE : {_eur_display(tuition)}.\n"
-        "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
+        f"Dossier de présentation : {_training_brochure_url('DESP_VAE')}\n"
         f"Télécharger votre devis détaillé : {devis_url}\n"
         "Démarrer votre VAE : https://gestionstagiaires-r5no.onrender.com/vae-desp\n"
         "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/dirigeant\n\n"
@@ -2531,6 +2540,7 @@ def build_abandoned_training_email_html(prenom: str, formation_code: str, devis_
     learning_items_html = "".join(f"<li>{html.escape(item)}</li>" for item in config["learning"])
     return _render_email_template(
         "abandoned_training.html",
+        dossier_url=_training_brochure_url(formation_code),
         show_cpf_badge=formation_code in ABANDONED_TRAINING_EMAIL_CONFIG,
         prenom=html.escape(prenom or ""),
         formation_short=html.escape(config["short"]),
@@ -2558,7 +2568,7 @@ def build_abandoned_training_email_plain(prenom: str, formation_code: str, devis
         f"Vous aviez commencé une demande d’informations concernant notre formation {config['formation_name']}, mais votre demande n’a pas été finalisée.\n\n"
         "Aucun souci : je vous transmets les informations principales et vous propose un échange téléphonique si vous souhaitez avancer plus facilement.\n\n"
         f"Tarif : {price}\n"
-        "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
+        f"Dossier de présentation : {_training_brochure_url(formation_code)}\n"
         f"Réserver un rendez-vous téléphonique : {config['calendly']}\n"
         "Identité Numérique La Poste : https://lidentitenumerique.laposte.fr\n\n"
         "Vous pouvez répondre directement à ce mail.\n\n"
@@ -3033,7 +3043,7 @@ def _a3p_information_email_content(
         f"Tarif : {_eur_display(tuition)} (financement possible via CPF).\n"
         "Identité Numérique La Poste requise pour le CPF.\n"
         f"Hébergement possible : {lodging} € TTC pour toute la formation.\n\n"
-        "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
+        f"Dossier de présentation : {_training_brochure_url('A3P')}\n"
         + (booking_text if not prominent_phone_booking else "")
         + "Je reste à votre disposition pour toute information complémentaire.\n\n"
         f"{CASSANDRE_SIGNATURE_TEXT}"
@@ -5709,7 +5719,7 @@ def demande_informations_formations():
                 + f"Lieu : {centre_label} — {centre_address}\n"
                 f"Tarif : {_eur_display(tuition)}.\n"
                 "Durée : 175 heures sur 5 semaines.\n\n"
-                "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n"
+                f"Dossier de présentation : {_training_brochure_url('APS')}\n"
                 f"Devis détaillé : {devis_url}\n"
                 "Identité numérique La Poste : https://lidentitenumerique.laposte.fr\n"
                 "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/aps\n"
@@ -5733,6 +5743,7 @@ def demande_informations_formations():
                 + ("Prochaines sessions :\n" + "\n".join(upcoming) + "\n" if upcoming else "")
                 + f"Lieu : {centre_label} — {centre_address}\n"
                 f"Tarif : {tarif_display}. {secourisme_info}\n\n"
+                f"Dossier de présentation : {_training_brochure_url('SSIAP')}\n"
                 f"Devis détaillé : {devis_url}\n"
                 "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/ssiap1\n"
                 "Contact : 04 22 47 07 68\n\n"
@@ -5761,9 +5772,9 @@ def demande_informations_formations():
                 "Prérequis : permis B depuis plus de 3 ans et casier judiciaire vierge.\n"
                 f"Tarif : {_eur_display(get_formation_tarif('VTC'))} (tout inclus).\n"
                 "Durée : théorie ~100h + pratique 1/2 journée.\n\n"
-                "Dossier : https://www.integraleacademy.com/dossiersfc\n"
+                f"Dossier : {_training_brochure_url('VTC')}\n"
                 f"Dates des examens VTC : {PUBLIC_CATALOGUE}/planning\n"
-                "Programme : https://www.integraleacademy.com/dossiersfc\n"
+                f"Programme : {_training_brochure_url('VTC')}\n"
                 "Agrément VTC : https://www.integraleacademy.com/_files/ugd/008e7b_0e29b04a71dd4dcc9c0f266d28f0514b.pdf\n"
                 "Réserver un rendez-vous téléphonique : https://calendly.com/integraleacademy/chauffeurvtc\n\n"
                 f"{CASSANDRE_SIGNATURE_TEXT}"
@@ -5779,7 +5790,7 @@ def demande_informations_formations():
                 f"Bonjour {prenom},\n\n"
                 "Je fais suite à votre demande de renseignements concernant notre formation Dirigeant d’Entreprise de Sécurité Privée (DESP), titre reconnu par l’État (RNCP40385 – niveau 5, équivalent Bac+2).\n"
                 "Cette formation permet d’obtenir les compétences indispensables pour créer, diriger et gérer une entreprise de sécurité privée et vous permet de demander votre agrément dirigeant auprès du CNAPS conformément à la réglementation.\n\n"
-                "Dossier de présentation : https://www.integraleacademy.com/dossiersfc\n\n"
+                f"Dossier de présentation : {_training_brochure_url('DESP_INIT')}\n\n"
                 "Durée et organisation : 245 heures (175 heures de e-learning à distance + 70 heures de présentiel sur 2 semaines).\n"
                 "Le e-learning est accessible 24h/24 sur ordinateur, tablette ou smartphone.\n\n"
                 f"Prochaines formations :\n{programme}\n\n"
@@ -9543,7 +9554,7 @@ def envoyer_plan_financement(devis_id):
     formation = (infos.get("formation") or "").strip()
     
     formation_label = PLAN_FORMATIONS.get(formation, formation)
-
+    dossier_url = _training_brochure_url(_crm_formation_code({"formation": formation}))
 
     subject = "📄 Votre devis détaillé — Intégrale Academy"
 
@@ -9554,7 +9565,7 @@ def envoyer_plan_financement(devis_id):
         "Je vous prie de bien vouloir trouver ci-dessous votre devis détaillé :\n\n"
         f"{plan_url}\n\n"
         "Vous pouvez également télécharger le dossier de présentation de notre formation :\n"
-        "https://www.integraleacademy.com/dossiersfc\n\n"
+        f"{dossier_url}\n\n"
         "Si vous avez la moindre question, n'hésitez pas à nous contacter au 04 22 47 07 68.\n\n"
         "Bien cordialement,\n"
         "Clément VAILLANT - Directeur Intégrale Academy\n"
@@ -9587,7 +9598,7 @@ def envoyer_plan_financement(devis_id):
         </p>
 
         <p style="text-align:center;margin:10px 0 24px;">
-          <a href="https://www.integraleacademy.com/dossiersfc"
+          <a href="{dossier_url}"
              style="display:inline-block;
                     padding:14px 26px;
                     background:#0f1f33;
@@ -14706,6 +14717,11 @@ def _secretariat_information_email(data, entry, contact):
     plain = html_module.unescape(
         re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body))
     ).strip()
+
+    # The text alternative loses href attributes when HTML tags are stripped.
+    dossier_url = _training_brochure_url(entry.get("formation"))
+    if f'href="{dossier_url}"' in body and dossier_url not in plain:
+        plain += f"\n\nDossier de présentation : {dossier_url}"
 
     if re.search(r"<(?:!doctype|html)\b", body, re.IGNORECASE):
         branded = body

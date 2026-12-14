@@ -39,7 +39,7 @@
 {% block details %}
 {% call section("📄 Dossier de présentation", "dossier", lead="📄 Dossier") %}
   <p style="margin:0 0 12px;">Vous pouvez consulter le dossier complet de présentation de la formation {{ level }}.</p>
-  {{ button("Télécharger le dossier de présentation", course.dossier_url if level_three else "https://www.integraleacademy.com/dossiersfc", primary=true) }}
+  {{ button("Télécharger le dossier de présentation", course.dossier_url if level_three else brochure_url("SSIAP"), primary=true) }}
 {% endcall %}
 
 {% call section("📅 Prochaines sessions", lead="📅 Prochaines") %}

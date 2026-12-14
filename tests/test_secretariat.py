@@ -461,7 +461,7 @@ def test_secretariat_sends_matching_training_email_and_commercial_sms(client, mo
     assert "Informations sur votre formation" in emails[0][3]
     assert "Le résumé de notre échange" not in emails[0][3]
     assert "Je fais suite à notre échange téléphonique" in sms[0][1]
-    assert "https://www.integraleacademy.com/dossiersfc" in sms[0][1]
+    assert "https://integraleacademy.com/documents/doubles-pages/brochure-aps-2027.pdf" in sms[0][1]
     assert "Cassandre MENARD" in sms[0][1]
     entry = data["secretariat_demandes"][0]
     assert entry["information_email_template_id"] == "mail-aps"
@@ -499,6 +499,8 @@ def test_secretariat_uses_automatic_training_email_when_custom_template_is_missi
     assert emails[0][0] == "camille@example.com"
     assert emails[0][1] == "Formation APS à Paris — prochaine session"
     assert "Intégrale Academy Paris" in emails[0][3]
+    for part in emails[0][2:4]:
+        assert "https://integraleacademy.com/documents/doubles-pages/brochure-aps-2027.pdf" in part
     assert "Le résumé de notre échange" not in emails[0][3]
     entry = data["secretariat_demandes"][0]
     assert entry["email_summary_status"] == "sent"

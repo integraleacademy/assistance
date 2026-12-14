@@ -52,7 +52,7 @@
 {% if not prominent_phone_booking_html %}{{ google_review(*review, maps_url=google_reviews_url, rating=google_rating) }}{% endif %}
 
 {% call section("📄 Dossier de présentation", "dossier", lead="📄 Dossier") %}
-  {{ button("Télécharger le dossier de présentation", "https://www.integraleacademy.com/dossiersfc", primary=true) }}
+  {{ button("Télécharger le dossier de présentation", brochure_url("DESP_INIT"), primary=true) }}
 {% endcall %}
 {% endblock %}
 

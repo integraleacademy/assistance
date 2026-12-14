@@ -45,7 +45,7 @@ def test_sending_quote_adds_email_activity_to_linked_crm_contact(tmp_path, monke
     delivered = []
 
     def send(to_emails, subject, plain_text, html_body):
-        delivered.append({"to": to_emails, "subject": subject, "html": html_body})
+        delivered.append({"to": to_emails, "subject": subject, "html": html_body, "plain": plain_text})
         return True
 
     monkeypatch.setattr(application, "send_email_html", send)
@@ -58,6 +58,8 @@ def test_sending_quote_adds_email_activity_to_linked_crm_contact(tmp_path, monke
         message for message in delivered
         if message["subject"] == "📄 Votre devis détaillé — Intégrale Academy"
     )
+    brochure = "https://integraleacademy.com/documents/doubles-pages/brochure-vtc-2027.pdf"
+    assert brochure in quote_email["plain"] and f'href="{brochure}"' in quote_email["html"]
     assert activity["kind"] == "email"
     assert activity["title"] == "E-mail « Devis détaillé » envoyé"
     assert f"Objet : {quote_email['subject']}" in activity["detail"]

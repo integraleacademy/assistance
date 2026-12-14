@@ -781,7 +781,8 @@ def test_full_course_email_and_a3p_booking_panel_use_the_answers_for_this_submis
         assert "Bonjour Lina," in text and "Cassandre MENARD" in text
         assert all(value in text for value in contents)
         assert absent not in text
-        assert "https://www.integraleacademy.com/dossiersfc" in text
+        assert f"https://integraleacademy.com/documents/doubles-pages/brochure-{course.lower()}-2027.pdf" in text
+        assert "/dossiersfc" not in text
         assert "Télécharger mon devis" not in text and "A3P" not in text
         assert text.count(booking) == int(score >= 30)
         assert "📞 Prochaine étape" not in text and "calendly.com/integraleacademy/apr" not in text

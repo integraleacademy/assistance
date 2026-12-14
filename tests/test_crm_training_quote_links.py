@@ -103,6 +103,12 @@ def test_model_example_and_new_recipient_quote(mailbox, model_id, course, centre
     assert crm.PLAN_FORMATIONS[course] in sample
     assert crm.load_data() == before and not send.called
     assert client.post(endpoint, json=payload).status_code == 200
+    slug = {"DESP_INIT": "desp", "DESP_VAE": "desp", "SSIAP": "ssiap-1", "SSIAP3": "ssiap-3"}.get(course, course.lower())
+    brochure = f"https://integraleacademy.com/documents/doubles-pages/brochure-{slug}-2027.pdf"
+    for html in (model["contenu"], preview, send.call_args.args[3]):
+        assert f'href="{brochure}"' in html
+        assert "/dossiersfc" not in html and "programme-ssiap-3.pdf" not in html
+    assert len(send.call_args.args) == 4 and not send.call_args.kwargs.get("attachments_paths")
     link = quote_link(send.call_args.args[3])
     assert urlsplit(link).scheme == "https" and urlsplit(link).path.startswith("/plan/")
     assert "lien_devis" not in send.call_args.args[2]
@@ -114,6 +120,22 @@ def test_model_example_and_new_recipient_quote(mailbox, model_id, course, centre
     assert link == quote_link(send.call_args.args[3])
     quote, = crm.load_data()["demandes"]
     assert quote["quoted_fee_euros"] == crm.get_formation_tarif(course)
+
+
+@pytest.mark.parametrize("course,slug", [
+    ("A3P", "a3p"), ("APS", "aps"), ("SSIAP", "ssiap-1"), ("SSIAP3", "ssiap-3"),
+    ("DESP_INIT", "desp"), ("DESP_VAE", "desp"), ("VTC", "vtc"),
+])
+def test_abandoned_form_links_and_confirmation_action(mailbox, course, slug):
+    client, send, _ = mailbox
+    url = f"https://integraleacademy.com/documents/doubles-pages/brochure-{slug}-2027.pdf"
+    _, plain, body = crm._abandoned_training_email_content("Camille", course)
+    assert url in plain and f'href="{url}"' in body
+    receipt = client.get("/confirmation-demande-informations", query_string={"formation": course})
+    # The VAE confirmation button opens the application, not the brochure.
+    action = crm.DESP_VAE_START_URL if course == "DESP_VAE" else url
+    assert f'href="{action}"' in receipt.get_data(as_text=True)
+    assert not send.called
 
 
 def test_group_sends_isolate_recipients_and_failed_sends_do_not_create_quotes(mailbox):

@@ -48,7 +48,7 @@ def test_form_contact_quote_and_followup(intake):
     for text in (request_row["mail_contenu"], request_row["mail_html"]):
         assert "SSIAP 3" in text and "3 900 € TTC" in text and "216 heures" in text
         assert "SSIAP 1" not in text and "cassandre-integraleacademy/15min" not in text
-        assert "/documents/programme-ssiap-3.pdf" in text and SSIAP3_BOOKING_URL in text
+        assert "https://integraleacademy.com/documents/doubles-pages/brochure-ssiap-3-2027.pdf" in text and SSIAP3_BOOKING_URL in text
         assert "18 octobre" in text and "2 décembre" in text
     assert "SSIAP 3" in request_row["sms_body"]
     assert booking_destination(intake, request_row["sms_body"]).startswith(SSIAP3_BOOKING_URL + "&")
@@ -147,7 +147,7 @@ def test_crm_preview_uses_same_sections_as_level_one_and_shows_price_in_header(i
         assert marker in level_one and marker in level_three
     assert "216 heures" in level_three and "67 heures" not in level_three
     assert "So Gaming Harder" in level_three and "didier" not in level_three
-    assert "/documents/programme-ssiap-3.pdf" in level_three
+    assert "https://integraleacademy.com/documents/doubles-pages/brochure-ssiap-3-2027.pdf" in level_three
     assert f'href="{SSIAP3_BOOKING_URL}"' in level_three
     assert len(re.findall(r'<h2\b', level_three)) >= 8
     assert app.build_training_information_sms_text("SSIAP3") == app.build_training_information_sms_text("SSIAP").replace(

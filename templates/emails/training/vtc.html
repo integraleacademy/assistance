@@ -34,7 +34,7 @@
 {% block details %}
 {% call section("📄 Dossier de présentation", "dossier", lead="📄 Dossier") %}
   <p style="margin:0 0 12px;">Vous pouvez consulter l’intégralité du contenu de la formation : programme, organisation, financement et modalités d’examen.</p>
-  {{ button("Télécharger le dossier de présentation", "https://www.integraleacademy.com/dossiersfc", primary=true) }}
+  {{ button("Télécharger le dossier de présentation", brochure_url("VTC"), primary=true) }}
 {% endcall %}
 
 {% call section("📅 Organisation de la formation", lead="📅 Organisation de") %}
@@ -71,7 +71,7 @@
 
 
 {% call section("📚 Programme et agrément VTC", lead="📚 Programme et") %}
-  {{ button("Télécharger le programme de formation", "https://www.integraleacademy.com/dossiersfc") }}
+  {{ button("Télécharger le programme de formation", brochure_url("VTC")) }}
   {{ button("Télécharger notre agrément VTC", "https://www.integraleacademy.com/_files/ugd/008e7b_63440ab423cb458ab34a269f1a0af118.pdf") }}
 {% endcall %}
 
