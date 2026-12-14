@@ -51,7 +51,7 @@ from reportlab.lib import colors
 from reportlab.lib.utils import ImageReader
 
 from functools import wraps
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from flask import session, flash
 
 import calendar
@@ -5513,9 +5513,56 @@ def _public_quote_url(quote):
     return url_for("plan_public", token=quote["token_plan"], _external=True, _scheme="https")
 
 
+# Bound memory independently of the number of visitors. A late abandonment
+# can involve network calls, so it must not hold the CRM-wide write lock.
+_TRAINING_FORM_LOCKS = tuple(threading.Lock() for _ in range(128))
+
+
+def _training_form_lock(form_id):
+    return _TRAINING_FORM_LOCKS[hash(form_id) % len(_TRAINING_FORM_LOCKS)]
+
+
+def _submitted_training_form(data, form_id):
+    """Use the stored request as the receipt, never just a matching phone or email."""
+    if not form_id:
+        return None
+    for row in reversed(data.get("demandes", [])):
+        if not isinstance(row, dict) or row.get("source") != "demande_infos_formations":
+            continue
+        details = row.get("details")
+        if isinstance(details, str):
+            if form_id not in details:
+                continue
+            try:
+                details = json.loads(details)
+            except ValueError:
+                continue
+        if isinstance(details, dict) and details.get("draft_form_id") == form_id:
+            return details
+    return None
+
+
+def _training_confirmation(form_data, prospect_chaud, measure):
+    formation = form_data.get("formation", "")
+    # Issue a measurement receipt only after persistence, never on a draft or an error.
+    as_json = request.accept_mimetypes.best == "application/json"
+    if not as_json and formation == "DESP_VAE":
+        return redirect(DESP_VAE_START_URL)
+    receipt = crm_web_ads.prepare_receipt(
+        form_data, measure and formation in PLAN_FORMATIONS
+    )
+    confirmation_url = url_for(
+        "confirmation_demande_infos", hot="1" if prospect_chaud else "0", formation=formation,
+        poursuivre="1" if formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
+    )
+    response = jsonify(confirmation_url=confirmation_url) if as_json else redirect(confirmation_url)
+    return crm_web_ads.attach_receipt(response, receipt)
+
+
 @app.route("/demande-informations-formations", methods=["GET", "POST"])
 def demande_informations_formations():
-    data_store = load_data()
+    # Date checks are read-only and can involve the remote catalogue.
+    data_store = _load_data_snapshot() if request.method == "POST" else load_data()
     ads_disabled = (request.args.get("ia_ads") == "off"
                     or request.headers.get("Sec-GPC") == "1" or request.headers.get("DNT") == "1")
 
@@ -5583,7 +5630,7 @@ def demande_informations_formations():
                 return jsonify(error="Cette session n’est plus proposée à ces dates. Vérifiez les choix disponibles.",
                                session_choices=[r for r in rows if not r.get("full")],
                                full_sessions=[r for r in rows if r.get("full")]), 409
-        creer_piste_salesforce(form_data)
+        salesforce_fields = form_data.copy()
         form_data.update(_crm_google_ads_tracking_fields(form_data))
 
         prospect_chaud = (
@@ -5619,10 +5666,10 @@ def demande_informations_formations():
             "notation_interne": "CHAUD" if prospect_chaud else "",
             "source": "demande_infos_formations"
         }
-        data_store.setdefault("demandes", []).append(demande_entry)
+        desk_entry = None
         if form_data.get("source_secretariat") == "1":
             now_secretariat = datetime.datetime.now(pytz.timezone("Europe/Paris"))
-            data_store.setdefault("secretariat_demandes", []).append({
+            desk_entry = {
                 "id": str(uuid.uuid4()), "type": "formation",
                 "formation": form_data.get("formation", ""),
                 "nom": " ".join(filter(None, [demande_entry["prenom"], demande_entry["nom"]])),
@@ -5632,9 +5679,9 @@ def demande_informations_formations():
                 "statut": "Traité" if form_data.get("rdv_telephonique") else "RDV à prendre",
                 "created_at": now_secretariat.isoformat(),
                 "date": now_secretariat.strftime("%d/%m/%Y %H:%M"),
-            })
-        _supprimer_brouillon_formulaire_soumis(data_store, form_data)
+            }
 
+        rappel = None
         if form_data.get("souhaite_devis") != "OUI":
             rappel = {
                 "id": str(uuid.uuid4()),
@@ -5665,24 +5712,46 @@ def demande_informations_formations():
                 "rappel_date": "",
                 "plage": ""
             }
-            data_store["demandes"].append(rappel)
-
-            try:
-                envoyer_mail_attribution_mohamed(rappel)
-            except:
-                pass
 
         formation_label = PLAN_FORMATIONS.get(form_data.get("formation"), form_data.get("formation", "Formation"))
         prenom = form_data.get("prenom", "")
 
         quote = _new_training_quote(form_data, prospect_chaud=prospect_chaud)
         quote["source_demande_infos_id"] = demande_id
-        data_store.setdefault("demandes", []).append(quote)
         devis_id = quote["id"]
         devis_url = _public_quote_url(quote)
-        crm_contact = _crm_create_contact_from_information_request(
-            data_store, form_data, demande_id, devis_id, devis_url
-        )
+
+        # Read the latest draft, consume it and persist the request in one
+        # transaction. Keep the CRM lock order and release before any delivery.
+        form_id = form_data.get("draft_form_id", "").strip()
+        with _training_form_lock(form_id), _CRM_RECONCILIATION_LOCK, _DATA_WRITE_LOCK:
+            data_store = load_data()
+            previous = _submitted_training_form(data_store, form_id)
+            if previous is not None:
+                # The consent timestamp is generated on each POST by this server.
+                if (previous | {"mesure_clic_acceptee_le": None}) != (form_data | {"mesure_clic_acceptee_le": None}):
+                    return jsonify(error="Une demande a déjà été reçue. Ouvrez un nouveau formulaire pour envoyer des réponses différentes.",
+                                   code="already_submitted"), 409
+                return _training_confirmation(form_data, prospect_chaud, False)
+
+            data_store.setdefault("demandes", []).append(demande_entry)
+            if desk_entry:
+                data_store.setdefault("secretariat_demandes", []).append(desk_entry)
+            _supprimer_brouillon_formulaire_soumis(data_store, form_data)
+            if rappel:
+                data_store["demandes"].append(rappel)
+            data_store["demandes"].append(quote)
+            crm_contact = _crm_create_contact_from_information_request(
+                data_store, form_data, demande_id, devis_id, devis_url
+            )
+            save_data(data_store)
+
+        creer_piste_salesforce(salesforce_fields)
+        if rappel:
+            try:
+                envoyer_mail_attribution_mohamed(rappel)
+            except Exception:
+                app.logger.warning("Échec du mail d’attribution du rappel formation")
         extra_devis = f"""
         <p style="margin-top:16px;">Vous pouvez télécharger votre devis détaillé en cliquant ici :</p>
         <p style="text-align:center;"><a href="{devis_url}" style="display:inline-block;padding:12px 18px;background:#0d6efd;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;">Je télécharge mon devis détaillé</a></p>
@@ -5693,8 +5762,6 @@ def demande_informations_formations():
             extra_identite = """
             <p>Pour utiliser votre Compte Personnel de Formation, vous devez créer votre « Identité Numérique la Poste » (FranceConnect+). Vous pouvez créer votre Identité Numérique la Poste directement dans un bureau de Poste ou sur le site internet officiel <a href="https://lidentitenumerique.laposte.fr/">https://lidentitenumerique.laposte.fr/</a>.</p>
             """
-
-        save_data(data_store)
 
         tuition = get_formation_tarif(form_data.get("formation"), form_data)
         if form_data.get("formation") == "DESP_VAE":
@@ -5895,20 +5962,7 @@ def demande_informations_formations():
             except:
                 pass
 
-        formation = form_data.get("formation", "")
-        # Issue a measurement receipt only after persistence, never on a draft or an error.
-        as_json = request.accept_mimetypes.best == "application/json"
-        if not as_json and formation == "DESP_VAE":
-            return redirect(DESP_VAE_START_URL)
-        receipt = crm_web_ads.prepare_receipt(
-            form_data, choice and notice_version == TRAINING_ADS_NOTICE_VERSION and formation in PLAN_FORMATIONS
-        )
-        confirmation_url = url_for(
-            "confirmation_demande_infos", hot="1" if prospect_chaud else "0", formation=formation,
-            poursuivre="1" if formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
-        )
-        response = jsonify(confirmation_url=confirmation_url) if as_json else redirect(confirmation_url)
-        return crm_web_ads.attach_receipt(response, receipt)
+        return _training_confirmation(form_data, prospect_chaud, choice and notice_version == TRAINING_ADS_NOTICE_VERSION)
 
     # On a GET, only non-individual campaign labels need to be rendered.
     campaign_labels = {key: request.args.get(key, "")[:512] for key in ("utm_source", "utm_medium", "utm_campaign")}
@@ -6000,10 +6054,17 @@ def autosave_demande_informations_formations():
     if not form_id:
         return ("", 204)
 
-    data = load_data()
-    entries = data.setdefault("formulaires_abandonnes", [])
-
     status = (payload.get("status") or "draft").strip().lower()
+    with _training_form_lock(form_id), (_DATA_WRITE_LOCK if status != "abandoned" else nullcontext()):
+        return _save_training_draft(payload, form_id, status)
+
+
+def _save_training_draft(payload, form_id, status):
+    data = load_data()
+    if _submitted_training_form(data, form_id) is not None:
+        # A browser beacon can arrive even after the confirmation page loads.
+        return ("", 204)
+    entries = data.setdefault("formulaires_abandonnes", [])
     if status == "submitted":
         fields = payload.get("fields")
         if not isinstance(fields, dict):

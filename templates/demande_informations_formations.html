@@ -1309,15 +1309,13 @@
       }).catch(() => {});
     }
 
-    const debouncedDraftSave = (() => {
-      let timer = null;
-      return () => {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          if (!hasSubmitted) sendDraft('draft');
-        }, 800);
-      };
-    })();
+    let draftTimer;
+    function debouncedDraftSave() {
+      window.clearTimeout(draftTimer);
+      draftTimer = window.setTimeout(() => {
+        if (!hasSubmitted && !abandonedDraftSent) sendDraft('draft');
+      }, 800);
+    }
 
 
     const coteHebergementLine = document.getElementById('coteHebergementLine');
@@ -2130,7 +2128,8 @@
     }
 
     document.addEventListener('input', (e) => {
-      debouncedDraftSave();
+      // Consent is submitted only with the final request. It is never a draft field.
+      if (e.target !== requestConsent) debouncedDraftSave();
       if (e.target.id === 'nom') {
         e.target.value = e.target.value.toLocaleUpperCase('fr-FR');
       }
@@ -2247,6 +2246,7 @@
       }
 
       prepareGoogleClickForSubmission();
+      window.clearTimeout(draftTimer);
       // Older browsers can still use the form's normal POST and redirect.
       if (!window.fetch || typeof sendingDialog.showModal !== 'function') {
         hasSubmitted = true;
@@ -2263,6 +2263,7 @@
       sendingDialog.showModal();
       submitBtns.forEach((btn) => { btn.disabled = true; });
 
+      let alreadySubmitted = '';
       try {
         const response = await fetch(form.action, {
           method: 'POST',
@@ -2271,6 +2272,7 @@
         });
         if (response.status === 409) {
           const change = await response.json();
+          if (change.code === 'already_submitted') alreadySubmitted = change.error;
           if (Array.isArray(change.session_choices)) {
             const centre = selectedCentre(), code = formation.value;
             sessions[centre] ??= {};
@@ -2297,8 +2299,8 @@
         form.removeAttribute('aria-busy');
         updateSubmitButtons();
         sendingDialog.classList.add('sending-error');
-        sendingTitle.textContent = 'Envoi non confirmé';
-        sendingDescription.textContent = 'Nous n’avons pas pu confirmer la réception de votre demande. Vos réponses sont conservées à l’écran. En cas de doute, appelez notre équipe au 04 22 47 07 68.';
+        sendingTitle.textContent = alreadySubmitted ? 'Demande déjà reçue' : 'Envoi non confirmé';
+        sendingDescription.textContent = alreadySubmitted || 'Nous n’avons pas pu confirmer la réception de votre demande. Vos réponses sont conservées à l’écran. En cas de doute, appelez notre équipe au 04 22 47 07 68.';
         dismissSendingError.hidden = false;
         sendingTitle.focus();
       }
@@ -2306,6 +2308,7 @@
 
     function sendAbandonedDraft() {
       if (hasSubmitted || abandonedDraftSent || (publicJourney && !publicJourney.started())) return;
+      window.clearTimeout(draftTimer);
       abandonedDraftSent = true;
       sendDraft('abandoned');
     }
