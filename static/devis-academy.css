@@ -50,7 +50,7 @@ button:focus-visible,a:focus-visible,input:focus-visible {outline:3px solid #aa7
 }
 .sheet > * {flex:none}
 .masthead {display:flex;align-items:center;gap:1.28em;margin-bottom:1.65em}
-.logo {display:block;width:5.6em;height:5.6em;border-radius:50%}
+.logo {display:block;width:5.6em;height:5.6em;object-fit:contain}
 .heading {flex:1}
 .heading h1,.heading h2 {font-size:2.08em;letter-spacing:-.043em;line-height:1.15}
 .reference {display:flex;align-items:center;gap:.65em;font-size:.92em;color:var(--muted);margin-top:.45em}

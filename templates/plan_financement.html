@@ -62,7 +62,7 @@
 
 {% macro masthead(title, first=false) %}
   <header class="masthead">
-    <img class="logo" src="{{ url_for('static', filename='logo.png') }}" width="78" height="78" alt="Intégrale Academy">
+    <img class="logo" src="{{ url_for('static', filename='devis-logo-academy.svg') }}" width="78" height="78" alt="Intégrale Academy">
     <div class="heading">
       {% if first %}<h1>{{ title }}</h1>{% else %}<h2>{{ title }}</h2>{% endif %}
       <div class="reference">N° {{ devis_num or '—' }}</div>

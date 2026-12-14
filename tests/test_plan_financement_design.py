@@ -42,6 +42,15 @@ class PlanFinancementViewTest(unittest.TestCase):
         )
         return self.view.render(**{**data, **overrides})
 
+    def test_mastheads_use_the_transparent_logo_without_round_cropping(self):
+        static = Path(__file__).resolve().parents[1] / "static"
+        self.assertTrue((static / "devis-logo-academy.svg").is_file())
+        css = (static / "devis-academy.css").read_text(encoding="utf-8")
+        self.assertNotRegex(css, r"\.logo\s*\{[^}]*(border-radius|clip-path)")
+        for context in ({"readonly": True}, {"devis": {"id": "test"}}, {"example": True}):
+            html = self.render(**context)
+            self.assertEqual(html.count('src="/static/devis-logo-academy.svg"'), 2)
+
     def test_public_quote_contains_terms_and_no_editable_controls(self):
         html = self.render(readonly=True)
         self.assertNotIn("<input", html)
