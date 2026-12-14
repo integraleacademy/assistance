@@ -2,774 +2,357 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>PF {{ nom|upper }} {{ prenom|upper }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Devis de formation · {{ (prenom or '')|upper }} {{ (nom or '')|upper }} · Intégrale Academy</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='devis-academy.css') }}">
   {% if not example %}<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>{% endif %}
-
-  <style>
-    @page {
-      size: A4;
-      margin: 10mm;
-}
-
-
-    body{
-      font-family: Arial, Helvetica, sans-serif;
-      font-size: 12px;
-      color:#111;
-      background:#ffffff;
-    }
-
-    /* ===== EN-TÊTE ===== */
-    .header{
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      padding:14px 18px;
-      margin-bottom:18px;
-      border-radius:10px;
-      background:#0f1f33;
-      color:#fff;
-    }
-
-    /* Empêche le header d'être cassé entre 2 pages (PDF/print) */
-.header{
-  break-inside: avoid;
-  page-break-inside: avoid;
-  -weasy-print-color-adjust: exact;
-  print-color-adjust: exact;
-  -webkit-print-color-adjust: exact;
-}
-
-/* Quand le header démarre une nouvelle page */
-.header.page-break{
-  break-before: page;
-  page-break-before: always;
-  margin-top: 0;
-}
-
-
-    .header-left{
-      display:flex;
-      align-items:center;
-      gap:16px;
-    }
-
-    .header img{
-      height:110px; /* LOGO PLUS GROS */
-      width:auto;
-      display:block;
-    }
-
-    .header-title{
-      line-height:1.3;
-    }
-
-    .header-title h1{
-      font-size:22px;
-      margin:0;
-      font-weight:700;
-    }
-
-    .header-title div{
-      font-size:12px;
-      opacity:0.9;
-      margin-top:4px;
-    }
-
-    /* ===== BLOCS ===== */
-    .bloc{
-      margin-top:18px;
-    }
-
-    .bloc-title{
-      font-weight:700;
-      font-size:15px;
-      margin-bottom:8px;
-      color:#0f1f33;
-    }
-
-    .who{
-      margin-top:6px;
-      line-height:1.6;
-      padding:12px 14px;
-      background:#f6f7f9;
-      border-radius:8px;
-    }
-
-    /* ===== TITRES DE SECTIONS ===== */
-.section-title{
-  display:flex;
-  align-items:center;
-  gap:10px;
-  padding:10px 14px;
-  margin-bottom:10px;
-  border-radius:8px;
-  background:#eaf0f8;
-  color:#0f1f33;
-  font-weight:700;
-  font-size:15px;
-  border-left:6px solid #0f1f33;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-
-    
-
-    /* ===== TABLEAUX ===== */
-    table{
-      width:100%;
-      border-collapse:separate;
-      border-spacing:0;
-      margin-top:10px;
-      font-size:12px;
-      border-radius:8px;
-      overflow:hidden;
-    }
-
-    th, td{
-      border:1px solid #d6d6d6;
-      padding:9px 10px;
-      vertical-align:top;
-    }
-
-    th{
-      background:#eef1f5;
-      text-align:left;
-      font-weight:700;
-    }
-
-    tr:nth-child(even) td{
-      background:#fafafa;
-    }
-
-    .right{ text-align:right; }
-    .center{ text-align:center; }
-
-    /* ===== NOTES ===== */
-    .note{
-      margin-top:12px;
-      font-size:10px;
-      color:#555;
-      line-height:1.5;
-      background:#f6f7f9;
-      padding:10px 12px;
-      border-radius:6px;
-    }
-
-    /* ===== ALERT ===== */
-    .alert{
-      margin-top:10px;
-      padding:10px 12px;
-      background:#fff4e5;
-      border:1px solid #ffd59e;
-      border-radius:6px;
-      font-style:italic;
-    }
-/* ===== OPTIMISATION IMPRESSION ===== */
-@media print {
-
-    /* ============================= */
-  /* NETTOYAGE POUR IMPRESSION */
-  /* ============================= */
-
-  /* cacher tous les boutons */
-  button {
-    display: none !important;
-  }
-
-  /* masquer uniquement la colonne Action (3e colonne) côté admin */
-#table-echeancier th:nth-child(3),
-#table-echeancier td:nth-child(3) {
-    display: none !important;
-}
-
-  /* enlever l'aspect formulaire */
-  input {
-    border: none !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    padding: 0 !important;
-    font-size: 11px;
-  }
-
-  /* masquer l’icône calendrier */
-  input[type="date"]::-webkit-calendar-picker-indicator {
-    display: none;
-  }
-
-
-  body {
-    font-size: 11px;
-  }
-
-  .header {
-    padding: 10px 14px;
-    margin-bottom: 12px;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  .header img {
-    height: 90px; /* un peu plus petit pour tenir sur 1 page */
-  }
-
-  .bloc {
-    margin-top: 12px;
-  }
-
-  table {
-    margin-top: 6px;
-  }
-
-  th, td {
-    padding: 6px 8px;
-  }
-
-  .who,
-  .note,
-  .alert {
-    padding: 8px 10px;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  th {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  tr:nth-child(even) td {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  /* ============================= */
-  /* AJUSTEMENTS ÉCHÉANCIER PRINT */
-  /* ============================= */
-
-  /* largeur des colonnes */
-  #table-echeancier th:nth-child(1),
-  #table-echeancier td:nth-child(1) {
-    width: 65%;
-  }
-
-  #table-echeancier th:nth-child(2),
-  #table-echeancier td:nth-child(2) {
-    width: 35%;
-    text-align: right !important;
-  }
-
-  /* typographie plus financière */
-  #table-echeancier td {
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* enlever les décimales inutiles visuellement */
-  #table-echeancier td input {
-    text-align: right;
-  }
-
-/* masquer uniquement la colonne Action (3e colonne) côté admin */
-#table-echeancier th:nth-child(3),
-#table-echeancier td:nth-child(3) {
-    display: none !important;
-}
-
-  
-}
-
-    .page-break {
-  page-break-before: always;
-  break-before: page;
-}
-
-    .actions-bar{
-      position: fixed;
-      top: 14px;
-      right: 18px;
-      z-index: 9999;
-      display:flex;
-      flex-wrap:wrap;
-      justify-content:flex-end;
-      gap:10px;
-    }
-
-    .action-btn{
-      border:0;
-      border-radius:8px;
-      padding:10px 14px;
-      font-size:13px;
-      font-weight:700;
-      cursor:pointer;
-      background:#0f1f33;
-      color:#fff;
-      box-shadow:0 6px 18px rgba(7, 18, 33, 0.25);
-      transition:transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
-      animation:btnFloat 2.3s ease-in-out infinite;
-    }
-
-    .action-btn:hover{
-      background:#1a3557;
-      transform: translateY(-2px);
-      box-shadow:0 10px 24px rgba(7, 18, 33, 0.35);
-    }
-
-    .action-btn:nth-child(2){
-      animation-delay:0.3s;
-    }
-
-    @keyframes btnFloat {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-1px); }
-    }
-
-    #pdf-export-target{
-      margin-top:72px;
-    }
-
-    body.pdf-export-mode #pdf-export-target{
-      margin-top:0 !important;
-    }
-
-    body.pdf-export-mode{
-      font-size:11px;
-    }
-
-    body.pdf-export-mode .header{
-      margin-bottom:10px;
-      padding:10px 12px;
-    }
-
-    body.pdf-export-mode .header img{
-      height:78px;
-    }
-
-    body.pdf-export-mode .bloc{
-      margin-top:10px;
-    }
-
-    body.pdf-export-mode table{
-      margin-top:6px;
-      font-size:11px;
-    }
-
-    body.pdf-export-mode th,
-    body.pdf-export-mode td{
-      padding:6px 7px;
-      line-height:1.2;
-    }
-
-    body.pdf-export-mode .who,
-    body.pdf-export-mode .note,
-    body.pdf-export-mode .alert{
-      margin-top:8px;
-      padding:8px 9px;
-      font-size:10px;
-    }
-
-    body.pdf-export-mode .section-title{
-      margin-bottom:6px;
-      padding:8px 10px;
-      font-size:14px;
-    }
-
-    @media (max-width:768px){
-      .actions-bar{
-        position: static;
-        margin: 10px 0 8px;
-      }
-
-      #pdf-export-target{
-        margin-top:0;
-      }
-    }
-
-    /* Sécurité : si un ancien bloc "Plan de financement proposé" traine en section-title */
-.section-title.plan-fin { display:none !important; }
-
-
-
-    
-  </style>
 </head>
-
 <body>
+{% set editable = devis is defined and not readonly and not example %}
+{% set course = (formation_label or 'Formation').split(' – ', 1) %}
+{% set period = dates or ('Du ' ~ date_debut ~ ' au ' ~ date_fin if date_debut and date_fin and '—' not in (date_debut, date_fin) else 'À préciser') %}
+{% set session_parts = period.replace(' - examen le ', ' – examen le ').split(' – examen le ', 1) %}
+{% set has_ft = ft|float > 0 or reste_avec_ft|float != reste_sans_ft|float %}
+{% set legal = (centre_legal or '').splitlines() %}
+{% set months = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'] %}
 
-  {% if example %}
-  <p class="alert" role="note">Exemple de devis sans valeur contractuelle. Le destinataire recevra son propre devis avec les options d’impression et d’enregistrement en PDF.</p>
-  {% else %}
-  <div class="actions-bar">
-    <button type="button" class="action-btn" onclick="imprimerDevis()">
-      🖨️ Imprimer mon devis (A4)
-    </button>
-    <button type="button" class="action-btn" onclick="enregistrerPDF()">
-      📄 Enregistrer en PDF
-    </button>
-  </div>
+{# Les montants des lignes du devis sont déjà libellés, ceux du plan sont numériques. #}
+{% macro euros(value) -%}
+  {%- set raw = (value|string).replace('€','').replace(' ','').replace(' ','').replace(' ','').replace(',','.')|trim -%}
+  {%- set amount = raw|float(none) -%}
+  {%- if amount is not none -%}
+    {%- set digits = '{:,.2f}'.format(amount).replace(',', ' ').replace('.', ',') -%}
+    {{- (digits[:-3] if digits.endswith(',00') else digits) ~ ' €' -}}
+  {%- else -%}
+    {{- value or '—' -}}
+  {%- endif -%}
+{%- endmacro %}
+{% macro payment_date(value, iso=false) -%}
+  {%- set raw = (value or '')|string -%}
+  {%- set parts = raw.split('/')|reverse|list if '/' in raw else raw[:10].split('-') -%}
+  {%- if parts|length == 3 and parts[0]|length == 4 and 0 < parts[1]|int <= 12 and 0 < parts[2]|int <= 31 -%}
+    {%- if iso -%}{{ '%s-%02d-%02d'|format(parts[0],parts[1]|int,parts[2]|int) }}
+    {%- else -%}{{ parts[2]|int }} {{ months[parts[1]|int-1] }} {{ parts[0] }}{% endif -%}
+  {%- else -%}{{ raw or '—' }}{% endif -%}
+{%- endmacro %}
 
-  {% endif %}
-  <div id="pdf-export-target"{% if example %} style="margin-top:12px"{% endif %}>
-  <!-- ===== HEADER ===== -->
-  <div class="header">
-    <div class="header-left">
-      <img src="{{ url_for('static', filename='logo.png') }}" alt="Intégrale Academy">
-      <div class="header-title">
-        <h1>Devis formation professionnelle</h1>
-      </div>
-    </div>
-  </div>
+{% macro icon(kind) -%}
+  {% set paths = {
+    'print':'M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6zM17.5 11.5h.2',
+    'save':'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+    'date':'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 10h18M8 3v4m8-4v4M7.5 14h1m3 0h1m3 0h1',
+    'person':'M8 7a4 4 0 1 1 8 0 4 4 0 1 1-8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1',
+    'pin':'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z',
+    'phone':'M7.5 3h-3A1.5 1.5 0 0 0 3 4.7C3.9 13.4 10.6 20.1 19.3 21a1.5 1.5 0 0 0 1.7-1.5v-3L16 14l-2.1 2.1a15.2 15.2 0 0 1-6-6L10 8Z',
+    'plus':'M5 12h14M12 5v14', 'remove':'M6 6l12 12M18 6 6 18'
+  } %}
+  <svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[kind] }}"/></svg>
+{%- endmacro %}
 
-  <!-- ===== IDENTITÉ ===== -->
-<div class="who">
-  <div style="font-weight:700;">
-    {{ prenom|upper }} {{ nom|upper }}
-  </div>
-  <div style="font-size:11px;color:#555;">
-    {{ email }}
-  </div>
-  <div>{{ formation_label }}</div>
-  <div>Session / Dates : {{ dates or "À préciser" }}</div>
-</div>
-
-    <!-- ===== BLOC DEVIS ===== -->
-  <div class="bloc">
-    <div class="section-title">Devis</div>
-
-<table>
-  <tr>
-    <th>Numéro de devis</th>
-    <td>{{ devis_num }}</td>
-    <th>Date</th>
-    <td>{{ devis_date }}</td>
-  </tr>
-
-  <tr>
-    <th>Validité</th>
-    <td>Jusqu’au {{ devis_valid_until }}</td>
-    <th>Projet</th>
-    <td>{{ formation_label }}{% if date_debut and date_fin and "—" not in (date_debut, date_fin) %} du {{ date_debut }} au {{ date_fin }}{% endif %}</td>
-  </tr>
-
-  <tr>
-    <th>Dossier suivi par</th>
-    <td colspan="3">Clément VAILLANT - Directeur Intégrale Academy</td>
-  </tr>
-
-  <tr>
-    <th>Centre de formation</th>
-    <td colspan="3" style="white-space:pre-line;">
-{{ centre_label }}
-{{ centre_address }}
-
-{{ centre_legal }}
-    </td>
-  </tr>
-</table>
-
-
-    <table>
-      <tr>
-        <th>Intitulé</th>
-        <th class="center">Qté</th>
-        <th class="right">PU</th>
-        <th class="right">Total</th>
-      </tr>
-
-      {% for l in devis_lignes %}
-      <tr>
-        <td style="white-space:pre-line;">{{ l.intitule }}</td>
-        <td class="center">{{ l.quantite }}</td>
-        <td class="right">{{ l.prix_unitaire }}</td>
-        <td class="right">{{ l.total }}</td>
-      </tr>
-      {% endfor %}
-
-      <tr>
-<th colspan="3" class="right">TOTAL TTC</th>
-<th class="right">{{ devis_total }}</th>
-
-      </tr>
-    </table>
-    <div class="note" style="margin-top:10px;">
-  Formation exonérée de TVA — Art. 261.4.4 a du CGI
-</div>
-
-  </div>
-
-<!-- ===== PAGE 2 : PLAN DE FINANCEMENT ===== -->
-<div style="page-break-before:always;break-before:page;"></div>
-
-<div class="header"
-     style="display:flex !important;
-            align-items:center !important;
-            justify-content:space-between !important;
-            padding:14px 18px !important;
-            margin:0 0 18px 0 !important;
-            border-radius:10px !important;
-            background:#0f1f33 !important;
-            color:#fff !important;
-            -webkit-print-color-adjust:exact !important;
-            print-color-adjust:exact !important;">
-  <div class="header-left" style="display:flex !important;align-items:center !important;gap:16px !important;">
-    <img src="{{ url_for('static', filename='logo.png') }}"
-         alt="Intégrale Academy"
-         style="height:110px !important;width:auto !important;display:block !important;">
-    <div class="header-title" style="line-height:1.3 !important;">
-      <h1 style="font-size:22px !important;margin:0 !important;font-weight:700 !important;color:#fff !important;">
-        Plan de financement proposé
-      </h1>
-    </div>
-  </div>
-</div>
-
-  
-
-
-
-  <!-- ===== BLOC 1 ===== -->
-  <div class="bloc">
-    <div class="section-title">Financement par organismes</div>
-
-
-    <table>
-      <tr>
-        <th>Organisme</th>
-        <th class="right">Montant</th>
-      </tr>
-      <tr>
-        <td>Compte Personnel de Formation (CPF)</td>
-        <td class="right">{{ cpf }} €</td>
-      </tr>
-      <tr>
-        <td>France Travail (sous réserve d’acceptation)</td>
-        <td class="right">{{ ft }} €</td>
-      </tr>
-    </table>
-
-    <table>
-      <tr>
-        <th>Scénarios</th>
-        <th class="center">CPF</th>
-        <th class="center">France Travail</th>
-        <th class="center">Reste à charge</th>
-      </tr>
-      <tr>
-        <td>Avec financement France Travail*</td>
-        <td class="center">{{ cpf }}</td>
-        <td class="center">{{ ft }}</td>
-        <td class="center">{{ reste_avec_ft }}</td>
-      </tr>
-      <tr>
-        <td>Sans financement France Travail</td>
-        <td class="center">{{ cpf }}</td>
-        <td class="center">0</td>
-        <td class="center">{{ reste_sans_ft }}</td>
-      </tr>
-    </table>
-  </div>
-
-  <!-- ===== BLOC 2 ===== -->
-  <div class="bloc">
-    <div class="section-title">Financement personnel</div>
-    <div style="margin-top:6px;">
-      Dans le cas où il n'y a pas de demande de financement à France Travail OU si France Travail refuse la demande de financement de votre formation, nous vous proposons un prélèvement mensuel sans frais. Voici ci-dessous une proposition d'échéancier : 
-
-    </div>
-
-{% if echeances and echeances|length > 0 %}
-
-{% if devis is defined %}
-<form method="post"
-      action="{{ url_for('save_echeancier', devis_id=devis.id) }}"
-      data-reste="{{ reste_sans_ft }}">
-{% endif %}
-
-
-
-  <table id="table-echeancier">
-    <tr>
-      <th>Date de prélèvement</th>
-      <th class="right">Montant</th>
-      {% if devis is defined %}
-<th class="center">Action</th>
-{% endif %}
-
-    </tr>
-
-    {% for e in echeances %}
-    <tr>
-      <td>
-        <input type="date"
-               name="date[]"
-               value="{{ e.date }}" {% if readonly %}disabled{% endif %}>
-
-      </td>
-      <td class="right">
-        <input type="number"
-               name="montant[]"
-               step="0.01"
-               value="{{ e.montant }}" {% if readonly %}disabled{% endif %}>
-      </td>
-{% if devis is defined %}
-<td class="center">
-  <button type="button" onclick="deleteRow(this)">🗑️</button>
-</td>
-{% endif %}
-
-    </tr>
+{% macro wave() %}
+  <svg aria-hidden="true" class="wave" viewBox="0 0 340 226" width="340" height="226" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
+    {% for n in range(39) -%}
+      <path d="M{{ -12 + n*4 }} 252 C{{ 207 + n*3 }} {{ 205 - n*2 }} {{ 110 + n*5 }} {{ 136 - n*5 }} 366 {{ 72 - n*4 }}" stroke="#f7c764" stroke-opacity="{{ (0.18 + n*0.015)|round(2) }}" stroke-width="0.9"/>
     {% endfor %}
-  </table>
+    {% for n in range(24) -%}
+      <path d="M{{ 91 + n*5 }} 245 Q{{ 220 + n*4 }} {{ 116 + n*3 }} 361 {{ 117 - n*4 }}" stroke="#ffe0a2" stroke-opacity="{{ (0.13 + n*0.012)|round(2) }}" stroke-width="0.8"/>
+    {% endfor %}
+  </svg>
+{% endmacro %}
 
-{% if devis is defined %}
-  <div style="margin-top:10px;">
-    <button type="button" onclick="addRow()">➕ Ajouter une échéance</button>
-    <button type="submit">💾 Enregistrer l’échéancier</button>
-  </div>
-</form>
-{% endif %}
-
-
-<script>
-function recalcMontants() {
-  const form = document.querySelector("form[data-reste]");
-  if (!form) return;
-
-  const total = parseFloat(form.dataset.reste);
-  const rows = form.querySelectorAll("table tr");
-  const inputs = [];
-
-  rows.forEach((row, index) => {
-    if (index === 0) return; // skip header
-    const input = row.querySelector('input[name="montant[]"]');
-    if (input) inputs.push(input);
-  });
-
-  if (inputs.length === 0) return;
-
-  const montantParLigne = Math.round((total / inputs.length) * 100) / 100;
-
-  // ajustement sur la dernière ligne pour éviter les écarts de centimes
-  let cumul = 0;
-  inputs.forEach((input, i) => {
-    if (i < inputs.length - 1) {
-      input.value = montantParLigne.toFixed(2);
-      cumul += montantParLigne;
-    } else {
-      input.value = (total - cumul).toFixed(2);
-    }
-  });
-}
-
-function deleteRow(btn) {
-  const row = btn.closest("tr");
-  row.remove();
-  recalcMontants();
-}
-
-function addRow(){
-  const table = document.querySelector("#table-echeancier");
-  const row = document.createElement("tr");
-  row.innerHTML = `
-    <td><input type="date" name="date[]"></td>
-    <td class="right"><input type="number" step="0.01" name="montant[]"></td>
-    <td class="center">
-      <button type="button" onclick="deleteRow(this)">🗑️</button>
-    </td>
-  `;
-  table.appendChild(row);
-  recalcMontants();
-}
-
-</script>
-
-{% else %}
-
-      <div class="alert">
-        ⚠️ Aucun échéancier possible : la formation doit être soldée avant l’examen.
+{% macro masthead(title, first=false) %}
+  <header class="masthead">
+    <img class="logo" src="{{ url_for('static', filename='logo.png') }}" width="78" height="78" alt="Intégrale Academy">
+    <div class="heading">
+      {% if first %}<h1>{{ title }}</h1>{% else %}<h2>{{ title }}</h2>{% endif %}
+      <div class="reference">N° {{ devis_num or '—' }}</div>
+    </div>
+    {% if first %}
+      <dl class="issued">
+        <div><dt>Émis le</dt><dd>{{ devis_date or '—' }}</dd></div>
+        <div><dt>Valable jusqu’au</dt><dd>{{ devis_valid_until or '—' }}</dd></div>
+      </dl>
+    {% else %}
+      <div class="recipient"><b>{{ prenom or '' }} {{ (nom or '')|upper }}</b>
+        {% if course|length == 2 %}<div>Formation {{ course[0] }}</div>{% endif %}
       </div>
     {% endif %}
+  </header>
+{% endmacro %}
 
-    <div class="note">
-      Le premier prélèvement démarre le 5 du mois suivant votre inscription, puis tous les 5 du mois jusqu'à l'examen de fin de formation. 
+{% macro footer(page) %}
+  <footer>
+    <a href="https://www.integraleacademy.com/">integraleacademy.com</a>
+    {% if example %}<span class="sample">Exemple sans valeur contractuelle</span>{% endif %}
+    <span class="folio">0{{ page }} <span>/</span> 02</span>
+  </footer>
+{% endmacro %}
+
+{% if example %}
+  <p class="notice" role="note">Exemple de devis sans valeur contractuelle. Le destinataire recevra son propre devis avec les options d’impression et d’enregistrement en PDF.</p>
+{% else %}
+  <div class="tools" role="group" aria-label="Options du devis">
+    <button type="button" class="btn" onclick="window.print()">{{ icon('print') }}Imprimer</button>
+    <button type="button" class="btn primary" id="download" onclick="enregistrerPDF()">{{ icon('save') }}Enregistrer en PDF</button>
+  </div>
+{% endif %}
+
+<main id="pdf-export-target">
+  <article class="sheet quote{% if devis_lignes|length > 2 or (devis_lignes and devis_lignes[0].intitule.splitlines()|length > 1) %} detailed{% endif %}">
+    {{ masthead('Devis de formation', true) }}
+    <section class="banner" aria-label="{{ formation_label or 'Formation' }}">
+      {{ wave() }}
+      <div class="banner-copy">
+        <div class="eyebrow">{{ course[0] if course|length == 2 else 'Formation professionnelle' }}</div>
+        <h2>{{ course[-1] }}</h2>
+        <div class="session">{{ icon('date') }}<span>{{ session_parts[0] }}{% if session_parts|length == 2 %}<span class="exam">examen le {{ session_parts[1] }}</span>{% endif %}</span></div>
+      </div>
+    </section>
+
+    <div class="identities">
+      <section>
+        <h3 class="kicker">{{ icon('person') }}Bénéficiaire</h3>
+        <p class="name">{{ prenom or '' }} {{ (nom or '')|upper }}</p>
+        {% if email %}<p class="secondary">{{ email }}</p>{% endif %}
+      </section>
+      <section>
+        <h3 class="kicker">{{ icon('pin') }}Centre de formation</h3>
+        <p class="name">{{ centre_label or 'Intégrale Academy' }}</p>
+        {% if centre_address %}<p class="secondary address">{% set location = centre_address.split(' — ', 1) %}{{ location[0] }}{% if location|length == 2 %}<span class="city">{{ location[1] }}</span>{% endif %}</p>{% endif %}
+      </section>
     </div>
-  </div>
-  </div>
 
+    <section class="pricing" aria-label="Détail du devis">
+      <table class="services">
+        <thead><tr><th scope="col">Prestation</th><th scope="col">Qté</th><th scope="col">Prix unitaire</th><th scope="col">Total TTC</th></tr></thead>
+        <tbody>
+        {% for line in devis_lignes %}
+          {% set detail = line.intitule.splitlines() %}
+          <tr>
+            <td><span class="item-name">{{ detail|first }}</span>
+              {% if detail|length > 1 %}
+                <ul class="inclusions">{% for part in detail[1:] %}<li>{{ part }}</li>{% endfor %}</ul>
+              {% endif %}
+            </td>
+            <td data-label="Qté">{{ line.quantite }}</td>
+            <td data-label="Prix unitaire">{% if line.prix_unitaire in ('OFFERTS','OFFERTE','INCLUS') %}<span class="included">{{ line.prix_unitaire|capitalize }}</span>{% else %}{{ euros(line.prix_unitaire) }}{% endif %}</td>
+            <td data-label="Total TTC">{{ euros(line.total) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <div class="total">
+        <div><h3>Total TTC</h3><div class="tax">Formation exonérée de TVA — Art. 261.4.4 a du CGI</div></div>
+        <strong>{{ euros(devis_total) }}</strong>
+      </div>
+    </section>
+
+    <div class="contact">
+      <div><div class="small-label">Dossier suivi par</div>
+        <strong>Clément VAILLANT</strong><span class="position">Directeur Intégrale Academy</span>
+      </div>
+      <a href="tel:+33422470768">{{ icon('phone') }}04 22 47 07 68</a>
+    </div>
+    {% if legal %}
+      <div class="legal">
+        <p><b>{{ legal[0] }}</b>{% for line in legal[1:3] %} · {{ line }}{% endfor %}</p>
+        {% if legal|length > 3 %}<p>{{ legal[3:5]|join(' · ') }}</p>{% endif %}
+        {% for line in legal[5:] %}<p>{{ line }}</p>{% endfor %}
+      </div>
+    {% endif %}
+    {{ footer(1) }}
+  </article>
+
+  <article class="sheet financing">
+    {{ masthead('Plan de financement') }}
+    <section class="banner">
+      {{ wave() }}
+      <div class="banner-copy">
+        <h3 class="eyebrow">Votre reste à charge</h3>
+        <div class="balances">
+          <div>
+            <strong>{{ euros(reste_sans_ft) }}</strong>
+            <p>{% if has_ft %}Sans aide de France Travail{% elif cpf|float > 0 %}Après déduction du CPF{% else %}Financement personnel{% endif %}</p>
+          </div>
+          {% if has_ft %}
+            <div class="conditional">
+              <strong>{{ euros(reste_avec_ft) }}</strong>
+              <p>Avec l’accord de France Travail</p>
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="funding">
+      <h3 class="section-title">Financement envisagé</h3>
+      <dl>
+        <div><dt>Coût de la formation TTC</dt><dd aria-label="{{ devis_total }}">{{ euros(devis_total) }}</dd></div>
+        <div><dt>Compte personnel de formation (CPF)</dt><dd aria-label="{{ cpf }} €">{{ euros(cpf) }}</dd></div>
+        <div><dt>France Travail{% if has_ft %} <span class="condition">Sous réserve d’acceptation</span>{% endif %}</dt><dd>{{ euros(ft) }}</dd></div>
+      </dl>
+    </section>
+
+    {% set size = echeances|length %}
+    {% set plan = namespace(payable=reste_sans_ft|float > 0) %}
+    {% for e in echeances %}{% if e.montant|float != 0 %}{% set plan.payable = true %}{% endif %}{% endfor %}
+    <section class="schedule{% if editable %} editor{% endif %}{% if size >= 8 %} compact{% endif %}{% if size >= 10 %} split{% endif %}{% if size > 19 %} dense{% endif %}"
+             style="--half:{{ (size + 1) // 2 }}">
+      <h3 class="section-title">Échéancier proposé</h3>
+      {% if echeances and (editable or plan.payable) %}
+        <p class="explain">{% if has_ft %}Sans aide de France Travail, vous{% else %}Vous{% endif %} pouvez régler le solde en <b class="instalments">{{ size }} prélèvement{{ 's' if size > 1 else '' }} sans frais</b>.</p>
+        {% if editable %}
+        <form method="post" action="{{ url_for('save_echeancier', devis_id=devis.id) }}" data-reste="{{ reste_sans_ft }}">
+        {% endif %}
+          <table id="table-echeancier">
+            <thead>
+              <tr><th scope="col">Date de prélèvement</th><th scope="col">Montant</th>
+                {% if editable %}<th scope="col" class="edit-only">Action</th>{% endif %}
+                <th aria-hidden="true" class="repeat">Date de prélèvement</th><th aria-hidden="true" class="repeat">Montant</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for e in echeances %}
+                <tr>
+                  <td>
+                    <span class="payment-index" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
+                    {% if editable %}<input class="edit-only" type="date" name="date[]" aria-label="Date de prélèvement" value="{{ payment_date(e.date, true) }}">{% endif %}
+                    <span class="payment-date{% if editable %} paper-only{% endif %}">{{ payment_date(e.date) }}</span>
+                  </td>
+                  <td>
+                    {% if editable %}<input class="edit-only" type="number" step="0.01" name="montant[]" aria-label="Montant en euros" value="{{ e.montant }}">{% endif %}
+                    <data value="{{ e.montant }}" class="payment-amount{% if editable %} paper-only{% endif %}">{{ euros(e.montant) }}</data>
+                  </td>
+                  {% if editable %}<td class="edit-only"><button type="button" class="remove" aria-label="Supprimer cette échéance" onclick="deleteRow(this)">{{ icon('remove') }}</button></td>{% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% if editable %}
+            <div class="edit-only actions">
+              <button type="button" class="btn" onclick="addRow()">{{ icon('plus') }}Ajouter une échéance</button>
+              <button type="submit" class="btn primary">Enregistrer l’échéancier</button>
+            </div>
+        </form>
+          {% endif %}
+        <p class="terms">Sauf accord particulier, les prélèvements ont lieu le 5 de chaque mois, à partir du mois suivant votre inscription.</p>
+      {% elif reste_sans_ft|float <= 0 %}
+        <p class="explain">Aucun prélèvement personnel n’est prévu pour ce financement.</p>
+      {% else %}
+        <p class="explain">Aucun échéancier n’est proposé à ce stade. La formation doit être intégralement réglée avant l’examen.</p>
+      {% endif %}
+    </section>
+
+    <div class="contact help">
+      <div><strong>Une question sur votre financement ?</strong>
+        <p class="secondary">Un conseiller formation Intégrale Academy vous répond.</p>
+      </div>
+      <a href="tel:+33422470768">{{ icon('phone') }}04 22 47 07 68</a>
+    </div>
+    {{ footer(2) }}
+  </article>
+</main>
+
+{% if editable and echeances %}
 <script>
-function imprimerDevis() {
-  window.print();
+const form = document.querySelector("form[data-reste]");
+const payments = form.querySelector("tbody");
+const newPayment = payments.rows[0].cloneNode(true);
+const dateFR = new Intl.DateTimeFormat("fr-FR", {day:"numeric", month:"long", year:"numeric", timeZone:"UTC"});
+const moneyFR = new Intl.NumberFormat("fr-FR", {style:"currency", currency:"EUR", minimumFractionDigits:0, maximumFractionDigits:2});
+
+function copyPaymentValues() {
+  const count = payments.rows.length;
+  const schedule = form.closest(".schedule");
+  schedule.classList.toggle("compact", count >= 8);
+  schedule.classList.toggle("split", count >= 10);
+  schedule.classList.toggle("dense", count > 19);
+  schedule.style.setProperty("--half", Math.ceil(count / 2));
+  schedule.querySelector(".explain").hidden = !count;
+  schedule.querySelector(".instalments").textContent = count + (count > 1 ? " prélèvements" : " prélèvement") + " sans frais";
+  Array.from(payments.rows).forEach((row, i) => {
+    const date = row.querySelector('[name="date[]"]').valueAsDate;
+    const amount = row.querySelector('[name="montant[]"]').value;
+    row.querySelector(".payment-index").textContent = String(i + 1).padStart(2, "0");
+    row.querySelector(".payment-date").textContent = date ? dateFR.format(date) : "—";
+    const displayedAmount = row.querySelector(".payment-amount");
+    displayedAmount.value = amount;
+    displayedAmount.textContent = amount ? moneyFR.format(Number(amount)) : "—";
+  });
 }
+form.addEventListener("input", copyPaymentValues);
+window.addEventListener("beforeprint", copyPaymentValues);
 
+function recalcMontants() {
+  const total = parseFloat(form.dataset.reste);
+  const inputs = payments.querySelectorAll('[name="montant[]"]');
+  if (inputs.length) {
+    const part = Math.round(total / inputs.length * 100) / 100;
+    let cumul = 0;
+    inputs.forEach((input, i) => {
+      input.value = (i === inputs.length - 1 ? total - cumul : part).toFixed(2);
+      cumul += part;
+    });
+  }
+  copyPaymentValues();
+}
+function deleteRow(button) {
+  button.closest("tr").remove();
+  recalcMontants();
+}
+function addRow() {
+  const row = newPayment.cloneNode(true);
+  row.querySelector('[name="date[]"]').value = "";
+  payments.appendChild(row);
+  recalcMontants();
+  row.querySelector('[name="date[]"]').focus();
+}
+</script>
+{% endif %}
+
+{% if not example %}
+<script>
 async function enregistrerPDF() {
-  const target = document.getElementById("pdf-export-target");
-  if (!target) return;
-
-  if (typeof window.html2pdf === "undefined") {
-    alert("Le générateur PDF est indisponible. Veuillez réessayer dans quelques secondes.");
+  if (typeof window.html2pdf !== "function") {
+    alert("Le téléchargement est indisponible. Utilisez « Imprimer » puis « Enregistrer au format PDF ».");
     return;
   }
-
-  const filename = `devis_${"{{ nom|lower|replace(' ', '_') }}"}_${"{{ prenom|lower|replace(' ', '_') }}"}.pdf`;
-
-  const hiddenNodes = [];
-  const allNodes = Array.from(document.querySelectorAll("body *"));
-
-  allNodes.forEach((node) => {
-    if (!target.contains(node)) {
-      const style = window.getComputedStyle(node);
-      if (style.position === "fixed" || style.position === "sticky") {
-        hiddenNodes.push({ node, display: node.style.display });
-        node.style.display = "none";
-      }
-    }
-  });
-
-  document.body.classList.add("pdf-export-mode");
-
-  const options = {
-    margin: [4, 4, 4, 4],
-    filename,
-    image: { type: "jpeg", quality: 1 },
-    html2canvas: {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: "#ffffff",
-      scrollX: 0,
-      scrollY: 0
-    },
-    jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-    pagebreak: { mode: ["css", "legacy"] }
-  };
-
+  const button = document.getElementById("download");
+  const target = document.getElementById("pdf-export-target");
+  if (button.disabled) return;
+  button.disabled = true;
   try {
-    await window.html2pdf().set(options).from(target).save();
+    {% if editable and echeances %}copyPaymentValues();{% endif %}
+    await document.fonts.ready;
+    await Promise.all(Array.from(target.querySelectorAll("img"), img => img.decode()));
+    const paper = target.cloneNode(true);
+    paper.classList.add("paper");
+    paper.querySelectorAll(".edit-only").forEach(control => control.remove());
+    // html2canvas ne restitue pas toujours un SVG en position absolue.
+    for (const wave of paper.querySelectorAll(".wave")) {
+      const image = new Image();
+      image.className = "wave";
+      image.alt = "";
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(wave));
+      await image.decode();
+      wave.replaceWith(image);
+    }
+    const filename = {{ ('devis_' ~ (nom or '')|lower|replace(' ', '_') ~ '_' ~ (prenom or '')|lower|replace(' ', '_') ~ '.pdf')|tojson }};
+    await window.html2pdf().set({
+      margin: 0,
+      filename,
+      image: {type:"jpeg", quality:0.98},
+      html2canvas: {scale:2, useCORS:true, backgroundColor:"#ffffff", scrollX:0, scrollY:0},
+      jsPDF: {unit:"mm", format:"a4", orientation:"portrait"},
+      pagebreak: {mode:["css"]}
+    }).from(paper).save();
+  } catch (error) {
+    alert("Le PDF n’a pas pu être enregistré. Utilisez « Imprimer » puis « Enregistrer au format PDF ».");
   } finally {
-    document.body.classList.remove("pdf-export-mode");
-    hiddenNodes.forEach(({ node, display }) => {
-      node.style.display = display;
-    });
+    button.disabled = false;
   }
 }
 </script>
-
+{% endif %}
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
