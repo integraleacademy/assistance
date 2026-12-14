@@ -87,6 +87,87 @@ class TestTrainingDates(unittest.TestCase):
         self.assertIn('janvier',page.locator('.session-pill-title').first.inner_text())
         self.assertEqual(page.locator('#datesSelect').input_value(), '')
 
+    def test_hybrid_dates_do_not_change_the_selected_session(self):
+        periods = ("À distance du 4 janvier 2097 au 5 février 2097 · "
+                   "Au centre de formation du 8 février 2097 au 18 février 2097")
+        page = self.render([dict(ROWS[0], periods=periods)])
+        button = page.locator("button.session-pill")
+        self.assertEqual(button.locator(".session-period strong").all_inner_texts(),
+                         ["Distanciel", "Présentiel", "Examen"])
+        self.assertEqual([d.replace("\u00a0", " ") for d in button.locator(".session-period > span").all_inner_texts()],
+                         ["4 janv. → 5 févr.", "8 → 18 févr.", "19 février"])
+        spoken = button.get_attribute("aria-label")
+        self.assertIn("Distanciel du 4 janvier 2097 au 5 février 2097", spoken)
+        self.assertIn("Présentiel du 8 février 2097 au 18 février 2097", spoken)
+        self.assertIn("Examen le 19 février 2097", spoken)
+        for w in [320, 360, 390, 430, 820, 1081, 1200, 1440]:
+            with self.subTest(width=w):
+                page.set_viewport_size({"width": w, "height": 850})
+                self.assertTrue(button.evaluate("""b => [b, ...b.querySelectorAll('.session-period, .session-period > span')]
+                    .every(el => el.scrollWidth <= el.clientWidth + 1)"""))
+        button.press("Enter")
+        self.assertTrue(page.locator("#step5").is_visible())
+        self.assertEqual(page.locator("#datesSelect").input_value(), ROWS[0]["label"])
+        self.assertEqual(page.locator("#catalogueSessionId").input_value(), "janvier")
+        self.assertEqual(page.locator("#dateExamen").input_value(), ROWS[0]["date_examen"])
+
+    def test_only_list_supplied_periods_and_keep_years_when_needed(self):
+        rows = [
+            dict(label="Du 1er décembre 2097 au 15 janvier 2098",
+                 periods="À distance du 1er décembre 2097 au 5 janvier 2098"),
+            dict(label="Du 1er au 10 juin 2098 (présentiel du 2 au 3 juin)",
+                 periods="Au centre de formation du 4 juin 2098 au 4 juin 2098"),
+            dict(label="Du 7 au 25 octobre 2098",
+                 periods="Présentiel du 07/10/2098 au 12/10/2098, puis du 19/10/2098 au 25/10/2098"),
+            dict(label="Du 2 au 20 novembre 2098"),
+        ]
+        page = self.render(rows, course="APS")
+        cards = page.locator("button.session-pill")
+        self.assertEqual(cards.locator(".session-remote:visible").count(), 1)
+        self.assertEqual(cards.locator(".session-onsite:visible").count(), 2)
+        self.assertEqual(cards.locator(".session-exam:visible").count(), 0)
+        self.assertEqual(cards.nth(0).locator(".session-remote > span").inner_text().replace("\u00a0", " "),
+                         "1er déc. 2097 → 5 janv. 2098")
+        self.assertEqual(cards.nth(1).locator(".session-onsite > span").inner_text().replace("\u00a0", " "), "4 juin")
+        self.assertNotIn("2 au 3 juin", cards.nth(1).get_attribute("aria-label"))
+        self.assertIn("puis du 19/10/2098", cards.nth(2).inner_text())
+        self.assertFalse(cards.nth(3).locator(".session-schedule").is_visible())
+
+    def test_local_periods_and_legacy_labels(self):
+        stored = dict(label="Du 4 janvier 2097 au 18 février 2097",
+                      remoteStartDate="2097-01-04", remoteEndDate="2097-02-05",
+                      inPersonStartDate="2097-02-08", inPersonEndDate="2097-02-18")
+        page = self.render([
+            stored,
+            dict(stored, catalogue_id="managed-without-periods"),
+            dict(stored, remoteEndDate="", inPersonEndDate="2097-02-30"),
+            dict(label="Du 5 octobre au 19 novembre 2097 (A distance du 05/10 au 06/11/2097 – Présentiel du 09/11 au 19/11/2097)"),
+        ], course="APS")
+        cards = page.locator("button.session-pill")
+        self.assertIn("Distanciel du 4 janvier 2097 au 5 février 2097", cards.first.get_attribute("aria-label"))
+        self.assertIn("Présentiel du 8 février 2097 au 18 février 2097", cards.first.get_attribute("aria-label"))
+        for index in (1, 2):
+            self.assertFalse(cards.nth(index).locator(".session-schedule").is_visible())
+        self.assertIn("06/11/2097", cards.last.locator(".session-remote").inner_text())
+        self.assertIn("19/11/2097", cards.last.locator(".session-onsite").inner_text())
+
+    def test_website_preset_uses_only_the_matching_formula_periods(self):
+        rows = [
+            dict(label="Du 5 au 19 octobre 2097 (avec SST)", formula="ssiap-1-sst",
+                 catalogue_id="autumn", periods="Au centre de formation du 5 au 19 octobre 2097"),
+            dict(label="Du 7 au 19 octobre 2097 (sans SST)", formula="ssiap-1",
+                 catalogue_id="autumn", periods="Au centre de formation du 7 au 19 octobre 2097"),
+        ]
+        preset = dict(label="Du 7 au 19 octobre 2097 · SSIAP 1 sans SST", formula="ssiap-1",
+                      formation="SSIAP", centre="cote_azur", catalogue_id="autumn", id="autumn-sans-sst")
+        page = self.render(rows, course="SSIAP", preset=preset)
+        self.assertEqual(page.locator("button.session-pill").count(), 2)
+        self.assertIn("Présentiel du 7 au 19 octobre 2097",
+                      page.locator("button.session-pill.active").get_attribute("aria-label"))
+        self.assertIn("Présentiel du 5 au 19 octobre 2097",
+                      page.locator("button.session-pill").last.get_attribute("aria-label"))
+        self.assertEqual(page.locator("#websiteFormula").input_value(), "ssiap-1")
+
     def test_selection_back_and_compare(self):
         page = self.render()
         page.locator('#sessionPills button').nth(1).press('Enter')

@@ -503,6 +503,24 @@
     .session-variant { font-size: 13px; font-weight: 700; color: #825e0b; line-height: 1.35; }
     .session-exam { display: flex; gap: 6px; align-items: center; }
     .session-exam svg { width: 15px; height: 15px; color: #79818a; }
+    .session-schedule { display: grid; gap: 4px; }
+    .session-period {
+      display: grid; grid-template-columns: 15px 5.7em minmax(0,1fr);
+      align-items: baseline; gap: 6px; line-height: 1.4;
+    }
+    .session-period svg {
+      width: 15px; height: 15px; align-self: start; margin-top: 1px; color: #917025;
+      stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round;
+    }
+    .session-period strong { font-weight: 600; color: #435065; }
+    .session-period > span { min-width: 0; text-wrap: pretty; }
+    @container dateText (max-width: 225px) {
+      .session-period { gap: 4px; grid-template-columns: 14px 5.4em minmax(0,1fr); font-size: 12px; }
+    }
+    @container dateText (max-width: 184px) {
+      .session-period { grid-template-columns: 5.4em minmax(0,1fr); }
+      .session-period svg { display: none; }
+    }
     .session-pill-badge {
       grid-column: 3; margin: 0; padding: 6px 10px; font-size: 11.5px; line-height: 1.32;
       font-weight: 650; border: 0; border-radius: 50px; gap: 6px; max-width: 152px; overflow-wrap:anywhere;
@@ -800,10 +818,19 @@
               </span>
             </span>
             <strong class="session-variant" hidden></strong>
-            <span class="session-pill-meta session-onsite" hidden></span>
-            <span class="session-pill-meta session-exam" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2.5" width="6" height="5" rx="1.5" fill="#fff"/><path d="m9 14 2 2 4-4"/></svg>
-              <span></span>
+            <span class="session-schedule" hidden>
+              <span class="session-pill-meta session-period session-remote" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>
+                <strong>Distanciel</strong> <span></span>
+              </span>
+              <span class="session-pill-meta session-period session-onsite" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg>
+                <strong>Présentiel</strong> <span></span>
+              </span>
+              <span class="session-pill-meta session-exam" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="2.5" width="6" height="5" rx="1.5" fill="#fff"/><path d="m9 14 2 2 4-4"/></svg>
+                <strong hidden>Examen</strong> <span></span>
+              </span>
             </span>
           </span>
           <span class="session-pill-badge" hidden></span>
@@ -1348,14 +1375,60 @@
       return [name, normalize(venue) !== normalize(place) ? venue : ''].filter(Boolean).join(' · ');
     }
 
+    // Older APS sessions entered in the CRM store the dates as ISO pairs.
+    // Never mix those local values with dates from a managed catalogue session.
+    function localPeriod(first, last) {
+      const iso = /^\d{4}-\d{2}-\d{2}$/;
+      if (!iso.test(first) || !iso.test(last) || first > last) return '';
+      const start = new Date(first), end = new Date(last);
+      if (isNaN(start) || isNaN(end) || !start.toISOString().startsWith(first) || !end.toISOString().startsWith(last)) return '';
+      const date = new Intl.DateTimeFormat('fr-FR', {dateStyle:'long', timeZone:'UTC'});
+      return 'du ' + date.format(start) + ' au ' + date.format(end);
+    }
+
+    function sessionPeriods(row, embedded) {
+      const periods = {remote: [], onsite: []};
+      const raw = typeof row.periods === 'string' ? row.periods : '';
+      function readPeriods(text, fallback) {
+        for (const part of text.split(/·|\s+[–—-]\s+(?=[aà] distance|(?:en )?distanciel|au centre de formation|(?:en )?présentiel)/i)) {
+          const segment = part.trim().match(/^([aà] distance|(?:en )?distanciel|au centre de formation|(?:en )?présentiel)(?:\s*:\s*|\s+)(.+)$/i);
+          if (!segment) continue;
+          const mode = /distance|distanciel/i.test(segment[1]) ? 'remote' : 'onsite';
+          if (fallback && periods[mode].length) continue;
+          if (!periods[mode].includes(segment[2])) periods[mode].push(segment[2]);
+        }
+      }
+      readPeriods(raw, false);
+      if (!row.catalogue_id && !raw) {
+        const remote = localPeriod(row.remoteStartDate, row.remoteEndDate);
+        const onsite = localPeriod(row.inPersonStartDate, row.inPersonEndDate);
+        if (remote) periods.remote.push(remote);
+        if (onsite) periods.onsite.push(onsite);
+      }
+      if (embedded) readPeriods(embedded, true);
+      return periods;
+    }
+
+    function shortPeriod(text, sessionYear) {
+      const dates = sessionDateRange(text);
+      if (!dates) return text;
+      const {from, month, year, to, endMonth, endYear} = dates;
+      const day = value => Number(value) === 1 ? '1er' : String(Number(value));
+      const acrossYears = year && year !== endYear;
+      const end = day(to) + '\u00a0' + shortMonths[endMonth] + (endYear === sessionYear ? '' : ' ' + endYear);
+      if (!acrossYears && month === endMonth && from === to) return end;
+      const start = day(from) + (month !== endMonth || acrossYears ? '\u00a0' + shortMonths[month] : '');
+      return start + (acrossYears ? ' ' + year : '') + ' → ' + end;
+    }
+
     function presentSession(btn, row, formattedExam, badge) {
       btn.append(document.getElementById('sessionContent').content.cloneNode(true));
       const el = selector => btn.querySelector('.session-' + selector);
       const full = (row.label || '').trim();
-      const onsite = full.match(/\((présentiel[^)]*)\)/i);
+      const embeddedPeriod = full.match(/\(((?:présentiel|[aà] distance|distanciel|au centre de formation)\s+[^)]+)\)/i);
       const formula = full.match(/\((avec SST|sans SST)\)|·\s*(SSIAP\s*1\s*(?:\+|sans)\s*SST)/i);
       let label = full;
-      if (onsite) label = label.replace(onsite[0], '').trim();
+      if (embeddedPeriod) label = label.replace(embeddedPeriod[0], '').trim();
       if (formula) label = label.replace(formula[0], '').trim();
       const embeddedExam = label.match(/\s*[-–—]\s*examen\s+le\s+([^,;]+)$/i);
       const title = embeddedExam ? label.slice(0, embeddedExam.index).trim() : label;
@@ -1401,12 +1474,24 @@
         el('variant').textContent = variant.replace(/^[a-z]/, c => c.toUpperCase());
         el('variant').hidden = false;
       }
-      if (onsite) {
-        el('onsite').textContent = onsite[1].replace(/^présentiel/i, 'Présentiel');
-        el('onsite').hidden = false;
+      const periods = sessionPeriods(row, embeddedPeriod?.[1]);
+      const sessionYear = range && (!range.year || range.year === range.endYear) ? range.endYear : '';
+      const spokenPeriods = [];
+      for (const mode of ['remote', 'onsite']) {
+        if (!periods[mode].length) continue;
+        const line = el(mode);
+        line.querySelector('span').textContent = periods[mode].map(p => shortPeriod(p, sessionYear)).join(', puis ');
+        line.hidden = false;
+        spokenPeriods.push(line.querySelector('strong').textContent + ' ' + periods[mode].join(', puis '));
       }
+      el('schedule').hidden = !spokenPeriods.length && !examLine;
       if (examLine) {
         el('exam').hidden = false;
+        if (spokenPeriods.length && examLine.startsWith('Examen le ')) {
+          el('exam').classList.add('session-period');
+          el('exam').querySelector('strong').hidden = false;
+          examLine = examLine.slice('Examen le '.length);
+        }
         el('exam').querySelector('span').textContent = examLine;
       }
       let availability = badge?.text;
@@ -1418,7 +1503,8 @@
         indicator.textContent = availability;
       }
       const extraExam = exam && !embeddedExam && !vtc ? 'Examen le ' + exam : '';
-      btn.setAttribute('aria-label', [details, full, extraExam, availability].filter(Boolean).join('. '));
+      const spokenTitle = embeddedPeriod ? full.replace(embeddedPeriod[0], '').trim() : full;
+      btn.setAttribute('aria-label', [details, spokenTitle, ...spokenPeriods, extraExam, availability].filter(Boolean).join('. '));
     }
     {% endif %}
 
@@ -1522,8 +1608,15 @@
     function sessionRows(code, centre) {
       const rows = sessions[centre]?.[code] || [];
       if (websiteChoice && code === websiteChoice.formation && centre === websiteChoice.centre) {
-        return [websiteChoice, ...rows.filter(row => row.label !== websiteChoice.label &&
-          !(websiteChoice.catalogue_id && row.catalogue_id === websiteChoice.catalogue_id && row.formula === websiteChoice.formula))];
+        const sameSession = row => row.label === websiteChoice.label ||
+          (websiteChoice.catalogue_id && row.catalogue_id === websiteChoice.catalogue_id && row.formula === websiteChoice.formula);
+        // A preselection from the website may contain the IDs but no teaching periods.
+        const matches = rows.filter(row => sameSession(row) &&
+          (!websiteChoice.catalogue_id || !row.catalogue_id || row.catalogue_id === websiteChoice.catalogue_id) &&
+          (!websiteChoice.formula || !row.formula || row.formula === websiteChoice.formula));
+        const choice = !websiteChoice.periods && matches.length === 1 && matches[0].periods
+          ? {...websiteChoice, periods: matches[0].periods} : websiteChoice;
+        return [choice, ...rows.filter(row => !sameSession(row))];
       }
       return rows;
     }
