@@ -716,6 +716,74 @@ def test_crm_ui_displays_every_original_meta_answer():
     assert ".meta-answer-list" in stylesheet
 
 
+@pytest.mark.parametrize(("existing_last", "full_name"), [
+    ("DUPONT", "lina"), ("", "Lina Martin"), ("", "lina"),
+])
+def test_meta_first_name_alone_does_not_block_a_distinct_lead(
+    tmp_path, monkeypatch, existing_last, full_name,
+):
+    client = setup_client(tmp_path, monkeypatch)
+    original = {
+        "id": "other", "prenom": "Lina", "nom": existing_last,
+        "mail": "other@example.test", "telephone": "0700000001", "formation": "DESP",
+        "statut": "Converti", "activities": [],
+    }
+    data = application.load_data()
+    data["crm_contacts"] = [original]
+    application.save_data(data)
+    payload = lead(**{
+        "Full Name": full_name, "form_id": "2316311965770128", "Form Name": "DESP_VIDEO_INITIALE_VAE",
+        "Quel parcours souhaitez-vous étudier ?": "Formation initiale",
+        "Où souhaiteriez-vous suivre votre formation ?": "À Paris.",
+    })
+    first = post(client, payload)
+    assert first.status_code == 201
+    new_id = first.json["contact_id"]
+    assert new_id != original["id"]
+    assert post(client, payload).json == {
+        "success": True, "result": "already_processed", "contact_id": new_id,
+    }
+    saved = application.load_data()
+    new, previous = saved["crm_contacts"]
+    assert previous == original
+    assert (new["id"], new["formation"], new["lieu"]) == (new_id, "DESP", "Paris")
+    assert (new["mail"], new["telephone"]) == (payload["Email"], payload["Phone Number"])
+    assert len(saved["crm_inbound_requests"]) == len(saved["crm_meta_lead_submissions"]) == 1
+
+
+def test_meta_full_name_still_requires_review_when_coordinates_differ(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    data = application.load_data()
+    original = {
+        "id": "other", "prenom": "Lína", "nom": "MARTIN", "formation": "APS",
+        "mail": "other@example.test", "telephone": "0700000001", "activities": [],
+    }
+    data["crm_contacts"] = [original]
+    application.save_data(data)
+    response = post(client, lead())
+    assert response.status_code == 400
+    assert response.json["error"] == "Rapprochement CRM ambigu."
+    assert application.load_data()["crm_contacts"] == [original]
+
+
+def test_meta_first_name_only_attaches_to_matching_calendly_contact(tmp_path, monkeypatch):
+    client = setup_client(tmp_path, monkeypatch)
+    data = application.load_data()
+    data["crm_contacts"] = [{
+        "id": "appointment", "prenom": "Lina", "nom": "MARTIN", "formation": "DESP",
+        "mail": "lina@example.fr", "telephone": "0612345678", "origine": "Calendly",
+        "statut": "RDV programmé", "activities": [],
+    }]
+    application.save_data(data)
+    response = post(client, lead(**{
+        "Full Name": "lina", "form_id": "2316311965770128", "Form Name": "DESP_VIDEO_INITIALE_VAE",
+    }))
+    assert response.status_code == 200
+    assert response.json == {"success": True, "result": "attached", "contact_id": "appointment"}
+    contact, = application.load_data()["crm_contacts"]
+    assert (contact["nom"], contact["statut"]) == ("MARTIN", "RDV programmé")
+
+
 def test_email_match_is_case_insensitive_and_only_fills_empty_fields(tmp_path, monkeypatch):
     client = setup_client(tmp_path, monkeypatch)
     salesforce_payloads = []

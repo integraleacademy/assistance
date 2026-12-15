@@ -10298,10 +10298,12 @@ def _crm_is_empty(value):
     return value is None or (isinstance(value, str) and value.strip().casefold() in {"", "non renseigné", "non renseigne"})
 
 
-def _crm_names_compatible(contact, payload):
+def _crm_names_compatible(contact, payload, *, require_full_name=False):
     supplied = [payload.get("prenom"), payload.get("nom")]
     stored = [contact.get("prenom"), contact.get("nom")]
     compared = [(a, b) for a, b in zip(stored, supplied) if not _crm_is_empty(a) and not _crm_is_empty(b)]
+    if require_full_name and len(compared) != 2:
+        return False
     return bool(compared) and all(_crm_normalize_name(a) == _crm_normalize_name(b) for a, b in compared)
 
 
@@ -10424,7 +10426,10 @@ def _find_or_create_crm_contact(data, payload, source, *, proposed_contact=None,
                     contact = candidate[0]
                 else:
                     ambiguous_reasons.append("coordonnée concordante mais identité incompatible")
-            elif any(_crm_names_compatible(c, payload) for c in contacts):
+            # Sans coordonnée commune, un prénom seul dans « Full Name » de Meta
+            # ne suffit pas à signaler un homonyme.
+            elif any(_crm_names_compatible(c, payload, require_full_name=(source == "meta_zapier"))
+                     for c in contacts):
                 ambiguous_reasons.append("nom et prénom seuls concordants")
 
     now = _crm_now()
