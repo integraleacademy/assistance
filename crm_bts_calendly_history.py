@@ -1,6 +1,7 @@
 """Complément Calendly en lecture seule quand l'import global n'est pas terminé."""
 from collections import OrderedDict
 import hmac
+import os
 from queue import Queue
 from threading import Lock, Thread
 import time
@@ -27,12 +28,18 @@ def _pages(legacy, path, **params):
     raise ValueError('Historique trop long')
 
 
-def _read(legacy, secret, scope, account, address):
+def _read(legacy, secret, organization, host_uri, address):
     # Return only appointment fields and pseudonymous identity proofs.
     items = {}
     events = _pages(legacy, '/scheduled_events', invitee_email=address,
-                    sort='start_time:desc', **{scope: account})
+                    sort='start_time:desc', organization=organization, user=host_uri)
     for event in events:
+        # Check the actual hosts before reading any invitees, even if the API
+        # returns a wider selection. The title and organizer's name are not IDs.
+        host = next((member for member in event.get('event_memberships') or ()
+                     if member.get('user') == host_uri), None)
+        if not host:
+            continue
         uri = event.get('uri')
         uid = legacy._calendly_resource_uuid(uri, 'scheduled_events')
         if not uid or not event.get('start_time'):
@@ -43,14 +50,13 @@ def _read(legacy, secret, scope, account, address):
             if legacy._crm_normalize_email(guest.get('email')) != address:
                 continue
             found = True
-            host = (event.get('event_memberships') or [{}])[0]
             callback = legacy._crm_calendly_payload_phone(dict(guest, scheduled_event=event))
             canceled = any(str(x.get('status')).lower() in ('canceled', 'cancelled') for x in (event, guest))
             items[guest.get('uri') or uri] = {
                 'event_uri': uri, 'invitee_uri': guest.get('uri'),
                 'name_hash': digest(secret, 'name', legacy._crm_normalize_name(guest.get('name'))),
                 'phone_hash': digest(secret, 'phone', legacy._crm_normalize_phone(callback)),
-                'name': event.get('name'), 'host_name': host.get('user_name'),
+                'name': event.get('name'), 'host_name': host.get('user_name'), 'host_uri': host_uri,
                 'start_time': event['start_time'], 'end_time': event.get('end_time'),
                 'calendly_created_at': guest.get('created_at'),
                 'status': 'canceled' if canceled else 'active',
@@ -66,6 +72,8 @@ class CalendlyHistory:
     """One bounded queue per process. No file writes or CRM/Calendly mutations."""
     def __init__(self, legacy):
         self.legacy = legacy
+        self.host_uri = os.environ.get('BTS_CALENDLY_AURELIE_URI', '').strip()
+        self.host_email = os.environ.get('BTS_CALENDLY_AURELIE_EMAIL', '').strip().casefold()
         self.cache = OrderedDict()
         self.pending = set()
         self.jobs = Queue()
@@ -73,12 +81,19 @@ class CalendlyHistory:
         self.started = False
         self.cooldown = 0
 
+    def matches_host(self, item):
+        # The CRM snapshot stores the host's address, not the membership URI.
+        if item.get('host_uri'):
+            return item['host_uri'] == self.host_uri
+        return bool(self.host_email and str(item.get('host_email') or '').strip().casefold() == self.host_email)
+
     def request(self, secret, state, email_hash, address=None):
-        scope = 'user' if state.get('scope') == 'user' else 'organization'
-        account = state.get(scope)
-        if not account or not email_hash or not self.legacy._calendly_token():
+        organization = state.get('organization')
+        if not organization or not self.host_uri or not email_hash or not self.legacy._calendly_token():
             return 'partial', []
-        key = (scope, account, email_hash)
+        if state.get('scope') == 'user' and state.get('user') != self.host_uri:
+            return 'partial', []
+        key = (organization, self.host_uri, email_hash)
         with self.lock:
             now = time.monotonic()
             if key in self.cache:

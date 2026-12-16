@@ -13,6 +13,15 @@ from crm_bts_appointments import register_bts_appointments, SIGNING_CONTEXT
 
 KEY = b'x' * 40
 URL = '/api/integrations/bts-appointments'
+HOST = 'https://api.calendly.com/users/admissions'
+OTHER = 'https://api.calendly.com/users/other'
+HOST_EMAIL = 'admissions@example.test'
+
+
+@pytest.fixture(autouse=True)
+def host_config(monkeypatch):
+    monkeypatch.setenv('BTS_CALENDLY_AURELIE_URI', HOST)
+    monkeypatch.setenv('BTS_CALENDLY_AURELIE_EMAIL', HOST_EMAIL)
 
 
 def token(kind, value):
@@ -27,8 +36,8 @@ def person(email='candidate@example.test', phone='33612345678'):
 def appointment(**updates):
     return dict({'invitee_name': 'dupontcamille', 'invitee_email': 'candidate@example.test',
                  'invitee_phone': '33612345678', 'callback_checked': True,
-                 'start_time': '2027-01-05T07:30:00Z', 'name': 'Entretien', 'host_name': 'Équipe',
-                 'cancel_url': 'private', 'host_email': 'private', 'contact_id': 'private',
+                 'start_time': '2027-01-05T07:30:00Z', 'name': 'Entretien', 'host_name': 'Aurélie',
+                 'cancel_url': 'private', 'host_email': HOST_EMAIL, 'contact_id': 'private',
                  'cancellation': {'reason': 'private'}}, **updates)
 
 
@@ -79,6 +88,34 @@ def test_read_only_and_minimal(crm):
     assert data == original
 
 
+@pytest.mark.parametrize('missing', ['BTS_CALENDLY_AURELIE_URI', 'BTS_CALENDLY_AURELIE_EMAIL'])
+def test_missing_host_never_falls_back_to_team(monkeypatch, missing):
+    monkeypatch.setenv('BTS_CALENDLY_READ_KEY', KEY.decode())
+    monkeypatch.delenv(missing)
+    app = Flask(__name__)
+    register_bts_appointments(SimpleNamespace(app=app))
+    assert send(app.test_client(), [person()]).status_code == 503
+
+
+def test_only_aurelie_in_counts_history_and_review_flags(crm):
+    client, data = crm
+    data['crm_calendly_appointments'] = [
+        appointment(host_email='other@example.test', name='BTS avec Aurélie'),
+        appointment(host_email='', host_name='Aurélie'),
+        appointment(host_email='other@example.test', identity_conflict=True),
+        appointment(host_uri=OTHER, host_email=HOST_EMAIL, status='canceled'),
+    ]
+    assert send(client, [person()]).json['results'] == [{'events': [], 'verify': False}]
+    data['crm_calendly_appointments'].extend([
+        appointment(host_email='  ADMISSIONS@EXAMPLE.TEST ', name='À venir'),
+        appointment(host_uri=HOST, name='Report', status='canceled', rescheduled=True),
+    ])
+    payload = send(client, [person()]).json
+    assert payload['host_scope'] == 'aurelie'
+    assert [row['title'] for row in payload['results'][0]['events']] == ['À venir', 'Report']
+    assert payload['results'][0]['events'][1]['rescheduled']
+
+
 @pytest.mark.parametrize('changes,matched,review', [
     ({'invitee_email': 'other@example.test'}, True, False),
     ({'invitee_phone': '', 'callback_checked': False}, True, False),
@@ -100,6 +137,9 @@ def test_identity(crm, changes, matched, review):
 def test_coverage(crm):
     client, data = crm
     assert send(client, [person()]).json['coverage'] == 'ready'
+    data['crm_calendly'].update(scope='user', user=OTHER)
+    assert send(client, [person()]).json['coverage'] == 'offline'
+    data['crm_calendly']['scope'] = 'organization'
     data['crm_calendly']['sync_complete'] = False
     assert send(client, [person()]).json['coverage'] == 'partial'
     data['crm_calendly'].clear()
@@ -115,9 +155,10 @@ def test_supplement_does_not_duplicate_crm_or_override_conflict(crm, monkeypatch
         appointment(event_uri='two', identity_conflict=True),
     ]
     def read(self, secret, state, email, address):
-        records = [dict(event_uri=uri, start_time='2025-03-21T11:00:00Z',
+        records = [dict(event_uri=uri, start_time='2025-03-21T11:00:00Z', host_uri=HOST,
                         phone_hash='', name_hash=token('name', 'camilledupont'), name=uri)
                    for uri in ('one', 'two', 'older')]
+        records.append(dict(records[-1], host_uri=OTHER, event_uri='outside', name='outside'))
         return 'ready', records
     monkeypatch.setattr(CalendlyHistory, 'request', read)
     response = send(client, [person()])
@@ -137,9 +178,15 @@ def test_background_cache_exact_email_pagination_and_read_only(monkeypatch):
         if path == '/scheduled_events':
             addresses.append(params['invitee_email'])
             assert params['organization'] == 'org'
+            assert params['user'] == HOST
             if not params.get('page_token'):
-                return {'collection': [], 'pagination': {'next_page_token': 'cursor'}}
-            return {'collection': [{'uri': 'event', 'start_time': '2025-03-21T11:00:00Z', 'name': 'BTS'}]}
+                return {'collection': [
+                    {'uri': 'other', 'event_memberships': [{'user': OTHER, 'user_name': 'Aurélie'}]},
+                    {'uri': 'unknown', 'event_memberships': []},
+                ], 'pagination': {'next_page_token': 'cursor'}}
+            return {'collection': [{'uri': 'event', 'start_time': '2025-03-21T11:00:00Z', 'name': 'BTS',
+                                    'event_memberships': [{'user': OTHER, 'user_name': 'Autre'},
+                                                          {'user': HOST, 'user_name': 'Aurélie'}]}]}
         assert path == '/scheduled_events/event/invitees'
         return {'collection': [{'email': 'unrelated@example.org', 'name': 'wrong'},
                                {'email': params['email'], 'name': 'CamilleDupont',
@@ -157,6 +204,7 @@ def test_background_cache_exact_email_pagination_and_read_only(monkeypatch):
     reader.jobs.join()
     status, records = reader.request(*args)
     assert status == 'ready' and len(records) == 1
+    assert records[0]['host_uri'] == HOST and records[0]['host_name'] == 'Aurélie'
     assert records[0]['name_hash'] == person()['names'][0] and records[0]['rescheduled']
     assert '@' not in repr(reader.cache)
     assert addresses == ['candidate@example.test'] * 2

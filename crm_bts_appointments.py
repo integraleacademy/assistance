@@ -46,7 +46,7 @@ def _verified(person, name, phone, email):
     return bool(email and phone and person['email'] == email and person['phone'] == phone)
 
 
-def lookup(legacy, snapshot, people, secret, history=None, addresses=None):
+def lookup(legacy, snapshot, people, secret, history, addresses=None):
     seen = [set() for _ in people]
     index = defaultdict(set)
     results = []
@@ -59,6 +59,8 @@ def lookup(legacy, snapshot, people, secret, history=None, addresses=None):
     # Read the same immutable snapshot as the CRM agenda. No repairs or relinking.
     contacts = {item['id']: item for item in snapshot.get('crm_contacts', ()) if item.get('id')}
     for item in snapshot.get('crm_calendly_appointments', ()):
+        if not history.matches_host(item):
+            continue
         email = digest(secret, 'email', legacy._crm_normalize_email(item.get('invitee_email')))
         # A reminder number is not necessarily the invitee's callback number.
         phone = (digest(secret, 'phone', legacy._crm_normalize_phone(item.get('invitee_phone')))
@@ -80,10 +82,11 @@ def lookup(legacy, snapshot, people, secret, history=None, addresses=None):
 
     state = snapshot.get('crm_calendly') or {}
     coverage = 'ready' if state.get('sync_complete') or state.get('last_full_sync_at') else 'partial'
-    if not state.get('webhook_uri') or getattr(legacy, '_DATA_RECOVERED', False):
+    if (not state.get('webhook_uri') or getattr(legacy, '_DATA_RECOVERED', False)
+            or (state.get('scope') == 'user' and state.get('user') != history.host_uri)):
         coverage = 'offline'
     missing = []
-    if coverage == 'partial' and history:
+    if coverage == 'partial':
         complete = True
         for pos, person in enumerate(people):
             email = person['email']
@@ -96,6 +99,8 @@ def lookup(legacy, snapshot, people, secret, history=None, addresses=None):
                 complete = False
                 continue
             for item in records:
+                if not history.matches_host(item):
+                    continue
                 if item['event_uri'] in seen[pos] or item['start_time'] in seen[pos]:
                     continue
                 if _verified(person, item['name_hash'], item['phone_hash'], email):
@@ -104,7 +109,7 @@ def lookup(legacy, snapshot, people, secret, history=None, addresses=None):
                     results[pos]['verify'] = True
         if complete:
             coverage = 'ready'
-    return {'ok': True, 'coverage': coverage, 'results': results, 'missing': missing}
+    return {'ok': True, 'host_scope': 'aurelie', 'coverage': coverage, 'results': results, 'missing': missing}
 
 
 def register_bts_appointments(legacy):
@@ -113,7 +118,8 @@ def register_bts_appointments(legacy):
     @legacy.app.post('/api/integrations/bts-appointments')
     def bts_appointment_lookup():
         secret = os.environ.get('BTS_CALENDLY_READ_KEY', '').strip().encode()
-        if len(secret) < 32:
+        if (len(secret) < 32 or not history.host_uri.startswith('https://api.calendly.com/users/')
+                or '@' not in history.host_email):
             return jsonify(ok=False), 503
         if not request.is_json or not request.content_length or request.content_length > 150000:
             return jsonify(ok=False), 400
