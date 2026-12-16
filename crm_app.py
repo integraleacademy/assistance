@@ -7,6 +7,7 @@ import crm_salesforce_migration as salesforce_migration
 import crm_salesforce_tasks_import as salesforce_tasks_import
 
 from crm_memory_optimizations import install_crm_memory_optimizations
+from crm_bts_appointments import register_bts_appointments
 from crm_edof_appointment_lookup import register_edof_appointment_lookup
 from crm_aircall_ai import register_aircall_ai_crm
 from crm_aircall_call_capture_patch import install_aircall_call_capture_patch
@@ -164,3 +165,4 @@ register_google_ads_offline_conversions(legacy_app)
 crm_google_data_manager.register(legacy_app)
 crm_training_journey.register(legacy_app)
 register_edof_appointment_lookup(legacy_app)
+register_bts_appointments(legacy_app)
