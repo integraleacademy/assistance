@@ -5569,9 +5569,14 @@ def demande_informations_formations():
     if request.method == "POST":
         form_data = request.form.to_dict()
         audience_ticket = form_data.pop("vtc_audience_ticket", "")
+        course_ticket = form_data.pop("course_audience_ticket", "")
         is_desk = request.args.get("secretariat") == "1"
         audience_id = (vtc_form_audience.ticket_id(audience_ticket, request.headers)
                        if not is_desk and form_data.get("formation") == "VTC" else None)
+        # A signed page identifies the source of the request, never a choice on the applicant's behalf.
+        audience_page = None
+        if not is_desk and course_ticket and not audience_id:
+            audience_page, audience_id = vtc_form_audience.course_ticket(course_ticket, request.headers)
         form_data["source_secretariat"] = "1" if is_desk else ""
         confirmation = request.form.getlist("accord_transmission")
         if not is_desk and confirmation not in (["sans_mesure"], ["avec_mesure"]):
@@ -5943,13 +5948,16 @@ def demande_informations_formations():
         crm_contact["updated_at"] = _crm_now()
         if audience_id:
             audience_hour = datetime.datetime.now(vtc_form_audience.PARIS).strftime("%Y-%m-%dT%H")
-            demande_entry["vtc_form_audience"] = {"id": audience_id, "hour": audience_hour}
+            if audience_page:
+                demande_entry["course_form_audience"] = {"id": audience_id, "page": audience_page, "hour": audience_hour}
+            else:
+                demande_entry["vtc_form_audience"] = {"id": audience_id, "hour": audience_hour}
         save_data(data_store)
         if audience_id:
             try:
-                vtc_form_audience.record(DATA_DIR, audience_id, audience_hour)
+                vtc_form_audience.record(DATA_DIR, audience_id, audience_hour, page=audience_page)
             except sqlite3.Error:
-                app.logger.warning("Compteur VTC en attente de reprise depuis la demande reçue")
+                app.logger.warning("Compteur de formulaire en attente de reprise depuis la demande reçue")
 
         if prospect_chaud:
             try:
@@ -6022,16 +6030,21 @@ def demande_informations_formations():
 
 
 
+@app.post("/api/audience-formations/commence")
 @app.post("/api/audience-vtc/commence")
 def audience_vtc_commence():
     if request.content_length is None or request.content_length > 256:
         abort(400)
     payload = request.get_json(silent=True)
-    form_id = vtc_form_audience.ticket_id(payload.get("ticket"), request.headers) if isinstance(payload, dict) else None
+    ticket = payload.get("ticket") if isinstance(payload, dict) else None
+    if request.path == "/api/audience-formations/commence":
+        page, form_id = vtc_form_audience.course_ticket(ticket, request.headers)
+    else:
+        page, form_id = None, vtc_form_audience.ticket_id(ticket, request.headers)
     if not form_id:
         return "", 204
     try:
-        vtc_form_audience.record(DATA_DIR, form_id)
+        vtc_form_audience.record(DATA_DIR, form_id, page=page)
     except sqlite3.Error:
         return "", 503
     return "", 204

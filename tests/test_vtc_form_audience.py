@@ -66,3 +66,54 @@ def test_exclusions_and_other_forms_do_not_create_stages(flow):
     assert client.get(summary, headers=headers).json['hours'] == []
     assert client.post('/demande-informations-formations', data=fields).status_code == 302
     assert [r[1:] for r in client.get(summary, headers=headers).json['hours']] == [[1,1]]
+
+
+def signed_course(page, age=0):
+    value = f'{int(time.time()) - age}.{"c" * 32}'
+    signature = hmac.new(b'local-fixture-key', f'course-form-v1:{page}:{value}'.encode(), hashlib.sha256).hexdigest()
+    return f'{page}.{value}.{signature}'
+
+
+def test_course_input_receipt_recovery_and_separation(flow):
+    client, _, headers, store = flow
+    start, summary = '/api/audience-formations/commence', '/api/integrations/audience-vtc'
+    form = '/demande-informations-formations'
+    page = '/formations-securite/aps'
+    ticket = signed_course(page)
+    assert b'/api/audience-formations/commence' in client.get(form + '?formation=APS').data
+    assert b'/api/audience-formations/commence' not in client.get(form + '?secretariat=1').data
+    for _ in range(2):
+        assert client.post(start, json={'ticket': ticket}).status_code == 204
+    assert [r[2:] for r in client.get(summary, headers=headers).json['courses']['hours']] == [[1, 0]]
+    fields = dict(formation='APS', souhaite_devis='OUI', course_audience_ticket=ticket, mail='test@example.invalid')
+    assert client.post(form, data=fields, headers={'Accept': 'application/json'}).status_code == 422
+    assert [r[2:] for r in client.get(summary, headers=headers).json['courses']['hours']] == [[1, 0]]
+    fields['accord_transmission'] = 'sans_mesure'
+    with patch.object(counters, 'record', side_effect=application.sqlite3.OperationalError('local test')):
+        assert client.post(form, data=fields).status_code == 302
+        assert client.post(form, data=fields).status_code == 302
+    for _ in range(2):
+        result = client.get(summary, headers=headers)
+        assert result.json['hours'] == []
+        assert [(r[0], *r[2:]) for r in result.json['courses']['hours']] == [(page, 1, 1)]
+        assert b'example.invalid' not in result.data and b'cccccccc' not in result.data
+    assert all('course_audience_ticket' not in r.get('details', '') for r in store['demandes'])
+    # A general request started on another course page, with no first-input signal.
+    fields['course_audience_ticket'] = signed_course('/bts/mos')
+    assert client.post(form, data=fields).status_code == 302
+    assert [(r[0], *r[2:]) for r in client.get(summary, headers=headers).json['courses']['hours']] == [
+        ('/bts/mos', 1, 1), (page, 1, 1)]
+
+
+def test_course_ticket_bound_to_source_and_privacy(flow):
+    client, vtc, headers, _ = flow
+    start, summary = '/api/audience-formations/commence', '/api/integrations/audience-vtc'
+    ticket = signed_course('/dirigeant')
+    for bad in [vtc, ticket.replace('/dirigeant', '/vaedirigeant'), signed_course('/vtc'), signed_course('/bts'),
+                signed_course('/dirigeant', 8 * 86400), signed_course('/formations-securite/ssiap'), None]:
+        client.post(start, json={'ticket': bad})
+    for h in [{'Dnt': '1'}, {'Sec-GPC': '1'}, {'User-Agent': 'facebookexternalhit/1.1'}]:
+        client.post(start, json={'ticket': ticket}, headers=h)
+    fields = dict(formation='APS', souhaite_devis='OUI', accord_transmission='sans_mesure', course_audience_ticket=ticket)
+    assert client.post('/demande-informations-formations?secretariat=1', data=fields).status_code == 302
+    assert client.get(summary, headers=headers).json['courses']['hours'] == []
