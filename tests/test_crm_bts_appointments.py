@@ -104,3 +104,69 @@ def test_coverage(crm):
     assert send(client, [person()]).json['coverage'] == 'partial'
     data['crm_calendly'].clear()
     assert send(client, [person()]).json['coverage'] == 'offline'
+
+
+def test_supplement_does_not_duplicate_crm_or_override_conflict(crm, monkeypatch):
+    from crm_bts_calendly_history import CalendlyHistory
+    client, data = crm
+    data['crm_calendly']['sync_complete'] = False
+    data['crm_calendly_appointments'] = [
+        appointment(event_uri='one', response_status='answered'),
+        appointment(event_uri='two', identity_conflict=True),
+    ]
+    def read(self, secret, state, email, address):
+        records = [dict(event_uri=uri, start_time='2025-03-21T11:00:00Z',
+                        phone_hash='', name_hash=token('name', 'camilledupont'), name=uri)
+                   for uri in ('one', 'two', 'older')]
+        return 'ready', records
+    monkeypatch.setattr(CalendlyHistory, 'request', read)
+    response = send(client, [person()])
+    assert response.json['coverage'] == 'ready'
+    result = response.json['results'][0]
+    assert result['verify'] is True
+    assert [row['title'] for row in result['events']] == ['Entretien', 'older']
+    assert result['events'][0]['response'] == 'answered'
+
+
+def test_background_cache_exact_email_pagination_and_read_only(monkeypatch):
+    from crm_bts_calendly_history import CalendlyHistory
+    monkeypatch.setattr('crm_bts_calendly_history.time.sleep', lambda _: None)
+    addresses = []
+    def api(method, path, *, params, timeout):
+        assert method == 'GET' and timeout == 6
+        if path == '/scheduled_events':
+            addresses.append(params['invitee_email'])
+            assert params['organization'] == 'org'
+            if not params.get('page_token'):
+                return {'collection': [], 'pagination': {'next_page_token': 'cursor'}}
+            return {'collection': [{'uri': 'event', 'start_time': '2025-03-21T11:00:00Z', 'name': 'BTS'}]}
+        assert path == '/scheduled_events/event/invitees'
+        return {'collection': [{'email': 'unrelated@example.org', 'name': 'wrong'},
+                               {'email': params['email'], 'name': 'CamilleDupont',
+                                'status': 'canceled', 'rescheduled': True}]}
+    legacy = SimpleNamespace(_calendly_request=api, _calendly_token=lambda: True, app=Flask(__name__),
+                             _calendly_resource_uuid=lambda uri, kind: uri,
+                             _crm_normalize_email=str.lower, _crm_normalize_name=str.lower,
+                             _crm_calendly_payload_phone=lambda item: '', _crm_normalize_phone=str)
+    reader = CalendlyHistory(legacy)
+    args = (KEY, {'organization': 'org'}, person()['email'])
+    assert reader.request(*args)[0] == 'missing'
+    assert reader.request(*args, 'wrong@example.test')[0] == 'partial'
+    assert not addresses
+    assert reader.request(*args, 'candidate@example.test')[0] == 'checking'
+    reader.jobs.join()
+    status, records = reader.request(*args)
+    assert status == 'ready' and len(records) == 1
+    assert records[0]['name_hash'] == person()['names'][0] and records[0]['rescheduled']
+    assert '@' not in repr(reader.cache)
+    assert addresses == ['candidate@example.test'] * 2
+
+
+def test_partial_history_fails_closed(crm, monkeypatch):
+    from crm_bts_calendly_history import CalendlyHistory
+    client, data = crm
+    data['crm_calendly']['sync_complete'] = False
+    data['crm_calendly_appointments'] = []
+    for state, flag in [('partial', 'incomplete'), ('checking', 'checking')]:
+        monkeypatch.setattr(CalendlyHistory, 'request', lambda *args: (state, []))
+        assert send(client, [person()]).json['results'][0][flag] is True
