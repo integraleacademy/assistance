@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#faf9f5">
+  <meta name="theme-color" content="#f7f6f3">
   <title>Centre d’assistance | Intégrale Academy</title>
   <meta name="description" content="Contactez Aurélie pour les BTS et l’alternance, Cassandre pour les inscriptions et les financements, ou le standard d’Intégrale Academy.">
   <link rel="icon" type="image/png" href="/static/logo.png?v=1">
-  <link rel="stylesheet" href="/static/assistance.css?v=1">
+  <link rel="stylesheet" href="/static/assistance.css?v=2">
 </head>
 <body>
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -21,10 +21,6 @@
     <symbol id="email" viewBox="0 0 24 24">
       <rect x="2.25" y="4.25" width="19.5" height="15.5" rx="3"/><path d="m3 6 7.8 6.1a2 2 0 0 0 2.4 0L21 6"/>
     </symbol>
-    <symbol id="casque" viewBox="0 0 24 24">
-      <path d="M3 13v-2a9 9 0 0 1 18 0v5a5 5 0 0 1-5 5h-3"/>
-      <rect x="3" y="10" width="4.5" height="7.5" rx="2"/><rect x="16.5" y="10" width="4.5" height="7.5" rx="2"/>
-    </symbol>
     <symbol id="fleche" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   </svg>
@@ -37,9 +33,7 @@
 
   {% macro profile(id, name, role, topics, direct, mobile, email) %}
     <article class="profile {{ id }}" aria-labelledby="name-{{ id }}">
-      <div class="portrait">
-        <img src="/static/images/assistance/{{ id }}.svg?v=1" width="500" height="186" alt="Memoji {{ 'd’' if id == 'aurelie' else 'de ' }}{{ name }}">
-      </div>
+      <img src="/static/images/assistance/{{ id }}.svg?v=2" class="portrait" width="160" height="160" alt="Memoji {{ 'd’' if id == 'aurelie' else 'de ' }}{{ name }}">
       <div class="identity">
         <h2 id="name-{{ id }}">{{ name }}</h2>
         <p class="role">{{ role }}</p>
@@ -72,9 +66,7 @@
   </header>
 
   <main id="contenu" tabindex="-1">
-    <h1>Qui peut <span>vous aider<svg viewBox="0 0 310 20" fill="none" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M3 14C61 1 186-6 300 9c11 1 13 6 0 5C199 5 86 9 9 20c-8 1-12-3-6-6Z" fill="#f3bc47"/>
-      </svg></span>&nbsp;?</h1>
+    <h1>Qui peut vous aider&nbsp;?</h1>
 
     <div class="profiles">
       {{ profile('aurelie', aurelie_name, 'Responsable des BTS et chargée des relations clients',
@@ -86,7 +78,6 @@
     </div>
 
     <section class="reception" aria-labelledby="standard">
-      {{ icon('casque') }}
       <div>
         <h2 id="standard">Une autre question&nbsp;?</h2>
         <p>Le standard vous oriente.</p>

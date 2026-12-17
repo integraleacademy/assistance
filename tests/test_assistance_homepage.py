@@ -34,17 +34,19 @@ def test_assistance_homepage_routes_visitors_to_the_right_contact():
         assert card.count(f'aria-label="Appeler {contact["name"]}') == 2
 
 
-def test_assistance_homepage_serves_both_illustrated_memojis_locally():
+def test_assistance_homepage_shows_only_the_two_local_portraits_without_decorations():
     from app import app
 
     client = app.test_client()
     source = client.get("/").get_data(as_text=True)
+    assert "<svg" not in re.search(r"<h1>.*?</h1>", source, re.S).group()
     for person_id, name in (("aurelie", "Aurélie BAYARD-CHAUSSEZ"), ("cassandre", "Cassandre MENARD")):
         path = f"/static/images/assistance/{person_id}.svg"
         assert re.search(rf'<img src="{re.escape(path)}[^"]*"[^>]+alt="Memoji [^"]*{name}"', source)
         portrait = client.get(path)
         assert portrait.status_code == 200 and portrait.mimetype == "image/svg+xml"
         svg = ElementTree.fromstring(portrait.data)
+        assert [node.tag.rsplit("}", 1)[-1] for node in svg.iter()] == ["svg", "title", "image"]
         assert svg.findtext("{*}title") == name
         assert svg.find("{*}image").get("href").startswith("data:image/webp;base64,")
 
