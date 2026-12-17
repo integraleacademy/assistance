@@ -1,9 +1,9 @@
 :root {
-  --ink: #1c1c1e;
+  --ink: #1d1d21;
   --heading: "Poppins Academy", "Helvetica Neue", Arial, sans-serif;
   --muted: #605f64;
   --line: #e9e7e1;
-  --paper: #f7f6f3;
+  --paper: #faf9f5;
   --gold: #ffd26b;
   --gap: clamp(16px, 2.2vw, 28px);
 }
@@ -33,7 +33,7 @@ a:focus-visible { outline: 3px solid #2955b7; outline-offset: 3px; }
 }
 
 /* En-tête */
-header { background: white; border-bottom: 1px solid var(--line); }
+header { border-bottom: 1px solid var(--line); }
 .bar, main { width: min(1056px, 92%); margin-inline: auto; }
 .bar, .brand, .website, .channel, .reception, .reception a {
   display: flex;
@@ -69,29 +69,31 @@ h1, h2 { font-family: var(--heading); }
 h1 {
   margin: clamp(30px, 4.5vh, 64px) auto clamp(34px, 5vh, 72px);
   text-align: center;
-  font-size: clamp(2.4rem, 4.2vw, 3.65rem);
+  font-size: clamp(2.4rem, 4.7vw, 4.2rem);
   line-height: 1.08;
   letter-spacing: -.037em;
   word-spacing: .025em;
   text-wrap: balance;
 }
+h1 span { position: relative; display: inline-block; }
+h1 svg { position: absolute; left: 0; bottom: -.13em; width: 100%; height: .24em; }
 .profiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .profile {
+  --color: #ffe3a1;
+  --hover: #fffaef;
   display: flex;
   flex-direction: column;
   text-align: center;
-  border-radius: 22px;
+  border-radius: 26px;
   background: white;
   box-shadow: 0 1px 3px #3129160a, 0 9px 26px #31291606, 0 0 0 1px #362b1010;
 }
+.cassandre { --color: #e0dafb; --hover: #f7f5ff; }
 .portrait {
-  border-radius: 50%;
-  filter: contrast(1.04);
-  display: block;
-  width: clamp(112px, 12vw, 156px);
-  height: auto;
-  margin: 24px auto 12px;
+  border-radius: inherit;
+  background: linear-gradient(var(--color) 75%, transparent 75%);
 }
+.portrait img { display: block; width: 100%; height: auto; }
 .identity {
   display: flex;
   flex: 1 0 auto;
@@ -125,8 +127,9 @@ h2 { font-size: clamp(1.22rem, 2vw, 1.48rem); line-height: 1.28; letter-spacing:
   margin-top: var(--gap);
   color: #fff;
   background: var(--ink);
-  border-radius: 22px;
+  border-radius: 24px;
 }
+.reception > .icon { width: 35px; height: 35px; color: var(--gold); stroke-width: 1.6; }
 .reception h2 { font-size: 1.14rem; letter-spacing: -.03em; }
 .reception p { margin-top: 3px; color: #d3d2d5; font-size: .94rem; }
 .reception div { margin-right: auto; }
@@ -142,7 +145,7 @@ h2 { font-size: clamp(1.22rem, 2vw, 1.48rem); line-height: 1.28; letter-spacing:
 .reception a .icon { color: var(--gold); }
 .reception a:focus-visible { outline-color: var(--gold); }
 @media (hover: hover) {
-  .channels a:hover { background: #fffbf1; }
+  .channels a:hover { background: var(--hover); }
   .channels a:hover .value, .website:hover, .reception a:hover {
     text-decoration: underline;
     text-underline-offset: .23em;
@@ -168,7 +171,7 @@ h2 { font-size: clamp(1.22rem, 2vw, 1.48rem); line-height: 1.28; letter-spacing:
   .bar { min-height: 72px; }
   main { padding-bottom: 20px; }
   h1 { margin-block: 3.6vh 4.4vh; font-size: clamp(2.55rem, min(5.5vw, 7.1vh), 3.75rem); }
-  .portrait { width: clamp(110px, 16.5vh, 138px); margin-block: 18px 8px; }
+  .portrait img { max-height: max(140px, 20.5vh); object-fit: contain; }
   .identity { padding-bottom: 14px; }
   .topics { padding-top: 9px; }
   .channels a { min-height: 50px; }
@@ -178,14 +181,15 @@ h2 { font-size: clamp(1.22rem, 2vw, 1.48rem); line-height: 1.28; letter-spacing:
   .profiles { grid-template-columns: minmax(0, 1fr); }
   main { max-width: 520px; padding-bottom: 26px; }
   .bar { min-height: 74px; }
-  .profile, .reception { border-radius: 18px; }
-  .portrait { width: 110px; margin-block: 16px 6px; }
+  .profile, .reception { border-radius: 20px; }
+  .portrait { display: grid; justify-items: center; }
+  .portrait img { max-width: 380px; }
   .identity { padding: 2px 14px 15px; }
   .topics { font-size: .94rem; padding-top: 9px; }
   .role { font-size: .88rem; }
   .channels { margin-bottom: 6px; }
   .channels a { min-height: 52px; }
-  .reception { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 20px; }
+  .reception { display: grid; grid-template-columns: auto 1fr; gap: 0 15px; padding: 20px; }
   .reception div { margin: 0; }
   .reception a { grid-column: 1 / -1; gap: 12px; min-height: 50px; border-top: 1px solid #ffffff36; }
   .reception a:first-of-type { margin-top: 16px; }
