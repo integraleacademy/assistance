@@ -2,841 +2,98 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#17191d">
-  <title>Centre d'aide | Intégrale Academy</title>
-  <style>
-    :root {
-      --ink: #17191d;
-      --ink-soft: #555d68;
-      --ink-muted: #737b86;
-      --paper: #ffffff;
-      --canvas: #f6f4ef;
-      --line: #e8e4dc;
-      --gold: #f1c25d;
-      --gold-deep: #b77b16;
-      --gold-soft: #fff6df;
-      --blue: #2457d6;
-      --blue-soft: #eef3ff;
-      --success: #11705b;
-      --shadow-lg: 0 30px 80px rgba(27, 31, 38, 0.11);
-      --shadow-md: 0 14px 38px rgba(27, 31, 38, 0.08);
-      --radius-xl: 30px;
-      --radius-lg: 22px;
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    html {
-      scroll-behavior: smooth;
-    }
-
-    body {
-      min-width: 320px;
-      margin: 0;
-      color: var(--ink);
-      background:
-        radial-gradient(circle at 8% 3%, rgba(241, 194, 93, 0.23), transparent 28rem),
-        radial-gradient(circle at 95% 15%, rgba(36, 87, 214, 0.10), transparent 32rem),
-        var(--canvas);
-      font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    a {
-      color: inherit;
-    }
-
-    svg {
-      display: block;
-    }
-
-    .skip-link {
-      position: fixed;
-      z-index: 100;
-      top: 12px;
-      left: 12px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      color: #fff;
-      background: var(--ink);
-      transform: translateY(-150%);
-    }
-
-    .skip-link:focus {
-      transform: translateY(0);
-    }
-
-    .page-shell {
-      width: min(1180px, calc(100% - 40px));
-      margin: 0 auto;
-    }
-
-    .topbar {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      padding: 26px 0;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 13px;
-      color: var(--ink);
-      text-decoration: none;
-    }
-
-    .brand img {
-      width: 80px;
-      height: 80px;
-      border: 1px solid rgba(23, 25, 29, 0.08);
-      border-radius: 20px;
-      box-shadow: 0 8px 20px rgba(23, 25, 29, 0.08);
-      object-fit: cover;
-    }
-
-    .brand-copy {
-      display: grid;
-      gap: 1px;
-    }
-
-    .brand-name {
-      font-size: 0.98rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-area {
-      color: var(--ink-muted);
-      font-size: 0.78rem;
-      font-weight: 650;
-    }
-
-    .hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1.2fr) minmax(340px, 0.8fr);
-      gap: 48px;
-      align-items: center;
-      min-height: 520px;
-      padding: 56px;
-      overflow: hidden;
-      position: relative;
-      border: 1px solid rgba(255, 255, 255, 0.75);
-      border-radius: var(--radius-xl);
-      background: rgba(255, 255, 255, 0.82);
-      box-shadow: var(--shadow-lg);
-      backdrop-filter: blur(18px);
-    }
-
-    .hero::before,
-    .hero::after {
-      content: "";
-      position: absolute;
-      border-radius: 50%;
-      pointer-events: none;
-    }
-
-    .hero::before {
-      width: 330px;
-      height: 330px;
-      right: -145px;
-      top: -165px;
-      border: 72px solid rgba(241, 194, 93, 0.18);
-    }
-
-    .hero::after {
-      width: 160px;
-      height: 160px;
-      left: 48%;
-      bottom: -125px;
-      border: 44px solid rgba(36, 87, 214, 0.07);
-    }
-
-    .hero-copy,
-    .standard-card {
-      position: relative;
-      z-index: 1;
-    }
-
-    .eyebrow,
-    .section-kicker {
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
-      margin: 0 0 19px;
-      color: var(--gold-deep);
-      font-size: 0.76rem;
-      font-weight: 850;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-
-    .eyebrow-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--gold);
-      box-shadow: 0 0 0 6px rgba(241, 194, 93, 0.20);
-    }
-
-    h1,
-    h2,
-    h3,
-    p {
-      margin-top: 0;
-    }
-
-    h1 {
-      max-width: 720px;
-      margin-bottom: 24px;
-      font-size: clamp(2.65rem, 5.8vw, 4.9rem);
-      line-height: 0.98;
-      letter-spacing: -0.065em;
-    }
-
-    h1 span {
-      display: block;
-      color: var(--gold-deep);
-    }
-
-    .hero-lead {
-      max-width: 650px;
-      margin-bottom: 28px;
-      color: var(--ink-soft);
-      font-size: clamp(1.02rem, 1.6vw, 1.2rem);
-      line-height: 1.7;
-    }
-
-    .hero-highlights {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-
-    .hero-highlight {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 9px 12px;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      color: #4c535d;
-      background: rgba(255, 255, 255, 0.70);
-      font-size: 0.82rem;
-      font-weight: 720;
-    }
-
-    .hero-highlight svg {
-      width: 16px;
-      height: 16px;
-      color: var(--success);
-    }
-
-    .standard-card {
-      padding: 30px;
-      border-radius: 24px;
-      color: #fff;
-      background:
-        linear-gradient(145deg, rgba(255, 255, 255, 0.07), transparent 48%),
-        var(--ink);
-      box-shadow: 0 25px 55px rgba(23, 25, 29, 0.23);
-    }
-
-    .standard-card::after {
-      content: "";
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: 92px;
-      height: 92px;
-      border-radius: 0 24px 0 90px;
-      background: var(--gold);
-      opacity: 0.95;
-    }
-
-    .standard-icon {
-      display: grid;
-      width: 48px;
-      height: 48px;
-      margin-bottom: 24px;
-      place-items: center;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 15px;
-      color: var(--gold);
-      background: rgba(255, 255, 255, 0.08);
-    }
-
-    .standard-icon svg {
-      width: 23px;
-      height: 23px;
-    }
-
-    .standard-label {
-      margin-bottom: 8px;
-      color: rgba(255, 255, 255, 0.61);
-      font-size: 0.72rem;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-    }
-
-    .standard-card h2 {
-      margin-bottom: 22px;
-      font-size: 1.55rem;
-      letter-spacing: -0.035em;
-    }
-
-    .standard-contact {
-      display: grid;
-      gap: 10px;
-    }
-
-    .standard-contact a {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-height: 54px;
-      padding: 0 15px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 14px;
-      color: #fff;
-      background: rgba(255, 255, 255, 0.07);
-      font-size: 0.9rem;
-      font-weight: 750;
-      text-decoration: none;
-      transition: border-color 180ms ease, background 180ms ease, transform 180ms ease;
-    }
-
-    .standard-contact a:hover {
-      border-color: rgba(241, 194, 93, 0.55);
-      background: rgba(255, 255, 255, 0.11);
-      transform: translateY(-1px);
-    }
-
-    .standard-contact svg {
-      width: 19px;
-      height: 19px;
-      flex: 0 0 auto;
-      color: var(--gold);
-    }
-
-    .directory {
-      padding: 96px 0 80px;
-    }
-
-    .section-heading {
-      display: flex;
-      align-items: end;
-      justify-content: space-between;
-      gap: 32px;
-      margin-bottom: 30px;
-    }
-
-    .section-heading h2 {
-      margin-bottom: 0;
-      font-size: clamp(2rem, 4vw, 3.25rem);
-      line-height: 1.08;
-      letter-spacing: -0.05em;
-    }
-
-    .section-heading > p {
-      max-width: 470px;
-      margin-bottom: 4px;
-      color: var(--ink-soft);
-      font-size: 0.98rem;
-      line-height: 1.7;
-    }
-
-    .contact-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 22px;
-    }
-
-    .contact-card {
-      display: flex;
-      min-height: 480px;
-      padding: 31px;
-      position: relative;
-      flex-direction: column;
-      overflow: hidden;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-lg);
-      background: var(--paper);
-      box-shadow: var(--shadow-md);
-      transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
-    }
-
-    .contact-card:hover {
-      border-color: #d8d0c1;
-      box-shadow: 0 22px 52px rgba(27, 31, 38, 0.11);
-      transform: translateY(-3px);
-    }
-
-    .contact-card::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 31px;
-      right: 31px;
-      height: 4px;
-      border-radius: 0 0 999px 999px;
-      background: var(--gold);
-    }
-
-    .contact-card--blue::before {
-      background: var(--blue);
-    }
-
-    .contact-card-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      margin-bottom: 27px;
-    }
-
-    .avatar {
-      display: grid;
-      width: 58px;
-      height: 58px;
-      flex: 0 0 auto;
-      place-items: center;
-      border-radius: 18px;
-      color: #5d410d;
-      background: var(--gold-soft);
-      font-size: 0.9rem;
-      font-weight: 900;
-      letter-spacing: 0.02em;
-    }
-
-    .contact-card--blue .avatar {
-      color: var(--blue);
-      background: var(--blue-soft);
-    }
-
-    .expertise-tag {
-      padding: 8px 11px;
-      border-radius: 999px;
-      color: #725314;
-      background: var(--gold-soft);
-      font-size: 0.72rem;
-      font-weight: 820;
-      text-align: right;
-    }
-
-    .contact-card--blue .expertise-tag {
-      color: var(--blue);
-      background: var(--blue-soft);
-    }
-
-    .contact-card h3 {
-      margin-bottom: 4px;
-      font-size: 1.48rem;
-      line-height: 1.18;
-      letter-spacing: -0.035em;
-    }
-
-    .role {
-      min-height: 48px;
-      margin-bottom: 15px;
-      color: var(--ink);
-      font-size: 0.92rem;
-      font-weight: 700;
-    }
-
-    .contact-description {
-      margin-bottom: 24px;
-      color: var(--ink-soft);
-      font-size: 0.92rem;
-      line-height: 1.65;
-    }
-
-    .contact-list {
-      display: grid;
-      gap: 2px;
-      margin: auto 0 22px;
-    }
-
-    .contact-list a {
-      display: grid;
-      grid-template-columns: 38px minmax(0, 1fr) auto;
-      gap: 11px;
-      align-items: center;
-      min-height: 49px;
-      padding: 7px 5px;
-      border-radius: 12px;
-      text-decoration: none;
-      transition: background 180ms ease;
-    }
-
-    .contact-list a:hover {
-      background: var(--canvas);
-    }
-
-    .contact-list-icon {
-      display: grid;
-      width: 36px;
-      height: 36px;
-      place-items: center;
-      border-radius: 11px;
-      color: #60481a;
-      background: var(--gold-soft);
-    }
-
-    .contact-card--blue .contact-list-icon {
-      color: var(--blue);
-      background: var(--blue-soft);
-    }
-
-    .contact-list-icon svg {
-      width: 17px;
-      height: 17px;
-    }
-
-    .contact-label {
-      display: block;
-      color: var(--ink-muted);
-      font-size: 0.68rem;
-      font-weight: 750;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-    }
-
-    .contact-value {
-      display: block;
-      overflow-wrap: anywhere;
-      color: var(--ink);
-      font-size: 0.88rem;
-      font-weight: 730;
-    }
-
-    .link-arrow {
-      color: #9aa0a8;
-    }
-
-    .card-actions {
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 10px;
-    }
-
-    .button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 9px;
-      min-height: 48px;
-      padding: 0 16px;
-      border: 1px solid transparent;
-      border-radius: 13px;
-      font-size: 0.86rem;
-      font-weight: 800;
-      text-align: center;
-      text-decoration: none;
-      transition: background 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
-    }
-
-    .button svg {
-      width: 18px;
-      height: 18px;
-    }
-
-    .button:hover {
-      transform: translateY(-1px);
-    }
-
-    .button-primary {
-      color: #fff;
-      background: var(--ink);
-    }
-
-    .button-primary:hover {
-      background: #2a2d32;
-    }
-
-    .button-secondary {
-      border-color: var(--line);
-      color: var(--ink);
-      background: #fff;
-    }
-
-    .button-secondary:hover {
-      border-color: #cdc6b9;
-      background: var(--canvas);
-    }
-
-    .site-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
-      padding: 0 0 40px;
-      color: var(--ink-muted);
-      font-size: 0.78rem;
-    }
-
-    .site-footer strong {
-      color: var(--ink);
-    }
-
-    :focus-visible {
-      outline: 3px solid rgba(36, 87, 214, 0.35);
-      outline-offset: 3px;
-    }
-
-    @media (max-width: 980px) {
-      .hero {
-        grid-template-columns: 1fr;
-        min-height: auto;
-        padding: 48px;
-      }
-
-      .standard-card {
-        max-width: 560px;
-      }
-
-      .section-heading {
-        align-items: start;
-        flex-direction: column;
-      }
-
-      .section-heading > p {
-        max-width: 620px;
-      }
-
-    }
-
-    @media (max-width: 760px) {
-      .page-shell {
-        width: min(100% - 24px, 620px);
-      }
-
-      .topbar {
-        padding: 17px 1px;
-      }
-
-      .brand img {
-        width: 66px;
-        height: 66px;
-        border-radius: 17px;
-      }
-
-      .hero {
-        gap: 36px;
-        padding: 33px 23px 23px;
-        border-radius: 24px;
-      }
-
-      h1 {
-        margin-bottom: 19px;
-      }
-
-      .hero-lead {
-        font-size: 0.98rem;
-      }
-
-      .hero-highlight {
-        font-size: 0.74rem;
-      }
-
-      .standard-card {
-        padding: 25px;
-      }
-
-      .directory {
-        padding-top: 68px;
-      }
-
-      .contact-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .contact-card {
-        min-height: auto;
-        padding: 27px 23px;
-      }
-
-      .contact-card::before {
-        left: 23px;
-        right: 23px;
-      }
-
-      .role {
-        min-height: 0;
-      }
-
-      .site-footer {
-        align-items: start;
-        flex-direction: column;
-      }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      html {
-        scroll-behavior: auto;
-      }
-
-      *,
-      *::before,
-      *::after {
-        transition-duration: 0.01ms !important;
-      }
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9f5">
+  <title>Centre d’assistance | Intégrale Academy</title>
+  <meta name="description" content="Contactez Aurélie pour les BTS et l’alternance, Cassandre pour les inscriptions et les financements, ou le standard d’Intégrale Academy.">
+  <link rel="icon" type="image/png" href="/static/logo.png?v=1">
+  <link rel="stylesheet" href="/static/assistance.css?v=1">
 </head>
 <body>
-  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <a class="skip" href="#contenu">Aller au contenu</a>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="icons" aria-hidden="true">
+    <symbol id="telephone" viewBox="0 0 24 24">
+      <path d="M6.8 3H5a2 2 0 0 0-2 2.2A18 18 0 0 0 18.8 21a2 2 0 0 0 2.2-2v-2a2 2 0 0 0-1.6-2l-3.1-.7a2 2 0 0 0-1.9.6l-1.2 1.3a14.6 14.6 0 0 1-5.4-5.4l1.3-1.2a2 2 0 0 0 .6-1.9L9 4.6A2 2 0 0 0 6.8 3Z"/>
+    </symbol>
+    <symbol id="mobile" viewBox="0 0 24 24">
+      <rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M11 18.5h2"/>
+    </symbol>
+    <symbol id="email" viewBox="0 0 24 24">
+      <rect x="2.25" y="4.25" width="19.5" height="15.5" rx="3"/><path d="m3 6 7.8 6.1a2 2 0 0 0 2.4 0L21 6"/>
+    </symbol>
+    <symbol id="casque" viewBox="0 0 24 24">
+      <path d="M3 13v-2a9 9 0 0 1 18 0v5a5 5 0 0 1-5 5h-3"/>
+      <rect x="3" y="10" width="4.5" height="7.5" rx="2"/><rect x="16.5" y="10" width="4.5" height="7.5" rx="2"/>
+    </symbol>
+    <symbol id="fleche" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  </svg>
 
-  <div class="page-shell">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="Accueil du centre d'aide Intégrale Academy">
-        <img src="/static/logo.png" alt="" width="80" height="80">
-        <span class="brand-copy">
-          <span class="brand-name">Intégrale Academy</span>
-          <span class="brand-area">Centre d’assistance</span>
-        </span>
+  {% macro icon(id) -%}
+    <svg class="icon" aria-hidden="true"><use href="#{{ id }}"/></svg>
+  {%- endmacro %}
+
+  {% macro phone(number) -%}+33{{ number[1:] | replace(' ', '') }}{%- endmacro %}
+
+  {% macro profile(id, name, role, topics, direct, mobile, email) %}
+    <article class="profile {{ id }}" aria-labelledby="name-{{ id }}">
+      <div class="portrait">
+        <img src="/static/images/assistance/{{ id }}.svg?v=1" width="500" height="186" alt="Memoji {{ 'd’' if id == 'aurelie' else 'de ' }}{{ name }}">
+      </div>
+      <div class="identity">
+        <h2 id="name-{{ id }}">{{ name }}</h2>
+        <p class="role">{{ role }}</p>
+        <p class="topics">{{ topics }}</p>
+      </div>
+      <div class="channels">
+        {% for symbol, label, value, href in [
+          ('telephone', 'Ligne directe', direct, 'tel:' ~ phone(direct)),
+          ('mobile', 'Mobile', mobile, 'tel:' ~ phone(mobile)),
+          ('email', 'E-mail', email, 'mailto:' ~ email)
+        ] %}
+          <a href="{{ href }}" aria-label="{{ 'Écrire à' if symbol == 'email' else 'Appeler' }} {{ name }}, {{ label | lower }}, {{ value }}">
+            <span class="channel">{{ icon(symbol) }}<span>{{ label }}</span></span>
+            <span class="value">{{ value }}</span>
+            {{ icon('chevron') }}
+          </a>
+        {% endfor %}
+      </div>
+    </article>
+  {% endmacro %}
+
+  <header>
+    <div class="bar">
+      <a class="brand" href="/" aria-label="Intégrale Academy, accueil du centre d’assistance">
+        <img src="/static/logo.png?v=1" width="80" height="80" alt="">
+        <span class="wordmark">Intégrale Academy<span class="section-name">Centre d’assistance</span></span>
       </a>
-    </header>
+      <a class="website" href="https://integraleacademy.com/">Site de l’école {{ icon('fleche') }}</a>
+    </div>
+  </header>
 
-    <main id="contenu">
-      <section class="hero" aria-labelledby="page-title">
-        <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-dot"></span> Nous sommes là pour vous orienter</p>
-          <h1 id="page-title">Vous avez besoin <span>d’aide&nbsp;?</span></h1>
-          <p class="hero-lead">
-            Trouvez tout de suite le bon interlocuteur selon votre besoin et contactez directement notre équipe.
-          </p>
-          <div class="hero-highlights" aria-label="Avantages du centre d'assistance">
-            <span class="hero-highlight">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Contacts directs
-            </span>
-            <span class="hero-highlight">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Orientation par sujet
-            </span>
-            <span class="hero-highlight">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Équipe dédiée
-            </span>
-          </div>
-        </div>
+  <main id="contenu" tabindex="-1">
+    <h1>Qui peut <span>vous aider<svg viewBox="0 0 310 20" fill="none" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M3 14C61 1 186-6 300 9c11 1 13 6 0 5C199 5 86 9 9 20c-8 1-12-3-6-6Z" fill="#f3bc47"/>
+      </svg></span>&nbsp;?</h1>
 
-        <aside class="standard-card" aria-labelledby="standard-title">
-          <div class="standard-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </div>
-          <p class="standard-label">Accueil général</p>
-          <h2 id="standard-title">Standard Intégrale Academy</h2>
-          <div class="standard-contact">
-            <a href="tel:+33422470768" aria-label="Appeler le standard au 04 22 47 07 68">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              04 22 47 07 68
-            </a>
-            <a href="mailto:ecole@integraleacademy.com">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 8 6 8-6M5 19h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              ecole@integraleacademy.com
-            </a>
-          </div>
-        </aside>
-      </section>
+    <div class="profiles">
+      {{ profile('aurelie', aurelie_name, 'Responsable des BTS et chargée des relations clients',
+                 'Admissions en BTS, contrats d’alternance et relations avec les entreprises',
+                 '04 87 83 06 15', '07 69 39 04 57', 'aurelie@integraleacademy.com') }}
+      {{ profile('cassandre', 'Cassandre MENARD', 'Responsable commerciale',
+                 'Choix d’une formation, financement et suivi de votre inscription',
+                 '04 87 83 06 16', '07 43 58 22 64', 'cassandre@integraleacademy.com') }}
+    </div>
 
-      <section class="directory" aria-labelledby="directory-title">
-        <div class="section-heading">
-          <div>
-            <p class="section-kicker">01 — Le bon contact</p>
-            <h2 id="directory-title">Trouvez votre interlocuteur</h2>
-          </div>
-          <p>Choisissez la personne qui correspond à votre besoin pour obtenir un accompagnement adapté.</p>
-        </div>
-
-        <div class="contact-grid">
-          <article class="contact-card">
-            <div class="contact-card-top">
-              <div class="avatar" aria-hidden="true">AB</div>
-              <span class="expertise-tag">BTS &amp; relations clients</span>
-            </div>
-            <h3>{{ aurelie_name }}</h3>
-            <p class="role">Chargée des relations clients et Responsable des BTS</p>
-            <p class="contact-description">Pour les BTS, l’alternance, les relations entreprises et le suivi de la relation client.</p>
-
-            <div class="contact-list">
-              <a href="tel:+33487830615" aria-label="Appeler {{ aurelie_name }} sur sa ligne directe au 04 87 83 06 15">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><span class="contact-label">Ligne directe</span><span class="contact-value">04 87 83 06 15</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-              <a href="tel:+33769390457" aria-label="Appeler {{ aurelie_name }} au 07 69 39 04 57">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4" stroke-linecap="round"/></svg></span>
-                <span><span class="contact-label">Téléphone mobile</span><span class="contact-value">07 69 39 04 57</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-              <a href="mailto:aurelie@integraleacademy.com">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 8 6 8-6M5 19h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2Z" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><span class="contact-label">E-mail</span><span class="contact-value">aurelie@integraleacademy.com</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-            </div>
-
-            <div class="card-actions">
-              <a class="button button-primary" href="tel:+33487830615">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                Appeler Aurélie
-              </a>
-              <a class="button button-secondary" href="mailto:aurelie@integraleacademy.com">Écrire</a>
-            </div>
-          </article>
-
-          <article class="contact-card contact-card--blue">
-            <div class="contact-card-top">
-              <div class="avatar" aria-hidden="true">CM</div>
-              <span class="expertise-tag">Formations &amp; inscriptions</span>
-            </div>
-            <h3>Cassandre MENARD</h3>
-            <p class="role">Responsable commerciale</p>
-            <p class="contact-description">Pour une inscription en formation, les possibilités de financement et le suivi de votre dossier.</p>
-
-            <div class="contact-list">
-              <a href="tel:+33487830616" aria-label="Appeler Cassandre Menard sur sa ligne directe au 04 87 83 06 16">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><span class="contact-label">Ligne directe</span><span class="contact-value">04 87 83 06 16</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-              <a href="tel:+33743582264" aria-label="Appeler Cassandre Menard au 07 43 58 22 64">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M10 18.5h4" stroke-linecap="round"/></svg></span>
-                <span><span class="contact-label">Téléphone mobile</span><span class="contact-value">07 43 58 22 64</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-              <a href="mailto:cassandre@integraleacademy.com">
-                <span class="contact-list-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 6 8 6 8-6M5 19h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2Z" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><span class="contact-label">E-mail</span><span class="contact-value">cassandre@integraleacademy.com</span></span>
-                <span class="link-arrow" aria-hidden="true">↗</span>
-              </a>
-            </div>
-
-            <div class="card-actions">
-              <a class="button button-primary" href="tel:+33487830616">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M8.2 3.5H5.6A2.1 2.1 0 0 0 3.5 5.6v.8c0 7.8 6.3 14.1 14.1 14.1h.8a2.1 2.1 0 0 0 2.1-2.1v-2.6l-4.3-1.1-1.1 2.2a11.7 11.7 0 0 1-8-8l2.2-1.1-1.1-4.3Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                Appeler Cassandre
-              </a>
-              <a class="button button-secondary" href="mailto:cassandre@integraleacademy.com">Écrire</a>
-            </div>
-          </article>
-        </div>
-      </section>
-
-    </main>
-
-    <footer class="site-footer">
-      <span><strong>Intégrale Academy</strong> — Centre d’assistance</span>
-      <span>Le bon interlocuteur, au bon moment.</span>
-    </footer>
-  </div>
-
+    <section class="reception" aria-labelledby="standard">
+      {{ icon('casque') }}
+      <div>
+        <h2 id="standard">Une autre question&nbsp;?</h2>
+        <p>Le standard vous oriente.</p>
+      </div>
+      <a href="tel:+33422470768" aria-label="Appeler le standard au 04 22 47 07 68">{{ icon('telephone') }}04 22 47 07 68</a>
+      <a href="mailto:ecole@integraleacademy.com">{{ icon('email') }}ecole@integraleacademy.com</a>
+    </section>
+  </main>
 </body>
 </html>
