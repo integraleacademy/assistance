@@ -2087,7 +2087,7 @@ def test_crm_templates_include_meta_email_and_sms_for_each_formation(tmp_path, m
     assert "Télécharger mon devis détaillé" not in email["contenu"]
     assert email["contenu"].index("Réserver un rendez-vous téléphonique") < email["contenu"].index("Cette formation permet")
     assert email["contenu"].count("https://calendly.com/integraleacademy/apr") == 1
-    assert sms["contenu"].startswith("Bonjour {{ prenom }}, c’est Cassandre d’Intégrale Academy.")
+    assert sms["contenu"].startswith("Bonjour {{ prenom }}, c'est Cassandre d'Intégrale Academy.")
     assert "Agent de protection physique des personnes (A3P)" in sms["contenu"]
     assert booking_destination(browser, sms["contenu"]) == "https://calendly.com/integraleacademy/apr"
 
