@@ -2,6 +2,8 @@ from flask import Flask, render_template, request, send_file, send_from_director
 from flask import render_template_string
 import json, os, datetime, uuid, pytz, smtplib, re, copy, unicodedata, tempfile, html, base64, hashlib, hmac, time, sqlite3, threading, shutil, gzip, mimetypes, io, zipfile
 import html as html_module
+import ssl
+from crm_email_inline import prepare_images
 from html.parser import HTMLParser
 from urllib.parse import quote, urlencode, urlparse
 from email.mime.text import MIMEText
@@ -1696,11 +1698,11 @@ def _brand_header_table(logo_src=None):
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
       <tr>
         <td align="center" style="padding:16px 16px 8px 16px;margin:0;">
-          <img src="{logo_src}" alt="Intégrale Academy" height="56" style="display:block;height:56px;width:auto;max-width:220px;">
+          <img src="{logo_src}" alt="Intégrale Academy" width="56" height="56" style="display:block;margin:0 auto;width:56px;height:56px;border:0;">
         </td>
       </tr>
       <tr>
-        <td align="center" style="padding:0 16px 10px 16px;margin:0; font-weight:700;font-size:16px;color:#111;">
+        <td align="center" style="padding:0 16px 10px 16px;margin:0;font:700 16px/22px Arial,Helvetica,sans-serif;color:#111;">
           Intégrale Academy
         </td>
       </tr>
@@ -1747,18 +1749,6 @@ def _wrap_html(title_html, body_html, *, logo_src=None):
     </html>
     """
 
-def _attach_logo(related_part):
-    try:
-        logo_path = os.path.join(app.root_path, "static", "logo.png")
-        if os.path.exists(logo_path):
-            with open(logo_path, "rb") as f:
-                img = MIMEImage(f.read())
-                img.add_header("Content-ID", "<logo_cid>")
-                img.add_header("Content-Disposition", "inline", filename="logo.png")
-                related_part.attach(img)
-    except Exception as e:
-        print("⚠️ Impossible d’attacher le logo :", type(e).__name__)
-
 def _email_recipients(to_emails):
     if isinstance(to_emails, (list, tuple, set)):
         values = to_emails
@@ -1774,6 +1764,7 @@ def _send_email_brevo(to_emails, subject, plain_text, html_body, attachments_pat
     if not api_key or not sender_email or not recipients:
         return False
 
+    brevo_html, inline = prepare_images(html_body, brevo=True)
     payload = {
         "sender": {
             "name": os.getenv("BREVO_SENDER_NAME", "Intégrale Academy"),
@@ -1782,7 +1773,7 @@ def _send_email_brevo(to_emails, subject, plain_text, html_body, attachments_pat
         "to": [{"email": recipient} for recipient in recipients],
         "subject": subject,
         "textContent": plain_text,
-        "htmlContent": html_body,
+        "htmlContent": brevo_html,
     }
 
     attachments = []
@@ -1794,17 +1785,9 @@ def _send_email_brevo(to_emails, subject, plain_text, html_body, attachments_pat
                 "name": os.path.basename(path),
                 "content": base64.b64encode(attachment_file.read()).decode("ascii"),
             })
+    attachments.extend({"name": image.name, "content": image.content} for image in inline)
     if attachments:
         payload["attachment"] = attachments
-    if "cid:integrale-academy-logo" in html_body:
-        logo_path = os.path.join(app.root_path, "static", "logo.png")
-        if os.path.exists(logo_path):
-            with open(logo_path, "rb") as logo_file:
-                payload.setdefault("attachment", []).append({
-                    "name": "integrale-academy-logo.png",
-                    "content": base64.b64encode(logo_file.read()).decode("ascii"),
-                    "contentId": "integrale-academy-logo",
-                })
 
     try:
         response = requests.post(
@@ -1831,6 +1814,17 @@ def _send_email_brevo(to_emails, subject, plain_text, html_body, attachments_pat
 _HEBERGEMENT_REMINDER_DELIVERY = ContextVar("hebergement_reminder_delivery", default=False)
 _FT_REFUSAL_DELIVERY = ContextVar("ft_refusal_delivery", default=False)
 _CALLBACK_EMAIL_DELIVERY = ContextVar("callback_email_delivery", default=False)
+_gmail_retry_after = 0.0
+
+
+def _gmail_login(server):
+    # On a verified TLS connection, use one supported mechanism. By default
+    # smtplib retries the same credentials via LOGIN after a 535 on PLAIN and
+    # Gmail closes the connection, masking the original authentication error.
+    server.ehlo_or_helo_if_needed()
+    if "PLAIN" in server.esmtp_features.get("auth", "").upper().split():
+        server.esmtp_features["auth"] = "PLAIN"
+    server.login(os.getenv("SMTP_USER"), os.getenv("SMTP_PASS"))
 
 
 def send_email_html(to_emails, subject, plain_text, html_body, attachments_paths=None):
@@ -1838,6 +1832,10 @@ def send_email_html(to_emails, subject, plain_text, html_body, attachments_paths
     if not recipients:
         print("❌ Erreur envoi email : aucun destinataire")
         return False
+
+    global _gmail_retry_after
+    if time.monotonic() < _gmail_retry_after and os.getenv("BREVO_API_KEY"):
+        return _send_email_brevo(recipients, subject, plain_text, html_body, attachments_paths=attachments_paths)
 
     msg = MIMEMultipart("mixed")
     msg["Subject"] = subject
@@ -1849,18 +1847,13 @@ def send_email_html(to_emails, subject, plain_text, html_body, attachments_paths
     alt = MIMEMultipart("alternative")
     related.attach(alt)
     alt.attach(MIMEText(plain_text, "plain", "utf-8"))
-    # SMTP transporte le logo avec le message. Le secours HTTP garde l’URL du PNG.
-    smtp_html = html_body.replace(f'src="{HEBERGEMENT_MAIL_LOGO}"', 'src="cid:integrale-academy-logo"')
+    smtp_html, inline = prepare_images(html_body)
     alt.attach(MIMEText(smtp_html, "html", "utf-8"))
-
-    if "cid:integrale-academy-logo" in smtp_html:
-        logo_path = os.path.join(app.root_path, "static", "logo.png")
-        if os.path.exists(logo_path):
-            with open(logo_path, "rb") as logo_file:
-                logo = MIMEImage(logo_file.read())
-            logo.add_header("Content-ID", "<integrale-academy-logo>")
-            logo.add_header("Content-Disposition", "inline", filename="integrale-academy-logo.png")
-            related.attach(logo)
+    for image in inline:
+        part = MIMEImage(base64.b64decode(image.content))
+        part.add_header("Content-ID", f"<{image.cid}>")
+        part.add_header("Content-Disposition", "inline", filename=image.name)
+        related.attach(part)
 
     if attachments_paths:
         for chemin in attachments_paths:
@@ -1875,25 +1868,34 @@ def send_email_html(to_emails, subject, plain_text, html_body, attachments_paths
 
     submission_started = False
     submission_accepted = False
+    phase = "connect"
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as serveur:
-            serveur.login(os.getenv("SMTP_USER"), os.getenv("SMTP_PASS"))
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10, context=ssl.create_default_context()) as serveur:
+            phase = "login"
+            _gmail_login(serveur)
+            phase = "submit"
             submission_started = True
             serveur.send_message(msg)
             submission_accepted = True
         return True
     except Exception as e:
-        if (_HEBERGEMENT_REMINDER_DELIVERY.get() or _CALLBACK_EMAIL_DELIVERY.get()) and submission_started:
-            if submission_accepted:
-                return True
+        if submission_accepted:
+            return True  # QUIT failed after the server had accepted DATA.
+        app.logger.warning("Gmail SMTP phase=%s error=%s code=%s",
+                           phase, type(e).__name__, getattr(e, "smtp_code", "-"))
+        if (phase == "login" and isinstance(e, smtplib.SMTPAuthenticationError)
+                and e.smtp_code == 535 and os.getenv("BREVO_API_KEY")):
+            # Avoid repeatedly presenting rejected credentials. A deployment
+            # with a new secret resets this process-local delay immediately.
+            _gmail_retry_after = time.monotonic() + 3600
+        if submission_started:
+            if _FT_REFUSAL_DELIVERY.get():
+                return False
             if not isinstance(e, (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException)):
-                raise hebergement_reminders.DeliveryUncertain("Réponse SMTP non reçue") from e
-        if _FT_REFUSAL_DELIVERY.get() and submission_started:
-            # The server may have accepted DATA before disconnecting. In that
-            # case falling back to Brevo risks delivering the same refusal twice.
-            app.logger.warning("FT SMTP submission ended unexpectedly; fallback blocked")
-            return submission_accepted
-        print("❌ Erreur envoi email SMTP :", type(e).__name__)
+                if _HEBERGEMENT_REMINDER_DELIVERY.get() or _CALLBACK_EMAIL_DELIVERY.get():
+                    raise hebergement_reminders.DeliveryUncertain("Réponse SMTP non reçue") from e
+                app.logger.warning("Gmail SMTP delivery unconfirmed, duplicate fallback blocked")
+                return False
         return _send_email_brevo(
             recipients,
             subject,
@@ -4273,7 +4275,7 @@ def _notify_brevo_sms_low_balance(credits: float) -> bool:
         BREVO_SMS_LOW_BALANCE_RECIPIENTS,
         subject,
         plain_text,
-        html_body,
+        _wrap_html("", html_body),
     ):
         return False
 
@@ -5170,7 +5172,7 @@ def secretariat_missing_information(request_id):
     token = _CALLBACK_EMAIL_DELIVERY.set(True)
     try:
         sent = send_email_html("clement@integraleacademy.com", "Secrétariat · Information manquante",
-                               body, "<p>" + html_module.escape(body).replace("\n", "<br>") + "</p>")
+                               body, _wrap_html("", "<p>" + html_module.escape(body).replace("\n", "<br>") + "</p>"))
         status = "sent" if sent else "failed"
     except Exception:
         app.logger.warning("Desk feedback email delivery unconfirmed")

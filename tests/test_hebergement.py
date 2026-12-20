@@ -952,7 +952,7 @@ def test_reminder_preview_matches_email_without_sending(monkeypatch):
 
 
 def test_confirmation_and_reminder_attach_the_actual_logo(monkeypatch):
-    from pathlib import Path
+    from crm_email_inline import _artwork
     from unittest.mock import MagicMock
     smtp = MagicMock()
     monkeypatch.setattr(application.smtplib, "SMTP_SSL", lambda *a, **kw: smtp)
@@ -967,9 +967,10 @@ def test_confirmation_and_reminder_attach_the_actual_logo(monkeypatch):
         html_part = next(p for p in mime.walk() if p.get_content_type() == "text/html")
         assert b'src="cid:integrale-academy-logo"' in html_part.get_payload(decode=True)
         images = [part for part in mime.walk() if part.get_content_type() == "image/png"]
-        assert len(images) == 1
-        assert images[0]["Content-ID"] == "<integrale-academy-logo>"
-        assert images[0].get_payload(decode=True) == (Path(application.app.static_folder) / "logo.png").read_bytes()
+        logo, = [part for part in images if part["Content-ID"] == "<integrale-academy-logo>"]
+        assert logo.get_payload(decode=True) == base64.b64decode(_artwork()["academy.png"])
+        for part in images:
+            assert ("cid:" + part["Content-ID"][1:-1]).encode() in html_part.get_payload(decode=True)
 
 
 def test_reminder_j2_catchup_concurrency_and_retry(tmp_path):

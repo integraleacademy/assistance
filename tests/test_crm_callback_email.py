@@ -505,6 +505,8 @@ def test_acknowledgement_releases_locks_and_preserves_parallel_processing(callba
 
 def test_smtp_timeout_never_falls_back_to_second_delivery(callback, monkeypatch):
     class SMTP:
+        esmtp_features = {"auth": "PLAIN LOGIN"}
+        def ehlo_or_helo_if_needed(self): pass
         def __enter__(self): return self
         def __exit__(self, *_): return False
         def login(self, *_): pass
