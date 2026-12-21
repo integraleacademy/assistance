@@ -334,6 +334,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 req.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
             page.route("**/*", route)
             page.goto("https://desk.test/secretariat/gestion")
+            if page.locator("#deskChristmas[open]").is_visible():
+                page.locator(".noel-ok").click()
             assert page.locator('[data-step="3"]').is_visible()
             assert page.locator("#trainingAiPanel").count() == 0
             feedback_title = "NOTES INTERNES / Informations manquantes OPTILIB – Améliorations de la prise en charge"
