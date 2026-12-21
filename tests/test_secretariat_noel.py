@@ -29,21 +29,32 @@ class ChristmasNoticeTest(unittest.TestCase):
         self.page.clock.install(time=datetime.fromisoformat(instant))
         self.page.goto("https://desk.test/secretariat/gestion")
 
-    def test_open_then_acknowledge_until_next_paris_day(self):
+    def test_open_at_start_then_show_again_on_every_reload(self):
         self.open_at("2026-12-23T06:59:50Z")
         self.page.clock.pause_at(datetime.fromisoformat("2026-12-23T06:59:59Z"))
         self.assertFalse(self.notice.is_visible())
         self.page.clock.run_for(1000)
         self.assertTrue(self.notice.is_visible())
-        self.page.locator(".noel-ok").click()
-        self.page.reload()
+        self.page.get_by_role("button", name="Fermer", exact=True).click()
         self.assertFalse(self.notice.is_visible())
-        self.page.clock.fast_forward(17 * 3600 * 1000)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertFalse(self.notice.is_visible())
+        self.page.reload()
         self.assertTrue(self.notice.is_visible())
         self.page.keyboard.press("Escape")
         self.assertFalse(self.notice.is_visible())
         self.page.reload()
+        self.assertTrue(self.notice.is_visible())
+        self.page.locator(".noel-close").click()
         self.assertFalse(self.notice.is_visible())
+        self.page.reload()
+        self.assertTrue(self.notice.is_visible())
+
+    def test_return_from_history_does_not_skip_the_notice(self):
+        self.open_at("2026-12-28T10:00:00Z")
+        self.page.get_by_role("button", name="Fermer", exact=True).click()
+        self.page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+        self.assertTrue(self.notice.is_visible())
 
     def test_close_at_deadline_even_without_reload(self):
         self.open_at("2027-01-03T15:59:50Z")
