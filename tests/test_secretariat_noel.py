@@ -61,6 +61,18 @@ class ChristmasNoticeTest(unittest.TestCase):
         self.assertIn("n’est possible", text.inner_text())
         self.assertTrue(self.notice.is_visible())
 
+    def test_phone_appointments_resume_after_offices_reopen(self):
+        self.open_at("2026-12-22T09:00:00Z")
+        for day in ("2026-12-22", "2026-12-23"):
+            with self.subTest(day=day):
+                notice = " ".join(self.notice.inner_text().split())
+                self.assertIn("Réouverture des bureaux le lundi 4 janvier", notice)
+                self.assertIn("Les rendez-vous téléphoniques reprennent le mardi 5 janvier 2027", notice)
+                self.assertIn("Rendez-vous du 5 janvier", notice)
+                self.assertNotIn("4 et 5 janvier", notice)
+            if day == "2026-12-22":
+                self.page.clock.fast_forward(24 * 3600 * 1000)
+
     def test_return_from_history_does_not_skip_the_notice(self):
         self.open_at("2026-12-28T10:00:00Z")
         self.page.get_by_role("button", name="Fermer", exact=True).click()
