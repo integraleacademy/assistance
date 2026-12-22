@@ -250,6 +250,108 @@ def test_callback_request_internal_comment_is_shared_and_concurrency_safe(
     assert too_long.status_code == 400
 
 
+def test_assign_then_transfer_an_open_callback_without_losing_work(tmp_path, monkeypatch):
+    client = authenticated_client(tmp_path, monkeypatch)
+    contact = client.post("/api/crm/contacts", json={
+        "prenom": "Camille", "nom": "Exemple", "telephone": "0600000000",
+    }).json
+    data = application.load_data()
+    data["secretariat_demandes"] = [{
+        "id": "transfer", "type": "autre", "nom": "Camille Exemple", "crm_contact_id": contact["id"],
+        "callback_comment": "Après 14 h", "created_at": "2026-09-10T09:00:00+02:00",
+    }]
+    application.save_data(data)
+    path = "/api/crm/callback-requests/transfer"
+    headers = {"X-CSRF-Token": client.get("/api/secretariat/session").json["csrf"]}
+    original = client.get("/api/crm/callback-requests").json["callback_requests"][0]
+    payload = {"recipient": "Cassandre MENARD", "revision": original["revision"]}
+    assert client.patch(path, json=payload).status_code == 403
+    assert client.patch(path, json={**payload, "recipient": "Inconnu"}, headers=headers).status_code == 400
+    assert client.patch(path, json={"recipient": payload["recipient"]}, headers=headers).status_code == 409
+    assigned = client.patch(path, json=payload, headers=headers).json["request"]
+    assert assigned["status"] == "pending" and assigned["recipient"] == "Cassandre MENARD"
+    assert not assigned["claimed_by"] and assigned["revision"] != original["revision"]
+    claimed = client.patch(path, json={**payload, "revision": assigned["revision"], "claim": True},
+                           headers=headers).json["request"]
+    assert claimed["status"] == "in_progress" and claimed["claimed_by"] == "Cassandre MENARD"
+    attempted = client.patch(path, json={
+        "status": "in_progress", "outcome": "no_answer", "revision": claimed["revision"],
+    }).json["request"]
+    stale = application.load_data()
+    transfer = {"recipient": "Aurélie CHAUSSEZ", "revision": attempted["revision"]}
+    result = client.patch(path, json=transfer, headers=headers).json
+    row = result["request"]
+    assert row["recipient"] == row["claimed_by"] == application.AURELIE_NAME
+    assert row["claimed_at"] == row["revision"] != attempted["revision"]
+    assert row["status"] == "in_progress" and row["outcome"] == "no_answer"
+    assert row["comment"] == "Après 14 h" and result["callback_pending_count"] == 1
+    assert row["events"][:-1] == attempted["events"]
+    assert row["events"][-1]["by"] == "Clément VAILLANT"
+    assert application.AURELIE_NAME in row["events"][-1]["label"]
+    assert client.patch(path, json=transfer, headers=headers).status_code == 409
+    stale["secretariat_demandes"][0]["notes"] = "Précision ajoutée en parallèle"
+    application.save_data(stale)
+    saved = application.load_data()
+    entry = saved["secretariat_demandes"][0]
+    assert entry["callback_recipient"] == entry["callback_claimed_by"] == application.AURELIE_NAME
+    assert entry["notes"] == "Précision ajoutée en parallèle"
+    activity = saved["crm_contacts"][0]["activities"][0]
+    assert activity["callback_event"] == "assigned" and activity["author"] == "Clément VAILLANT"
+    assert "Cassandre MENARD" in activity["detail"] and application.AURELIE_NAME in activity["detail"]
+    closed = client.patch(path, json={"status": "processed", "revision": row["revision"]}).json["request"]
+    assert client.patch(path, headers=headers, json={**payload, "revision": closed["revision"]}).status_code == 409
+
+
+def test_assign_prospect_callback_even_if_intake_clock_is_ahead(tmp_path, monkeypatch):
+    client = authenticated_client(tmp_path, monkeypatch)
+    headers = {"X-CSRF-Token": client.get("/api/secretariat/session").json["csrf"]}
+    revision = "2026-10-12T10:00:00+02:00"
+    monkeypatch.setattr(application, "_crm_callback_status_timestamp", lambda: "2026-10-12T09:59:00+02:00")
+    data = application.load_data()
+    data["secretariat_demandes"] = [{
+        "id": "prospect", "type": "formation", "callback_requested": True, "created_at": revision,
+        "callback_status_updated_at": revision, "formation": "APS", "statut": "Devis transmis",
+    }]
+    application.save_data(data)
+    response = client.patch("/api/crm/callback-requests/prospect", headers=headers, json={
+        "recipient": "Elsa DUQUESNE", "revision": revision, "claim": True,
+    })
+    row = response.json["request"]
+    assert row["claimed_by"] == row["recipient"] == "Elsa DUQUESNE" and row["revision"] != revision
+    saved = application.load_data()["secretariat_demandes"][0]
+    assert saved["callback_recipient"] == row["recipient"] and saved["statut"] == "Devis transmis"
+    assert saved["callback_status"] == "in_progress" and saved["callback_requested"]
+
+
+def test_transfer_updates_waiting_alert_and_keeps_email_manual(tmp_path, monkeypatch):
+    client = authenticated_client(tmp_path, monkeypatch)
+    headers = {"X-CSRF-Token": client.get("/api/secretariat/session").json["csrf"]}
+    mail = application.crm_callback_notifications
+    data = application.load_data()
+    entry = {"id": "waiting", "type": "autre", "nom": "Exemple", "callback_recipient": "Clément VAILLANT",
+             "waiting_recipient_email": "clement@integraleacademy.com", "waiting_read": True,
+             "created_at": "2026-09-10T09:00:00+02:00", "callback_status_updated_at": "2026-09-10T09:00:00+02:00"}
+    mail.enqueue(entry)
+    data["secretariat_demandes"] = [entry]
+    application.save_data(data)
+    path = "/api/crm/callback-requests/waiting"
+    response = client.patch(path, headers=headers, json={
+        "recipient": "Cassandre MENARD", "revision": entry["callback_status_updated_at"],
+    })
+    assert response.json["request"]["team_notification"]["status"] == "available"
+    saved = application.load_data()["secretariat_demandes"][0]
+    assert saved["waiting_recipient_email"] == "cassandre@integraleacademy.com" and not saved["waiting_read"]
+    sent = []
+    monkeypatch.setattr(application, "send_email_html", lambda address, *_: sent.append(address) or True)
+    with application.app.app_context():
+        mail.dispatch_pending(application)
+        assert sent == []
+        assert client.post(path + "/team-notification", headers=headers).status_code == 200
+        mail.dispatch_pending(application)
+        mail.dispatch_pending(application)
+    assert sent == ["cassandre@integraleacademy.com"]
+
+
 def test_callback_request_can_be_processed_and_reopened(tmp_path, monkeypatch):
     client = authenticated_client(tmp_path, monkeypatch)
     contact = client.post("/api/crm/contacts", json={

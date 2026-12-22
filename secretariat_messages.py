@@ -10,6 +10,7 @@ from secretariat_calls import PARIS, date_label, folded, is_phone_appointment
 
 
 EVENT_LABELS = {
+    "assigned": "Rappel attribué", "claimed_for": "Prise en charge confiée",
     "claimed": "Pris en charge", "reached": "Personne rappelée et jointe",
     "no_answer": "Appel tenté, sans réponse", "processed": "Traitement terminé",
     "reopened": "Demande rouverte", "supplement": "Complément transmis",
@@ -49,7 +50,10 @@ def message_view(entry, *, staff=False):
         kind = event.get("kind")
         if kind not in EVENT_LABELS:
             continue
-        history.append({"kind": kind, "label": EVENT_LABELS[kind], "when": date_label(event.get("at")),
+        label = EVENT_LABELS[kind]
+        if kind in {"assigned", "claimed_for"} and event.get("text"):
+            label += " à " + team_member_name(event["text"])
+        history.append({"kind": kind, "label": label, "when": date_label(event.get("at")),
                         "by": team_member_name(event.get("by")), "text": event.get("text", "") if kind == "supplement" else ""})
     subject = SUBJECTS.get(entry.get("callback_motif"), "Message pour l’équipe")
     if entry.get("callback_motif") == "waiting" and entry.get("rdv"):

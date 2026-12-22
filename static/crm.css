@@ -128,6 +128,17 @@ body.sidebar-collapsed .toast{left:100px;width:min(420px,calc(100vw - 124px))}
 .callback-request-table tbody tr.is-pending{background:#fffcf5;box-shadow:inset 4px 0 #e6a52e}
 .callback-request-table tbody tr.is-pending:hover{background:#fff8e9}
 .callback-request-table tbody tr.is-processed{background:#fbfdfc}
+.callback-assign{display:inline-grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 8px;width:100%;margin-bottom:8px;padding:9px 10px;text-align:left;border:1px solid #ceddf5;border-radius:9px;background:#f4f8ff;color:#203d69;font:inherit;cursor:pointer}
+.callback-assign:hover,.callback-assign:focus-visible{background:#e8f1ff;border-color:#6292dd}
+.callback-assign span{color:#51688b;font-size:10px;font-weight:600}
+.callback-assign b{grid-column:1;font-size:12px;line-height:1.35}
+.callback-assign strong{grid-column:2;grid-row:1/3;color:#2457b7;font-size:11px}
+.callback-assignment-modal{max-width:460px}
+.callback-assignment-modal .field label{font-size:13px;color:#213b5d;margin-bottom:9px;overflow-wrap:anywhere}
+.callback-assignment-modal .callback-claim{display:flex;align-items:center;gap:8px;font-size:13px;margin:17px 0 0;cursor:pointer}
+.callback-claim input{width:16px;height:16px;flex-shrink:0;accent-color:var(--blue)}
+.callback-assignment-modal p{margin:12px 0 0;font-size:12px;line-height:1.5;color:#596b84}
+.callback-assignment-modal button:disabled{opacity:.55;cursor:default}
 .callback-request-contact,.callback-request-link{display:grid;justify-items:start;gap:5px}
 .callback-request-contact a{color:#355fba;text-decoration:none;word-break:break-word}
 .callback-request-contact a:hover{text-decoration:underline}

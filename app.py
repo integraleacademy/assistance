@@ -1286,6 +1286,9 @@ _DATA_WRITE_LOCK = threading.RLock()
 _CALLBACK_LIFECYCLE_FIELDS = (
     "callback_status",
     "callback_status_updated_at",
+    "callback_recipient",
+    "waiting_recipient_email",
+    "waiting_read",
     "callback_processed_at",
     "callback_processed_by",
     "callback_claimed_at",
@@ -1495,7 +1498,7 @@ def _preserve_newer_callback_lifecycle(data, persisted):
             continue
         crm_callback_notifications.preserve(outgoing, current)
         email_preserved = crm_callback_email.preserve(outgoing, current)
-        if current.get("waiting_read"):
+        if current.get("waiting_read") and current.get("waiting_recipient_email") == outgoing.get("waiting_recipient_email"):
             outgoing["waiting_read"] = True
         # Supplements are append-only and can arrive while a CRM status is being saved.
         old_events = current.get("callback_events") or []
@@ -10037,7 +10040,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261213-contacts-calendly-2"
+CRM_ASSET_VERSION = "20261222-rappels-attribution-1"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -21822,6 +21825,15 @@ def _crm_callback_status_timestamp():
     ).isoformat(timespec="microseconds")
 
 
+def _crm_next_callback_revision(entry, stamp):
+    """Keep edits ordered even when an imported creation date is ahead of the server."""
+    previous = _callback_lifecycle_revision(entry)
+    if datetime.datetime.fromisoformat(stamp).timestamp() > previous:
+        return stamp
+    last = datetime.datetime.fromtimestamp(previous, secretariat_calls.PARIS)
+    return (last + datetime.timedelta(microseconds=1)).isoformat(timespec="microseconds")
+
+
 def _crm_callback_request_status(entry):
     """Return the dedicated status; legacy generic « Traité » stays pending."""
     return secretariat_messages.status(entry)
@@ -22099,7 +22111,7 @@ def _crm_callback_requests_payload(data):
             "status": _crm_callback_request_status(entry),
             "processed_at": str(entry.get("callback_processed_at") or ""),
             "processed_by": str(entry.get("callback_processed_by") or ""),
-            "claimed_by": str(entry.get("callback_claimed_by") or ""),
+            "claimed_by": team_member_name(entry.get("callback_claimed_by")),
             "claimed_at": str(entry.get("callback_claimed_at") or ""),
             "outcome": str(entry.get("callback_outcome") or ""),
             "events": secretariat_messages.message_view(entry)["events"],
@@ -22316,6 +22328,51 @@ def crm_convert_callback_request(request_id):
     }), 201 if created else 200
 
 
+def _crm_assign_callback(data, entry, payload):
+    """Assign an open callback without recording a call or sending an email."""
+    if _secretariat_role() != "internal":
+        return jsonify(error="Accès réservé à l’équipe interne."), 403
+    crm_external_access._require_csrf()
+    if set(payload) - {"recipient", "revision", "claim"} or not isinstance(payload.get("claim", False), bool):
+        return jsonify(error="Modification de la prise en charge invalide."), 400
+    recipient = team_member_name(payload["recipient"])
+    member = next((user for user in USERS.values() if user["name"] == recipient), None)
+    if not member:
+        return jsonify(error="Choisissez une personne de l’équipe."), 400
+    status = _crm_callback_request_status(entry)
+    if status == CRM_CALLBACK_PROCESSED:
+        return jsonify(error="Rouvrez la demande avant de modifier sa prise en charge."), 409
+    if payload.get("revision") != str(entry.get("callback_status_updated_at") or ""):
+        return jsonify(error="Cette demande a changé. Vérifiez la personne chargée du rappel."), 409
+
+    previous = team_member_name(entry.get("callback_recipient"))
+    handler = team_member_name(entry.get("callback_claimed_by")) if status == "in_progress" else ""
+    taking_over = (status == "in_progress" or payload.get("claim", False)) and handler != recipient
+    if previous == recipient and not taking_over:
+        return jsonify(error="Cette personne est déjà chargée du rappel."), 400
+
+    actor = current_user()["name"]
+    stamp = _crm_callback_status_timestamp()
+    entry.update(callback_recipient=recipient, callback_status_updated_at=_crm_next_callback_revision(entry, stamp))
+    if taking_over:
+        entry.update(callback_status="in_progress", callback_claimed_by=recipient, callback_claimed_at=stamp)
+    if entry.get("waiting_recipient_email") and entry["waiting_recipient_email"] != member["email"]:
+        entry.update(waiting_recipient_email=member["email"], waiting_read=False)
+    event = "claimed_for" if taking_over else "assigned"
+    secretariat_messages.add_event(entry, event, stamp, actor, text=recipient)
+    _, contact = _crm_prepare_callback_request(data, entry)
+    if contact:
+        detail = f"Prise en charge par {recipient}." if taking_over else f"Rappel attribué à {recipient}."
+        former = handler or previous
+        if former and former != recipient:
+            detail += f" Ce rappel était confié à {former}."
+        _crm_activity(contact, "demande_rappel", "Attribution du rappel", detail, author_name=actor)
+        contact["activities"][0].update(callback_request_id=str(entry["id"]),
+                                        callback_status=entry["callback_status"], callback_event="assigned")
+        contact["updated_at"] = _crm_now()
+    return _crm_save_callback_response(data, entry, contact)
+
+
 @app.patch("/api/crm/callback-requests/<request_id>")
 @login_required
 @_serialize_secretariat_delivery
@@ -22331,6 +22388,10 @@ def crm_callback_request(request_id):
         return jsonify({"error": "Demande de rappel introuvable."}), 404
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(error="Modification de la demande invalide."), 400
+    if "recipient" in payload:
+        return _crm_assign_callback(data, entry, payload)
     status_requested = "status" in payload
     comment_requested = "comment" in payload
     if not status_requested and not comment_requested:
@@ -22372,8 +22433,8 @@ def crm_callback_request(request_id):
     if changed:
         entry["callback_events"] = secretariat_messages.events(entry)
         entry["callback_status"] = requested_status
-        entry["callback_status_updated_at"] = _crm_callback_status_timestamp()
-        stamp = entry["callback_status_updated_at"]
+        stamp = _crm_callback_status_timestamp()
+        entry["callback_status_updated_at"] = _crm_next_callback_revision(entry, stamp)
         if requested_status == "in_progress" and not entry.get("callback_claimed_at"):
             entry.update(callback_claimed_at=stamp, callback_claimed_by=actor)
             if outcome:
@@ -22413,6 +22474,10 @@ def crm_callback_request(request_id):
         })
         contact["updated_at"] = now
 
+    return _crm_save_callback_response(data, entry, contact)
+
+
+def _crm_save_callback_response(data, entry, contact):
     contact_response = (
         _crm_contact_detail_response(copy.deepcopy(contact), data)
         if contact else None
@@ -22420,7 +22485,7 @@ def crm_callback_request(request_id):
     save_data(data)
     row = next(
         item for item in _crm_callback_requests_payload(data)
-        if item["id"] == str(request_id)
+        if item["id"] == str(entry["id"])
     )
     response = {
         "request": row,
