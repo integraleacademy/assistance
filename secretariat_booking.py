@@ -10,6 +10,7 @@ import time
 
 from flask import jsonify, request
 from secretariat_calls import PARIS
+import secretariat_booking_answers as booking_answers
 
 
 def _matches_agenda(event, url, directory):
@@ -92,6 +93,8 @@ def _claim(db, key, fingerprint):
 
 
 def register_secretariat_booking(legacy):
+    booking_answers.register(legacy)
+
     def agenda_url(code):
         return (legacy.SECRETARIAT_FORMATIONS[code]["calendly"].split("?")[0].rstrip("/")
                 if code in legacy.SECRETARIAT_FORMATIONS else "")
@@ -189,8 +192,14 @@ def register_secretariat_booking(legacy):
                 location = legacy._calendly_booking_location(event, None, {"telephone": phone})
                 if location:
                     booking["location"] = location
-            if code == "SSIAP3":
-                booking["tracking"] = {"utm_campaign": "ssiap3"}
+            if code in booking_answers.CAMPAIGNS:
+                booking["tracking"] = {"utm_campaign": booking_answers.CAMPAIGNS[code]}
+            intake = None
+            if "desk_answers" in body:
+                intake = booking_answers.snapshot(legacy, body["desk_answers"])
+                if (intake["call_key_hash"] != key or _caller_key(legacy, intake) != _caller_key(legacy, body)
+                        or intake["prenom"] != first or intake["nom_famille"] != last):
+                    return jsonify(error="Les réponses ne correspondent plus à cet appel."), 409
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         except (legacy.CalendlyAPIError, RuntimeError) as exc:
@@ -202,6 +211,13 @@ def register_secretariat_booking(legacy):
             duplicate = _claim(db, user_key, fingerprint)
             if duplicate is not None:
                 return duplicate
+            if intake:
+                try:
+                    ref = booking_answers.stage(legacy, intake)
+                    booking.setdefault("tracking", {})["utm_content"] = ref
+                except sqlite3.Error:
+                    # The normal server-side save after confirmation remains available.
+                    legacy.app.logger.exception("Brouillon de réservation momentanément indisponible")
             try:
                 result = _create_invitee(legacy, booking, event, phone).get("resource") or {}
                 if not result.get("uri") or not result.get("event"):
@@ -218,4 +234,12 @@ def register_secretariat_booking(legacy):
             receipt = {"appointment": appointment, "caller": _caller_key(legacy, body)}
             with db:
                 db.execute("UPDATE desk_bookings SET result=? WHERE call_key=?", (json.dumps(receipt), user_key))
+            if intake:
+                # The durable receipt above prevents a second invitation even if CRM storage fails.
+                try:
+                    linked = booking_answers.save(legacy, intake)
+                except Exception:
+                    legacy.app.logger.exception("Échec de la sauvegarde des réponses après réservation")
+                    linked = False
+                return jsonify(appointment=appointment, answers_linked=linked), 201
             return jsonify(appointment=appointment), 201

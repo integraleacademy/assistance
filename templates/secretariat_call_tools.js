@@ -465,8 +465,15 @@ async function sendDeskFeedback() {
 }
 
 deskFeedback?.addEventListener('submit', event => { event.preventDefault(); void sendDeskFeedback(); });
+function deskCallInProgress() {
+  if (!formationFirst || currentStep === 8) return false;
+  return Boolean(bookingPending || bookingUncertain || deskBookingConfirmed() || hasSelectedSession()
+    || precision.value.trim() || liveNotes.value.trim() || interruptPhone.value.trim()
+    || [...callerForm.querySelectorAll('input:not([type=hidden]):not([type=checkbox])')].some(input => input.value.trim())
+    || qualificationForm.querySelector('input:checked'));
+}
 function feedbackBeforeUnload(event) {
-  if (!feedbackRecorded && feedbackField?.value.trim()) {
+  if (deskCallInProgress() || (!feedbackRecorded && feedbackField?.value.trim())) {
     event.preventDefault();
     event.returnValue = '';
   }

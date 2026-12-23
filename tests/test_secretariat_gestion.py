@@ -274,7 +274,7 @@ def test_location_compatibility_and_uncertain_booking_are_not_replayed(desk, cal
 @pytest.mark.parametrize("booking_mode", ["calendly", "sms", "return_to_calendly"])
 def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch):
     browser_api = pytest.importorskip("playwright.sync_api")
-    client, _ = desk
+    client, data = desk
     calls, _, event = calendar
     feedback_deliveries = []
     monkeypatch.setattr(app, "send_email_html", lambda *args: feedback_deliveries.append(args) or True)
@@ -337,6 +337,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             if page.locator("#deskChristmas[open]").is_visible():
                 page.locator(".noel-ok").click()
             assert page.locator('[data-step="3"]').is_visible()
+            would_warn = "() => !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))"
+            assert not page.evaluate(would_warn)
             assert page.locator("#trainingAiPanel").count() == 0
             feedback_title = "NOTES INTERNES / Informations manquantes OPTILIB – Améliorations de la prise en charge"
             assert page.get_by_role("button", name=feedback_title, exact=True).is_visible()
@@ -365,6 +367,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
             assert page.locator("#sessionError").is_visible()
             choice = page.locator('#sessionOptions input:visible:not(:disabled)').first
             choice.check()
+            assert page.evaluate(would_warn)
             page.click("#nextDates")
             assert page.locator("#callerFields input").evaluate_all("(fields) => fields.map(f => f.id)") == ["nom","prenom","email","telephone"]
             page.fill("#nom", "Dup")
@@ -515,6 +518,7 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 url = urlsplit(frame.get_attribute("src"))
                 fields = parse_qs(url.query)
                 assert url.netloc == "calendly.com" and url.path == "/integraleacademy/apr"
+                assert fields["utm_content"][0].startswith("desk-") and not data["secretariat_demandes"]
                 assert (fields["first_name"], fields["email"], fields["a2"]) == (["Chloé"], [MAIL], ["+33639980042"])
                 confirm = page.frame_locator("#calendlyInline iframe").get_by_role("button", name="Confirmer", include_hidden=True)
                 if booking_mode == "calendly":
@@ -528,6 +532,10 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 assert page.locator('[name="wants_rdv"][value="oui"]').is_checked()
                 assert calls == []
             assert page.locator('[name="wants_rdv"][value="oui"]').is_disabled()
+            page.locator("#bookingAnswersStatus").get_by_text("Réponses sauvegardées", exact=False).wait_for(timeout=4000)
+            early, = data["secretariat_demandes"]
+            assert early["formation"] == "A3P" and early["cpf_consulte"] == "NON"
+            assert not early.get("desk_completed") and page.evaluate(would_warn)
             page.click("#openCallNotes")
             assert page.locator("#prepareCallback").is_hidden()
             page.click("#resumeCall")
@@ -584,6 +592,8 @@ def test_formation_first_browser_flow(desk, calendar, booking_mode, monkeypatch)
                 assert page.input_value("#deskFeedbackText") == "Où stationner pendant le stage ?"
             else:
                 assert not feedback_deliveries
+            assert not page.evaluate(would_warn)
+            assert len(data["secretariat_demandes"]) == 1 and early["desk_completed"]
             saved = page.locator("#savedOverview").inner_text()
             assert MAIL in saved and "Souhaite connaître les modalités d’inscription." in saved
             assert "Carte professionnelle" in saved and "Session ou rentrée souhaitée" in saved
@@ -778,3 +788,145 @@ def test_whatsapp_preference_from_secretariat_with_or_without_rdv(desk):
     payload["appel_whatsapp"] = False
     assert client.post("/api/secretariat/demandes", headers=headers, json=payload).status_code == 201
     assert contact["appel_whatsapp"] is False
+
+
+ANSWERS = "/api/secretariat/calendly/reponses"
+
+
+def desk_answers(course="DESP_INIT"):
+    return {"call_key": "fe" * 16, "type": "formation", "formation": course, "phase": "confirmed",
+            "prenom": "Lina", "nom_famille": "Martin", "nom": "Lina Martin", "email": "lina@example.test",
+            "telephone": "0612345678", "cpf_consulte": "OUI", "cpf_montant": "1200",
+            "inscrit_ft": "OUI", "france_travail": "OUI", "ft_refus_ok": "NON", "devis": "OUI",
+            "identite_numerique": "NON", "appel_whatsapp": True, "notes": "Projet de formation",
+            "formation_date_status": "a_definir" if course == "DESP_VAE" else "",
+            "rentree_souhaitee": "Mai 2027" if course == "DESP_VAE" else "",
+            "formation_date_souhaitee": "" if course == "DESP_VAE" else "Paris — Janvier 2027"}
+
+
+def booked_invitation(reference, campaign="desp_vae"):
+    return {"uri": "https://api.calendly.com/scheduled_events/desk/invitees/one",
+            "event": "https://api.calendly.com/scheduled_events/desk",
+            "tracking": {"utm_content": reference, "utm_campaign": campaign},
+            "name": "Lina Martin", "first_name": "Lina", "last_name": "Martin", "email": "lina@example.test",
+            "questions_and_answers": [{"question": "Numéro de téléphone", "answer": "+33612345678"}],
+            "scheduled_event": {"name": "RDV téléphonique formation dirigeant d'entreprise",
+                                "start_time": "2099-01-05T14:00:00Z", "end_time": "2099-01-05T14:15:00Z"}}
+
+
+@pytest.mark.parametrize("course,campaign", [("DESP_VAE", "desp_vae"), ("DESP_INIT", "desp_initial")])
+@pytest.mark.parametrize("first", ["webhook", "browser"])
+def test_booking_answers_survive_immediate_close_in_either_order(desk, monkeypatch, course, campaign, first):
+    client, data = desk
+    headers = signin(client)
+    answers = desk_answers(course)
+    calls = []
+    for name in ("_send_secretariat_information_messages", "_ensure_secretariat_quote", "creer_piste_salesforce"):
+        monkeypatch.setattr(app, name, lambda *args, name=name: calls.append(name) or {})
+    response = client.post(ANSWERS, json={**answers, "phase": "prepare"}, headers=headers)
+    assert response.status_code == 200 and answers["call_key"] not in response.text
+    assert not data["secretariat_demandes"] and len(data["crm_contacts"]) == 2
+    invitation = booked_invitation(response.json["reference"], campaign)
+    if first == "browser":
+        assert client.post(ANSWERS, json=answers, headers=headers).json["linked"]
+    appointment, contact = app._crm_upsert_calendly_appointment(data, invitation, webhook_event="invitee.created")
+    assert contact["formation"] == "DESP" and contact["desp_type"] == ("VAE" if course == "DESP_VAE" else "INITIAL")
+    assert contact["lieu"] == ("" if course == "DESP_VAE" else "Paris")
+    assert contact["dates_formation"] == ("Mai 2027" if course == "DESP_VAE" else "Janvier 2027")
+    assert contact["cpf"] == "OUI" and str(contact["cpf_montant"]) == "1200.00"
+    assert contact["financement_ft"] == "OUI" and contact["appel_whatsapp"] is True
+    assert appointment["booking_course"] == campaign and appointment["contact_id"] == contact["id"]
+    row, = data["secretariat_demandes"]
+    assert row["statut"] == "Appel à finaliser" and not row.get("desk_completed")
+    assert row["notes"] == answers["notes"] and row["devis"] == "OUI"
+    assert client.post(ANSWERS, json=answers, headers=headers).json["linked"] and not calls
+    assert len(data["crm_contacts"]) == 3
+    assert client.post("/api/secretariat/demandes", json={**answers, "email": "other@example.test"},
+                       headers=headers).status_code == 409
+    final = {**answers, "notes": "Appel terminé", "cpf_consulte": "NON", "cpf_montant": "",
+             "formation_date_souhaitee": "Côte d’Azur — Février 2027", "rentree_souhaitee": "Juin 2027"}
+    contact["identite_creation"] = "OUI"  # correction made by a colleague before final submission
+    for status in (201, 200):
+        assert client.post("/api/secretariat/demandes", json=final, headers=headers).status_code == status
+    app._crm_upsert_calendly_appointment(data, invitation, webhook_event="invitee.created")
+    assert client.post(ANSWERS, json=answers, headers=headers).status_code == 200
+    assert contact["cpf"] == "NON" and not contact["cpf_montant"] and contact["identite_creation"] == "OUI"
+    assert contact["lieu"] == ("" if course == "DESP_VAE" else "Côte d’Azur")
+    assert contact["dates_formation"] == ("Juin 2027" if course == "DESP_VAE" else "Février 2027")
+    assert row["desk_completed"] and "desk_autosave" not in row and row["notes"] == "Appel terminé"
+    assert len(data["secretariat_demandes"]) == len(data["crm_inbound_requests"]) == 1
+    assert calls.count("_send_secretariat_information_messages") == calls.count("_ensure_secretariat_quote") == 1
+    assert calls.count("creer_piste_salesforce") == (1 if first == "browser" else 0)
+
+
+def test_draft_is_private_and_never_credits_another_invitee(desk):
+    client, data = desk
+    answers = {**desk_answers("DESP_VAE"), "phase": "prepare"}
+    assert client.post(ANSWERS, json=answers).status_code == 401
+    headers = signin(client)
+    assert client.post(ANSWERS, json=answers).status_code == 403
+    response = client.post(ANSWERS, json=answers, headers=headers)
+    invitee = booked_invitation(response.json["reference"])
+    invitee["email"] = "other@example.test"
+    _, contact = app._crm_upsert_calendly_appointment(data, invitee, webhook_event="invitee.created")
+    assert not data["secretariat_demandes"] and not contact["cpf"] and not contact["dates_formation"]
+
+
+@pytest.mark.parametrize("course,marker", [("DESP_VAE", "desp_vae"), ("DESP_INIT", "desp_initial")])
+def test_sms_desk_booking_saves_on_server_and_keeps_answers_private(desk, calendar, course, marker):
+    client, data = desk
+    calls, start, event = calendar
+    event.update(name="RDV dirigeant", scheduling_url=app.SECRETARIAT_FORMATIONS[course]["calendly"])
+    headers = signin(client)
+    answers = desk_answers(course)
+    body = {**booking_payload(start), "formation": course, "nom": "Martin", "prenom": "Lina",
+            "email": answers["email"], "telephone": answers["telephone"], "sms": answers["telephone"],
+            "call_key": answers["call_key"], "desk_answers": answers}
+    url = "/api/secretariat/calendly/reserver"
+    assert client.post(url, json={**body, "nom": "Autre"}, headers=headers).status_code == 409
+    assert not calls and not data["secretariat_demandes"]
+    assert client.post(url, json=body, headers=headers).json["answers_linked"]
+    assert client.post(url, json=body, headers=headers).status_code == 200
+    booking, = calls
+    assert booking["tracking"]["utm_campaign"] == marker and booking["tracking"]["utm_content"].startswith("desk-")
+    assert all(v not in str(booking) for v in ("cpf_consulte", "1200", "Projet de formation", answers["call_key"]))
+    row, = data["secretariat_demandes"]
+    assert row["formation"] == course and row["crm_contact_id"] == data["crm_contacts"][0]["id"]
+    assert data["crm_contacts"][0]["cpf"] == "OUI"
+
+
+def test_shared_agenda_does_not_invent_a_path_and_rescheduling_keeps_vae(desk):
+    _, data = desk
+    invitee = booked_invitation("", "")
+    assert app._crm_calendly_formation(invitee) == ("DESP", "")
+    invitee["tracking"] = {"utm_campaign": "desp_vae"}
+    _, contact = app._crm_upsert_calendly_appointment(data, invitee)
+    assert contact["desp_type"] == "VAE" and contact["prix_vente"] == 3850
+    moved = {**invitee, "old_invitee": invitee["uri"], "event": invitee["event"] + "2",
+             "uri": invitee["uri"] + "2", "tracking": {}, "rescheduled": True}
+    appointment, same = app._crm_upsert_calendly_appointment(data, moved)
+    assert same is contact and appointment["booking_course"] == "desp_vae"
+
+
+def test_booking_persists_without_browser_confirmation_and_never_uses_expired_answers(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "DATA_FILE", str(tmp_path / "fake.json"))
+    monkeypatch.setattr(app, "_calendly_signature_is_valid", lambda *_: True)
+    client = app.app.test_client()
+    headers = signin(client)
+    answers = {**desk_answers(), "phase": "prepare"}
+    ref = client.post(ANSWERS, json=answers, headers=headers).json["reference"]
+    with monkeypatch.context() as context:
+        context.setattr(app.booking_answers, "LIFETIME", -1)
+        expired = client.post(ANSWERS, json=answers, headers=headers).json["reference"]
+    def receive(token):
+        return client.post("/api/crm/calendly/webhook", json={
+            "event": "invitee.created", "payload": booked_invitation(token, "desp_initial")})
+    assert receive(expired).status_code == 200
+    assert not app.load_data()["secretariat_demandes"]
+    assert receive(ref).status_code == 200
+    saved = app.load_data()
+    entry, = saved["secretariat_demandes"]
+    person = app._crm_contact(saved, entry["crm_contact_id"])
+    assert person["lieu"] == "Paris" and person["dates_formation"] == "Janvier 2027"
+    assert person["cpf"] == "OUI" and person["financement_ft"] == "OUI"
+    assert not entry.get("desk_completed") and not entry.get("devis_id")

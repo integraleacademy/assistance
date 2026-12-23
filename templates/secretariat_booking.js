@@ -7,6 +7,43 @@ let bookingMode = 'hosted';
 let deskBookingWeek = 0, deskBookingCourse = '', deskBookingEvent = '';
 let bookingSlotsVersion = 0, bookingPending = false, bookingUncertain = false, nativeReceipt = null;
 function deskBookingConfirmed() { return Boolean(formationFirst && calendlyEvent); }
+const bookingAnswersStatus = document.getElementById('bookingAnswersStatus');
+const bookingAnswersPath = '/api/secretariat/calendly/reponses';
+function bookingAnswersPayload(phase) {
+  return {...callData(false), notes: precision.value.trim(), phase};
+}
+function bookingAnswerNotice(text, tone = '') {
+  bookingAnswersStatus.className = ('calendly-status ' + tone).trim();
+  bookingAnswersStatus.textContent = text;
+  bookingAnswersStatus.hidden = false;
+}
+async function prepareBookingAnswers() {
+  if (!formationFirst || !document.body.dataset.deskRole) return '';
+  try {
+    const data = await postDeskData(bookingAnswersPath, bookingAnswersPayload('prepare'));
+    return data.reference;
+  } catch {
+    // The confirmation request still saves the answers if staging was unavailable.
+    return '';
+  }
+}
+async function confirmBookingAnswers(alreadyLinked = false) {
+  if (!document.body.dataset.deskRole) {
+    bookingAnswerNotice('Finalisez l’appel pour transmettre vos réponses au CRM.', 'is-error');
+    return;
+  }
+  bookingAnswerNotice('Sauvegarde des réponses dans le CRM…');
+  try {
+    if (!alreadyLinked) {
+      const response = await fetch(bookingAnswersPath, {method: 'POST', headers: deskJsonHeaders(),
+        keepalive: true, body: JSON.stringify(bookingAnswersPayload('confirmed'))});
+      if (!response.ok || !(await response.json()).linked) throw new Error();
+    }
+    bookingAnswerNotice('Réponses sauvegardées dans le CRM. Cliquez sur « Voir le récapitulatif », puis sur « Finaliser l’appel ».', 'is-success');
+  } catch {
+    bookingAnswerNotice('Rendez-vous réservé. Sauvegarde CRM à vérifier. Finalisez l’appel sans reprendre de rendez-vous.', 'is-error');
+  }
+}
 function lockBookingChoice() {
   document.querySelectorAll('[name=wants_rdv]').forEach(input => { input.disabled = true; });
   // A confirmed Calendly booking belongs to this caller and course. Its session
@@ -153,6 +190,7 @@ if (directBooking) {
     const sms = normalizedPhone(smsNumber.value);
     if (!sms) { bookingNotice('Vérifiez le numéro du rappel SMS.', 'is-error'); return; }
     const payload = {...Object.fromEntries(new FormData(callerForm)), call_key: deskCallKey, formation: formation.value,
+      desk_answers: bookingAnswersPayload('prepare'),
       event_type: deskBookingEvent, start_time: document.getElementById('deskSlot').value, sms,
       answers: Object.fromEntries([...directBooking.querySelectorAll('[data-answer]')].map(input => [input.dataset.answer, input.value]))};
     bookingPending = true;
@@ -179,6 +217,7 @@ if (directBooking) {
       reviewRequest.disabled = false;
       openDeskBooking();
       lockBookingChoice();
+      void confirmBookingAnswers(data.answers_linked);
     } catch {
       bookingUncertain = true;
       directBooking.hidden = true;

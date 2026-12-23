@@ -240,7 +240,7 @@ def install(legacy):
         } and request.method in {"GET", "HEAD"}:
             return None
         if user.get("desk_access") is True and request.method == "POST" and request.endpoint in {
-            "api_secretariat_crm_contact", "secretariat_coordonnees", "secretariat_book_slot",
+            "api_secretariat_crm_contact", "secretariat_coordonnees", "secretariat_book_slot", "secretariat_booking_answers",
             "secretariat_suivi_cnaps", "api_secretariat_demandes",
             "secretariat_waiting_call", "secretariat_message_supplement", "secretariat_missing_information",
             "secretariat_retry_channel", "api_secretariat_ai_question", "api_secretariat_calendly_appointment",

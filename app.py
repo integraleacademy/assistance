@@ -30,6 +30,7 @@ from crm_calendar_availability import CassandreCalendar, PARIS as CALENDAR_PARIS
 import secretariat_calls
 import secretariat_messages
 from secretariat_booking import confirmed_receipt
+import secretariat_booking_answers as booking_answers
 import training_information_sms
 import sys
 import crm_callback_email
@@ -4380,6 +4381,7 @@ def _secretariat_catalogue(data_store):
             description = "APS, A3P et SSIAP 1 · 1 an"
         formations.append({
             "code": code,
+            "booking_campaign": booking_answers.CAMPAIGNS.get(code, ""),
             "label": details.get("label", PLAN_FORMATIONS.get(code, code)),
             "centres": centres,
             "category": category,
@@ -4905,24 +4907,8 @@ def _secretariat_record_callback(data, entry, now):
         contact["updated_at"] = _crm_now()
 
 
-@app.route("/api/secretariat/demandes", methods=["POST"])
-@_serialize_secretariat_delivery
-def api_secretariat_demandes():
-    payload = request.get_json(silent=True) or {}
-    if payload.get("type") not in {"formation", "autre"}:
-        return jsonify({"ok": False, "error": "Type de demande invalide"}), 400
-    if payload.get("desk_session_required") is True:
-        if not _secretariat_role():
-            return _secretariat_private(jsonify(error="Reconnectez-vous pour enregistrer cet appel."), 401)
-        crm_external_access._require_csrf()
-    call_key = _secretariat_call_key(payload)
-    if "call_key" in payload and not call_key:
-        return jsonify(error="Identifiant de l’appel invalide."), 400
-    data_store = load_data()
-    entries = data_store.setdefault("secretariat_demandes", [])
-    previous = next((row for row in reversed(entries) if call_key and row.get("call_key_hash") == call_key), None)
-    if previous and previous.get("desk_completed"):
-        return _secretariat_receipt(previous), 200
+def _secretariat_form_entry(payload):
+    """Use the same fields and conditional answers at booking and at final submission."""
     now = datetime.datetime.now(pytz.timezone("Europe/Paris"))
     entry = {
         "id": str(uuid.uuid4()),
@@ -4970,6 +4956,48 @@ def api_secretariat_demandes():
     }
     if isinstance(payload.get("appel_whatsapp"), bool) and _secretariat_role():
         entry["appel_whatsapp"] = payload["appel_whatsapp"]
+    if entry["formation_date_status"] == "a_definir":
+        for field in ("formation_date_souhaitee", "formation_session_label", "formation_date_examen"):
+            entry[field] = ""
+    if entry["formation"] == "PARCOURS_SECURITE_ALTERNANCE":
+        entry["calendly_url"] = SECRETARIAT_FORMATIONS[entry["formation"]]["calendly"]
+    if (SECRETARIAT_FORMATIONS.get(entry["formation"], {}).get("apprenticeship")
+            or entry["formation"].startswith("BTS_")):
+        # A previous individual training choice must not qualify an apprenticeship request.
+        for field in ("cpf_consulte", "cpf_montant", "inscrit_ft", "france_travail", "ft_refus_ok",
+                      "financement_perso", "identite_numerique", "cnaps_ok", "garde_vue", "titre_sejour", "devis"):
+            entry[field] = ""
+    secretariat_calls.collect_pending_financing(entry, payload)
+    return entry
+
+
+@app.route("/api/secretariat/demandes", methods=["POST"])
+@_serialize_secretariat_delivery
+def api_secretariat_demandes():
+    payload = request.get_json(silent=True) or {}
+    if payload.get("type") not in {"formation", "autre"}:
+        return jsonify({"ok": False, "error": "Type de demande invalide"}), 400
+    if payload.get("desk_session_required") is True:
+        if not _secretariat_role():
+            return _secretariat_private(jsonify(error="Reconnectez-vous pour enregistrer cet appel."), 401)
+        crm_external_access._require_csrf()
+    call_key = _secretariat_call_key(payload)
+    if "call_key" in payload and not call_key:
+        return jsonify(error="Identifiant de l’appel invalide."), 400
+    data_store = load_data()
+    entries = data_store.setdefault("secretariat_demandes", [])
+    previous = next((row for row in reversed(entries) if call_key and row.get("call_key_hash") == call_key), None)
+    if previous and previous.get("desk_completed"):
+        return _secretariat_receipt(previous), 200
+    entry = _secretariat_form_entry(payload)
+    now = datetime.datetime.fromisoformat(entry["created_at"])
+    autosave = (previous or {}).get("desk_autosave")
+    if autosave:
+        if not _secretariat_role():
+            return _secretariat_private(jsonify(error="Reconnectez-vous pour finaliser cet appel."), 401)
+        crm_external_access._require_csrf()
+        if not booking_answers.same_call(sys.modules[__name__], previous, entry):
+            return jsonify(error="Les coordonnées ou la formation ont changé depuis la réservation."), 409
     if entry["type"] == "formation" and entry["formation"] == "SSIAP3":
         centre, _ = _secretariat_session_details(entry)
         if centre and "SSIAP3" not in INFORMATION_FORM_CENTRES.get(centre, {}).get("formations", ()):
@@ -5003,18 +5031,6 @@ def api_secretariat_demandes():
         submission_id = payload.get("submission_id")
         if isinstance(submission_id, str) and re.fullmatch(r"[a-f0-9]{32}", submission_id):
             entry["desk_submission_id"] = submission_id
-    if entry["formation_date_status"] == "a_definir":
-        for field in ("formation_date_souhaitee", "formation_session_label", "formation_date_examen"):
-            entry[field] = ""
-    if entry["formation"] == "PARCOURS_SECURITE_ALTERNANCE":
-        entry["calendly_url"] = SECRETARIAT_FORMATIONS[entry["formation"]]["calendly"]
-    if (SECRETARIAT_FORMATIONS.get(entry["formation"], {}).get("apprenticeship")
-            or entry["formation"].startswith("BTS_")):
-        # A previous individual training choice must not qualify an apprenticeship request.
-        for field in ("cpf_consulte", "cpf_montant", "inscrit_ft", "france_travail", "ft_refus_ok",
-                      "financement_perso", "identite_numerique", "cnaps_ok", "garde_vue", "titre_sejour", "devis"):
-            entry[field] = ""
-    secretariat_calls.collect_pending_financing(entry, payload)
     if entry["type"] == "autre":
         matched_contact = _secretariat_existing_crm_contact(data_store, entry)
         entry["crm_contact_id"] = matched_contact.get("id", "") if matched_contact else ""
@@ -5099,7 +5115,9 @@ def api_secretariat_demandes():
     # Salesforce expects these exact generic form keys. Without them, its lead
     # received neither the selected campus nor the requested training dates.
     crm_payload.update({"centre": centre_code, "dates": session_label})
-    crm_contact = _crm_create_contact_from_secretariat(data_store, entry, crm_payload, refresh_registration=True)
+    if autosave:
+        booking_answers.finalize(sys.modules[__name__], data_store, entry, autosave)
+    crm_contact = _crm_create_contact_from_secretariat(data_store, entry, crm_payload, refresh_registration=not autosave)
     if entry.get("callback_requested"):
         crm_callback_notifications.enqueue(entry)
         _crm_prepare_callback_request(data_store, entry)
@@ -5118,7 +5136,7 @@ def api_secretariat_demandes():
     save_data(data_store)
     if entry.get("callback_requested"):
         crm_callback_email.queue_acknowledgement(entry["id"])
-    if creates_new_lead:
+    if creates_new_lead or (autosave and autosave["created"] and crm_contact):
         creer_piste_salesforce(crm_payload)
     if call_key:
         return _secretariat_receipt(entry), 201
@@ -12265,7 +12283,15 @@ def _crm_calendly_formation(payload):
     if "ssiap" in words or "incendie" in words:
         return tracked_level or "SSIAP 1", ""
     if "dirigeant" in words or "desp" in words:
-        return "DESP", "VAE" if "vae" in words else "INITIAL"
+        campaign = tracking.get("utm_campaign") if isinstance(tracking, dict) else None
+        if campaign == "desp_vae" or "vae" in words:
+            return "DESP", "VAE"
+        if campaign == "desp_initial" or "initial" in words:
+            return "DESP", "INITIAL"
+        # This shared event carries no evidence of either pathway on its own.
+        if compact == "rdv telephonique formation dirigeant d entreprise":
+            return "DESP", ""
+        return "DESP", "INITIAL"
     if "a3p" in words or "apr" in words or "protection rapprochee" in compact or "garde du corps" in compact:
         return "A3P", ""
     if "aps" in words or "agent de securite" in compact or "agent de prevention" in compact:
@@ -12732,7 +12758,7 @@ def _crm_upsert_calendly_appointment(
         "id": str(uuid.uuid4()),
         "created_at": now,
     }
-    if isinstance(tracking, dict) and tracking.get("utm_campaign") in ("ssiap2", "ssiap3"):
+    if isinstance(tracking, dict) and tracking.get("utm_campaign") in booking_answers.COURSE_MARKERS:
         appointment["booking_course"] = tracking["utm_campaign"]
     appointment.update({
         "invitee_uri": invitee_uri,
@@ -12765,7 +12791,7 @@ def _crm_upsert_calendly_appointment(
     if not appointment.get("booking_course") and appointment["old_invitee"]:
         previous_invitation = next((row for row in appointments
                                     if row.get("invitee_uri") == appointment["old_invitee"]), None)
-        if (previous_invitation and previous_invitation.get("booking_course") in ("ssiap2", "ssiap3")
+        if (previous_invitation and previous_invitation.get("booking_course") in booking_answers.COURSE_MARKERS
                 and not previous_invitation.get("identity_conflict")
                 and _crm_calendly_same_invitee(previous_invitation, appointment)):
             appointment["booking_course"] = previous_invitation["booking_course"]
@@ -12917,6 +12943,8 @@ def _crm_upsert_calendly_appointment(
         _crm_activity(contact, "calendly", title, detail)
     if contact and (pipeline_changed or (record_activity and changed)):
         contact["updated_at"] = now
+    if contact and status == "active" and isinstance(tracking, dict) and not appointment.get("old_invitee"):
+        booking_answers.from_invitation(sys.modules[__name__], data, tracking, appointment, contact)
     return appointment, contact
 
 
@@ -14266,6 +14294,8 @@ def _crm_secretariat_answer_values(entry):
         "PARCOURS_SECURITE_ALTERNANCE": SECURITY_APPRENTICESHIP_LABEL,
     }.get(formation_key, formation_key)
     centre_code, session_label = _secretariat_session_details(entry)
+    if formation_key == "DESP_VAE" and not session_label:
+        session_label = str(entry.get("rentree_souhaitee") or "").strip()
 
     lieu = {
         "paris": "Paris",
