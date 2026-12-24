@@ -9,12 +9,9 @@ FORM = "/demande-informations-formations"
 RECEIPT = "/confirmation-demande-informations"
 
 
-@pytest.mark.parametrize(("formation", "hot", "action"), [
-    ("DESP_INIT", False, "Consulter le dossier"),
-    ("DESP_INIT", True, "Réserver mon rendez-vous téléphonique"),
-    ("DESP_VAE", True, "Accéder à mon espace VAE"),
-])
-def test_ajax_receipt_is_returned_after_submission(monkeypatch, formation, hot, action):
+@pytest.mark.parametrize("formation", sorted(application.PLAN_FORMATIONS))
+@pytest.mark.parametrize("hot", [False, True])
+def test_public_receipt_offers_booking_regardless_of_qualification(monkeypatch, formation, hot):
     store = {}
     monkeypatch.setattr(application, "load_data", lambda: store)
     monkeypatch.setattr(application, "save_data", lambda *_: None)
@@ -23,29 +20,42 @@ def test_ajax_receipt_is_returned_after_submission(monkeypatch, formation, hot, 
     monkeypatch.setattr(application, "envoyer_sms_demande_infos_formation", lambda *_: True)
     monkeypatch.setattr(application, "get_upcoming_formation_sessions", lambda *args, **kwargs: {})
     client = application.app.test_client()
-    fields = {"formation": formation, "souhaite_devis": "OUI", "mail": "prospect@example.invalid",
-              "accord_transmission": "sans_mesure"}
+    fields = {"formation": formation, "centre": "cote_azur", "souhaite_devis": "OUI",
+              "mail": "prospect@example.invalid", "accord_transmission": "sans_mesure"}
     if hot:
         fields.update(cpf_consulte="OUI", france_travail="NON", financement_perso="OUI", identite_numerique="OUI")
-    response = client.post(FORM, data=fields, headers={"Accept": "application/json"})
+    else:
+        fields.update(cpf_consulte="NON", france_travail="OUI", ft_refus_ok="NON", identite_numerique="NON")
+    response = client.post(FORM + "?ia_ads=off", data=fields, headers={"Accept": "application/json"})
     assert response.status_code == 200
-    assert sum(row.get("source") == "demande_infos_formations" for row in store["demandes"]) == 1
+    request_row, = (row for row in store["demandes"] if row.get("source") == "demande_infos_formations")
+    assert request_row["notation_interne"] == ("CHAUD" if hot else "")
     url = response.get_json()["confirmation_url"]
     assert urlsplit(url).path == RECEIPT
     page = client.get(url).get_data(as_text=True)
-    assert application.PLAN_FORMATIONS[formation] in page and action in page
-    assert "Un membre de notre équipe va bientôt vous contacter pour vous présenter nos formations en détails." in page
+    assert application.PLAN_FORMATIONS[formation] in page
+    assert "Réserver mon rendez-vous téléphonique" in page and 'href="#rendez-vous"' in page
+    assert 'class="receipt-calendar calendly-inline-widget"' in page and 'data-resize="true"' in page
+    assert "training_ads_receipt" not in page
+    agenda = application.TRAINING_SMS_BOOKING_URLS[formation]
+    assert f'href="{agenda}"' in page and f'data-url="{agenda}' in page
+    assert f'src="{application.PUBLIC_CATALOGUE}/images/illustrations-2026/campus-accompagnement.webp"' in page
     if formation == "DESP_VAE":
-        assert application.DESP_VAE_START_URL in page and 'id="vaeForward"' in page
-        assert client.post(FORM, data=fields).location == application.DESP_VAE_START_URL
-    booking = formation != "DESP_VAE" and hot
-    assert ('class="receipt-calendar calendly-inline-widget"' in page) == booking
-    assert ('href="#rendez-vous"' in page) == booking
-    scene_url = f"{application.PUBLIC_CATALOGUE}/images/illustrations-2026/campus-accompagnement.webp"
-    assert (f'src="{scene_url}"' in page) == booking
-    if booking:
-        assert 'data-resize="true"' in page
-        assert f'href="{application.FORMATION_BOOKING_URLS[formation]}"' in page
+        assert application.DESP_VAE_START_URL in page and 'id="vaeForward"' not in page
+        assert urlsplit(client.post(FORM, data=fields).location).path == RECEIPT
+    else:
+        assert "Consulter le dossier de présentation" in page
+
+
+@pytest.mark.parametrize("hot", [False, True])
+def test_desk_receipt_keeps_existing_booking_rules(hot):
+    with application.app.test_request_context(FORM + "?secretariat=1", method="POST"):
+        data = {"source_secretariat": "1", "formation": "APS"}
+        result = application._training_confirmation(data, hot, False)
+        page = application.app.test_client().get(result.location).text
+        assert ('href="#rendez-vous"' in page) == hot
+        data["formation"] = "DESP_VAE"
+        assert application._training_confirmation(data, hot, False).location == application.DESP_VAE_START_URL
 
 
 def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
@@ -203,10 +213,18 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         page.clock.install()
         vae_receipt = "https://formation.test" + RECEIPT + "?formation=DESP_VAE&poursuivre=1"
         page.goto(vae_receipt)
+        playwright.expect(page.get_by_role("link", name="Accéder à mon espace VAE")).to_be_visible()
+        playwright.expect(reserve).to_be_visible()
+        reserve.click()
+        page.clock.fast_forward(7000)
+        assert page.url == vae_receipt + "#rendez-vous"
+        playwright.expect(widget).to_be_in_viewport()
+        desk_vae = vae_receipt + "&secretariat=1"
+        page.goto(desk_vae)
         page.get_by_role("button", name="Rester sur cette page").click()
         page.clock.fast_forward(7000)
-        assert page.url == vae_receipt
-        page.goto(vae_receipt + "&hot=1")
+        assert page.url == desk_vae
+        page.goto(desk_vae + "&hot=1")
         with page.expect_request(application.DESP_VAE_START_URL):
             page.clock.fast_forward(7000)
         browser.close()

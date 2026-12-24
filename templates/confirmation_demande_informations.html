@@ -9,10 +9,10 @@
   <script src="{{ url_for('static', filename='training_ads_receipt.js', v='1') }}" defer></script>
   {% endif %}
   <title>Demande reçue · Intégrale Academy</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='formation_receipt.css', v='accueil3') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='formation_receipt.css', v='accueil4') }}">
   <script src="{{ url_for('static', filename='formation_celebration.js', v='agenda2') }}" defer></script>
 </head>
-{% set booking = calendly_url and not vae_url %}
+{% set booking = calendly_url %}
 <body class="formation-receipt{% if booking %} with-booking{% endif %}">
   <canvas id="receiptFireworks" aria-hidden="true" hidden></canvas>
   <header class="receipt-header">
@@ -35,19 +35,29 @@
       <div class="receipt-width receipt-hero-inner">
         <h1 id="receipt-title">Merci pour<br><em>votre demande.</em></h1>
         <div class="receipt-details">
-          <p class="receipt-lead">Un membre de notre équipe va bientôt vous contacter pour vous présenter nos formations en détails.</p>
-          <div class="receipt-cta">
-            {% if booking %}
+          {% if booking and not secretariat %}
+            <p class="receipt-lead">Choisissez le créneau qui vous convient. Notre équipe vous appellera pour échanger sur votre projet de formation.</p>
+          {% else %}
+            <p class="receipt-lead">Un membre de notre équipe va bientôt vous contacter pour vous présenter nos formations en détails.</p>
+          {% endif %}
+          {% if booking %}
+            <div class="receipt-cta">
               <a class="receipt-button" href="#rendez-vous">Réserver mon rendez-vous téléphonique <span class="action-arrow arrow-down" aria-hidden="true"></span></a>
               <svg class="booking-guide" width="76" height="48" viewBox="0 0 76 48" fill="none" aria-hidden="true">
                 <path d="M71 4c-1 11-14 21-24 17-7-3-3-10 3-8 7 4-5 23-39 20m8-8-10 8 10 7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-            {% elif vae_url %}
-              <a class="receipt-button" id="vaeLink" href="{{ vae_url }}">Accéder à mon espace VAE <span class="action-arrow" aria-hidden="true"></span></a>
-            {% else %}
-              <a class="receipt-button" href="{{ dossier_url }}" target="_blank" rel="noopener noreferrer">Consulter le dossier de présentation <span class="action-arrow arrow-external" aria-hidden="true"></span></a>
-            {% endif %}
-          </div>
+            </div>
+          {% endif %}
+          {% if not booking or not secretariat %}
+            <div{% if not booking %} class="receipt-cta"{% endif %}>
+              {% set resource_class = 'receipt-resource' if booking else 'receipt-button' %}
+              {% if vae_url %}
+                <a class="{{ resource_class }}" id="vaeLink" href="{{ vae_url }}">Accéder à mon espace VAE <span class="action-arrow" aria-hidden="true"></span></a>
+              {% else %}
+                <a class="{{ resource_class }}" href="{{ dossier_url }}" target="_blank" rel="noopener noreferrer">Consulter le dossier de présentation <span class="action-arrow arrow-external" aria-hidden="true"></span></a>
+              {% endif %}
+            </div>
+          {% endif %}
           {% if formation_label %}
             <dl class="receipt-course"><dt>Formation demandée</dt><dd>{{ formation_label }}</dd></dl>
           {% endif %}

@@ -249,6 +249,11 @@ body:has(.sending-dialog[open]) { overflow: hidden; }
   text-decoration: none; text-align: center; font-size: 16px; font-weight: 740; line-height: 1.25;
 }
 .receipt-button:hover { background: #ffe0a0; }
+.receipt-resource {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-top: 6px;
+  color: var(--gold); font-size: 15px; font-weight: 600; text-underline-offset: 4px;
+}
+.receipt-resource:hover { color: white; }
 .action-arrow { position: relative; flex: none; width: 16px; height: 16px; display: inline-block; }
 .action-arrow::before, .action-arrow::after { content: ""; position: absolute; }
 .action-arrow::before { top: calc(50% - 1px); left: calc(50% - 7px); width: 13px; height: 2px; background: currentColor; }

@@ -5567,16 +5567,18 @@ def _submitted_training_form(data, form_id):
 
 def _training_confirmation(form_data, prospect_chaud, measure):
     formation = form_data.get("formation", "")
+    is_desk = form_data.get("source_secretariat") == "1"
     # Issue a measurement receipt only after persistence, never on a draft or an error.
     as_json = request.accept_mimetypes.best == "application/json"
-    if not as_json and formation == "DESP_VAE":
+    if is_desk and not as_json and formation == "DESP_VAE":
         return redirect(DESP_VAE_START_URL)
     receipt = crm_web_ads.prepare_receipt(
         form_data, measure and formation in PLAN_FORMATIONS
     )
     confirmation_url = url_for(
-        "confirmation_demande_infos", hot="1" if prospect_chaud else "0", formation=formation,
-        poursuivre="1" if formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
+        "confirmation_demande_infos", formation=formation, secretariat="1" if is_desk else None,
+        hot="1" if is_desk and prospect_chaud else None,
+        poursuivre="1" if is_desk and formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
     )
     response = jsonify(confirmation_url=confirmation_url) if as_json else redirect(confirmation_url)
     return crm_web_ads.attach_receipt(response, receipt)
@@ -6156,15 +6158,22 @@ def _save_training_draft(payload, form_id, status):
 
 @app.route("/confirmation-demande-informations")
 def confirmation_demande_infos():
-    hot = request.args.get("hot") == "1"
     formation = request.args.get("formation") or ""
+    is_desk = request.args.get("secretariat") == "1"
+    if is_desk:
+        # Le secrétariat a déjà traité la question du rendez-vous pendant l'appel.
+        offer_booking = request.args.get("hot") == "1" and formation != "DESP_VAE"
+        calendly_url = FORMATION_BOOKING_URLS.get(formation) if offer_booking else None
+    else:
+        # Même agenda par formation que dans le SMS, quelle que soit la qualification CRM.
+        calendly_url = TRAINING_SMS_BOOKING_URLS.get(formation)
     receipt = crm_web_ads.read_receipt(formation)
     response = app.make_response(render_template(
         "confirmation_demande_informations.html", ads_receipt=receipt,
         formation_label=PLAN_FORMATIONS.get(formation),
-        calendly_url=FORMATION_BOOKING_URLS.get(formation) if hot else None,
+        calendly_url=calendly_url, secretariat=is_desk,
         vae_url=DESP_VAE_START_URL if formation == "DESP_VAE" else None,
-        continuer_vae=formation == "DESP_VAE" and request.args.get("poursuivre") == "1",
+        continuer_vae=is_desk and formation == "DESP_VAE" and request.args.get("poursuivre") == "1",
         catalogue_url=PUBLIC_CATALOGUE,
         dossier_url=SECRETARIAT_FORMATIONS.get(formation, {}).get("dossier_url", SECRETARIAT_DOSSIER_URL),
     ))
