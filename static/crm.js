@@ -127,19 +127,40 @@ function renderContactCnapsStatus(c){const current=document.querySelector('#cont
 const isActiveLead=c=>!['Converti','Disqualifié'].includes(c.statut);
 const NEW_META_PIPELINE_STATUS='Nouveaux META';
 const CPF_PENDING_PIPELINE_STATUS='CPF à traiter';
+const FT_PENDING_PIPELINE_STATUS='Financement FT en cours';
+const FT_REVIEW_PIPELINE_STATUS='Financement FT à vérifier';
+let ftPendingFolders=null;
+const ftPendingContacts=new Set(),ftPendingIds=new Set();
+function setFtPendingFolders(folders){
+ ftPendingFolders=folders;
+ ftPendingContacts.clear();
+ ftPendingIds.clear();
+ for(const folder of folders||[]){
+  ftPendingIds.add(String(folder.folder_id));
+  if(folder.contact_id)ftPendingContacts.add(String(folder.contact_id));
+ }
+}
+const isFolderQueue=status=>status===CPF_PENDING_PIPELINE_STATUS||status===FT_PENDING_PIPELINE_STATUS;
 let cpfPendingFolders=null;
 let cpfHiddenFolders=[],cpfVisibilitySaving=false,cpfVisibilityRevision=0;
 const MISSING_RELANCE_PIPELINE_STATUS='À relancer sans relance programmée';
 const contactPipelineStatuses=c=>{
  const statuses=new Set([c.statut,c.statut_secondaire].filter(Boolean));
- const fundingStatus=!contactExcludesFranceTravail(c)&&String(c.financement_ft||'').trim().toUpperCase()==='OUI'?String(c.statut_demande_financement_ft||'').trim():'';
+ const pending=ftPendingContacts.has(String(c.id));
+ const declared=statuses.delete(FT_PENDING_PIPELINE_STATUS);
+ const eligible=!contactExcludesFranceTravail(c);
+ const internal=eligible&&String(c.financement_ft||'').trim().toUpperCase()==='OUI'?String(c.statut_demande_financement_ft||'').trim():'';
+ const fundingStatus=pending?'en_cours_instruction':internal==='en_cours_instruction'?'':internal;
+ if(pending)statuses.delete('Financement FT refusé');
+ else if(eligible&&(declared||internal==='en_cours_instruction')&&!['acceptee','refusee','annulee'].includes(internal))statuses.add(FT_REVIEW_PIPELINE_STATUS);
  if(fundingStatus==='en_cours_instruction')statuses.add('Financement FT en cours');
  if(fundingStatus==='refusee')statuses.add('Financement FT refusé');
  return [...statuses];
 };
 const contactHasAnyPipelineStatus=(c,status)=>contactPipelineStatuses(c).includes(status);
 const contactHasPipelineStatus=(c,status)=>{
- if(status===CPF_PENDING_PIPELINE_STATUS)return Boolean(c.cpf_folder_id);
+ if(status===FT_PENDING_PIPELINE_STATUS)return Boolean(c.ft_folder_id)||ftPendingContacts.has(String(c.id));
+ if(status===CPF_PENDING_PIPELINE_STATUS)return Boolean(c.cpf_folder_id)&&!c.ft_folder_id;
  if(!isActiveLead(c))return false;
  if(status===MISSING_RELANCE_PIPELINE_STATUS)return !c.archived_at&&relanceStatusDetails(c)?.tone==='missing';
  const isMeta=canonicalCrmOrigin(c)==='META';
@@ -243,10 +264,10 @@ const contactPipelineStatusMarkup=c=>{
  const appointmentDate=nextProgrammedAppointmentDate(c),relanceMarkup=contactRelanceStatusMarkup(c);
  return `<div class="pipeline-status-stack">${contactPipelineStatuses(c).map(badge).join(' ')}${appointmentDate?`<small class="pipeline-appointment-date">${esc(appointmentDate)}</small>`:''}${relanceMarkup}</div>`;
 };
-const pipelineOverviewStatuses=()=>[...new Set([...S.flatMap(status=>status==='Nouveaux'?[status,NEW_META_PIPELINE_STATUS]:[status]),...SECONDARY_STATUSES].map(status=>status==='Disqualifié'?CPF_PENDING_PIPELINE_STATUS:status).flatMap(status=>status==='A relancer'?[status,MISSING_RELANCE_PIPELINE_STATUS]:[status]))];
-const timelineButtons=(statuses,current,kind)=>statuses.map((status,index)=>`<button type="button" data-${kind}-step="${esc(status)}" class="${status===current?'current':index<statuses.indexOf(current)?'done':''}">${esc(status)}</button>`).join('');
-const secondaryTimelineRow=current=>`<div class="timeline-row"><div class="timeline timeline-secondary">${timelineButtons(SECONDARY_STATUSES,current,'secondary')}</div><button type="button" class="timeline-toggle timeline-remove" id="removeSecondaryTimeline" aria-label="Retirer la deuxième timeline" title="Retirer la deuxième timeline">−</button></div>`;
-const contactTimelines=c=>`<div class="timelines"><div class="timeline-row"><div class="timeline timeline-primary">${timelineButtons(S,c.statut,'primary')}</div>${c.statut_secondaire?'':`<button type="button" class="timeline-toggle timeline-add" id="addSecondaryTimeline" aria-label="Ajouter une deuxième timeline" title="Ajouter une deuxième timeline">+</button>`}</div>${c.statut_secondaire?secondaryTimelineRow(c.statut_secondaire):''}</div>`;
+const pipelineOverviewStatuses=()=>[...new Set([...S.flatMap(status=>status==='Nouveaux'?[status,NEW_META_PIPELINE_STATUS]:[status]),...SECONDARY_STATUSES].map(status=>status==='Disqualifié'?CPF_PENDING_PIPELINE_STATUS:status).flatMap(status=>status==='A relancer'?[status,MISSING_RELANCE_PIPELINE_STATUS]:status===FT_PENDING_PIPELINE_STATUS?[status,FT_REVIEW_PIPELINE_STATUS]:[status]))];
+const timelineButtons=(statuses,current,kind,confirmed=false)=>statuses.map((status,index)=>`<button type="button" data-${kind}-step="${esc(status)}" class="${status===current?'current':index<statuses.indexOf(current)?'done':''}">${esc(kind==='secondary'&&status===FT_PENDING_PIPELINE_STATUS&&!confirmed?FT_REVIEW_PIPELINE_STATUS:status)}</button>`).join('');
+const secondaryTimelineRow=(current,confirmed=false)=>`<div class="timeline-row"><div class="timeline timeline-secondary">${timelineButtons(SECONDARY_STATUSES,current,'secondary',confirmed)}</div><button type="button" class="timeline-toggle timeline-remove" id="removeSecondaryTimeline" aria-label="Retirer la deuxième timeline" title="Retirer la deuxième timeline">−</button></div>`;
+const contactTimelines=c=>`<div class="timelines"><div class="timeline-row"><div class="timeline timeline-primary">${timelineButtons(S,c.statut,'primary')}</div>${c.statut_secondaire?'':`<button type="button" class="timeline-toggle timeline-add" id="addSecondaryTimeline" aria-label="Ajouter une deuxième timeline" title="Ajouter une deuxième timeline">+</button>`}</div>${c.statut_secondaire?secondaryTimelineRow(c.statut_secondaire,ftPendingContacts.has(String(c.id))):''}</div>`;
 function updateLeadCount(){const count=contacts.filter(c=>c.statut==='Nouveaux').length;if(leadCount)leadCount.textContent=count}
 const fmt=d=>d?new Intl.DateTimeFormat('fr-FR',{dateStyle:'medium',timeStyle:'short'}).format(new Date(d)):'—';
 const mentionAliases=()=>new Map((C.team||[]).map(member=>[String(member.first_name||'').toLocaleLowerCase('fr-FR'),member]));
@@ -284,7 +305,7 @@ function leadRecencyValue(contact){const raw=contact.received_at||contact.create
 function sortLeadsByScore(list,direction){return [...list].sort((a,b)=>{const recency=leadRecencyValue(b)-leadRecencyValue(a);if(!direction)return recency;const first=contactScoreValue(a),second=contactScoreValue(b);if(first===null&&second===null)return recency;if(first===null)return 1;if(second===null)return-1;return(direction==='asc'?first-second:second-first)||recency})}
 function followupDateValue(contact){const match=String(contact?.relance_date||'').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!match)return null;const year=Number(match[1]),month=Number(match[2]),day=Number(match[3]),timestamp=Date.UTC(year,month-1,day),date=new Date(timestamp);return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day?timestamp:null}
 function sortContactsByNextFollowup(list){return [...list].sort((a,b)=>{const first=followupDateValue(a),second=followupDateValue(b);if(first===null&&second===null)return 0;if(first===null)return 1;if(second===null)return-1;return first-second})}
-function sortPipelineLeads(list,direction,status=statusFilter){if(status===CPF_PENDING_PIPELINE_STATUS&&!direction)return list;const sorted=sortLeadsByScore(list,direction);if(status==='RDV programmé')return window.CRMAppointmentState.sortContactsByNextAppointment(sorted,crmAppointments);return status==='A relancer'?sortContactsByNextFollowup(sorted):sorted}
+function sortPipelineLeads(list,direction,status=statusFilter){if(isFolderQueue(status)&&!direction)return list;const sorted=sortLeadsByScore(list,direction);if(status==='RDV programmé')return window.CRMAppointmentState.sortContactsByNextAppointment(sorted,crmAppointments);return status==='A relancer'?sortContactsByNextFollowup(sorted):sorted}
 function nextLeadScoreSortDirection(direction){return direction==='asc'?'desc':'asc'}
 function scoreSortHeader(enabled){if(!enabled)return'<th>SCORE</th>';const ariaSort=leadScoreSort==='asc'?'ascending':leadScoreSort==='desc'?'descending':'none',next=nextLeadScoreSortDirection(leadScoreSort),label=next==='asc'?'Trier les scores du plus petit au plus grand':'Trier les scores du plus grand au plus petit';return `<th class="crm-score-heading" aria-sort="${ariaSort}"><button type="button" class="crm-score-sort" data-score-sort aria-label="${label}" title="${label}"><span>SCORE</span><span class="crm-score-sort-arrows ${leadScoreSort||'none'}" aria-hidden="true"><i class="up"></i><i class="down"></i></span></button></th>`}
 const vaeEligibilityQuestions=['Possède une carte professionnelle CNAPS','Expérience en direction d’une entreprise de sécurité','Expérience d’encadrement dans la sécurité privée','Formation ou diplôme lié à la sécurité privée','Dispose de justificatifs de son expérience'];
@@ -326,9 +347,9 @@ function table(list,{selectable=false,scoreSortable=false,showCompleteness=false
    ${cell(row,listOriginBadge(c||row))}${cell(row,c?listActivityBadges(c):'—','data-crm-cell="activities"')}
    ${cell(row,projectCell(row))}${cell(row,c?leadScoreCell(c):'—')}
    ${cell(row,c?(showCompleteness?leadCompletenessCell(c):esc(c.lieu)):'—')}
-   ${cell(row,c?contactPipelineStatusMarkup(c):badge('Sans fiche CRM'),'data-crm-cell="status"')}${cell(row,fmt(c?.updated_at))}
+   ${cell(row,c?contactPipelineStatusMarkup(c):(row.ft_folder_id?badge(FT_PENDING_PIPELINE_STATUS):'')+badge('Sans fiche CRM'),'data-crm-cell="status"')}${cell(row,fmt(c?.updated_at))}
   </tr>`;
- }).join('')||`<tr><td colspan="${selectable?9:8}" class="empty">${cpfView?(cpfPendingFolders===null?'La liste EDOF n’est pas encore synchronisée.':'Aucun dossier CPF à traiter pour ces critères.'):'Aucun contact dans cette vue.<br>Créez votre première piste pour commencer.'}</td></tr>`;
+ }).join('')||`<tr><td colspan="${selectable?9:8}" class="empty">${cpfView&&statusFilter===FT_PENDING_PIPELINE_STATUS?(ftPendingFolders===null?'Liste France Travail indisponible.':'Aucun dossier France Travail en instruction pour ces critères.'):cpfView?(cpfPendingFolders===null?'La liste EDOF n’est pas encore synchronisée.':'Aucun dossier CPF à traiter pour ces critères.'):'Aucun contact dans cette vue.<br>Créez votre première piste pour commencer.'}</td></tr>`;
  return `<div class="card table-card"><div class="table-wrap"><table class="crm-activity-table">${columns}<thead><tr>${selectionHead}<th>CONTACT</th><th>ORIGINE</th><th>ACTIVITÉS</th><th>FORMATION</th>${scoreSortHeader(scoreSortable)}<th>${showCompleteness?'COMPLÉTUDE':'LIEU'}</th><th>STATUT</th><th>DERNIÈRE MODIFICATION</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 const dashboardPeriods={today:'Aujourd’hui',yesterday:'Hier',week:'Semaine',month:'Mois',quarter:'Trimestre',year:'Année'};
@@ -998,12 +1019,14 @@ function callbackRequestsPage(){
 function listContactsForType(type,activeContacts=crmActiveContacts()){
  if(type==='pistes'){
   const dashboardView=dashboardDrilldownState();
-  if(!dashboardView&&statusFilter===CPF_PENDING_PIPELINE_STATUS){
-   return (cpfPendingFolders||[]).map(folder=>{
+  if(!dashboardView&&isFolderQueue(statusFilter)){
+   const ft=statusFilter===FT_PENDING_PIPELINE_STATUS;
+   return ((ft?ftPendingFolders:cpfPendingFolders)||[]).map(folder=>{
     const contact=folder.contact_id?contactInStore(folder.contact_id):null;
     return {...contact,id:contact?.id,crm_contact:contact,cpf_folder_id:folder.folder_id,edof_url:folder.edof_url,
      prenom:folder.prenom||contact?.prenom,nom:folder.nom||contact?.nom,
-     formation:folder.formation,desp_type:folder.desp_type,dates_formation:folder.dates_formation,lieu:folder.lieu,
+     ft_folder_id:ft?folder.folder_id:undefined,
+     formation:folder.formation,desp_type:folder.desp_type,dates_formation:folder.dates_formation,lieu:folder.lieu||(ft?contact?.lieu:''),
      origine:contact?contact.origine:'Mon Compte Formation',filed_at:folder.filed_at};
    });
   }
@@ -1015,6 +1038,7 @@ function listContactsForType(type,activeContacts=crmActiveContacts()){
  return [...activeContacts];
 }
 function pipelineStatusCount(activeContacts,s){
+ if(s===FT_PENDING_PIPELINE_STATUS)return ftPendingFolders===null?'—':ftPendingFolders.length;
  if(s===CPF_PENDING_PIPELINE_STATUS)return cpfPendingFolders===null?'—':cpfPendingFolders.length;
  return activeContacts.filter(c=>contactHasPipelineStatus(c,s)).length;
 }
@@ -1022,6 +1046,7 @@ function cpfFolderReference(row){
  const filed=/^(\d{4})-(\d{2})-(\d{2})/.exec(row.filed_at||'');
  const date=filed?` · ${filed[3]}/${filed[2]}/${filed[1]}`:'';
  const id=esc(row.cpf_folder_id);
+ if(row.ft_folder_id)return `<small class="crm-cpf-reference"><a href="${esc(row.edof_url)}" target="_blank" rel="noopener noreferrer">Dossier ${id}</a>${date}</small>`;
  return `<small class="crm-cpf-reference"><a href="${esc(row.edof_url)}" target="_blank" rel="noopener noreferrer">Dossier ${id}</a>${date}<button type="button" class="crm-cpf-hide" data-cpf-hide="${id}" aria-label="Masquer dans le CRM le dossier ${id}"${cpfVisibilitySaving?' disabled':''}>Masquer dans le CRM</button></small>`;
 }
 function refreshHiddenCpfPanel(){
@@ -1057,8 +1082,11 @@ async function changeCpfVisibility(folderId,hidden){
  }
 }
 function listPage(type){const activeContacts=crmActiveContacts(),dashboardView=type==='pistes'?dashboardDrilldownState():null;let list=listContactsForType(type,activeContacts),title='Tous les contacts',sub='Votre base de contacts centralisée.';if(type==='pistes'){if(dashboardView){title=dashboardView.label;sub=`Pistes correspondant exactement à la carte du tableau de bord · ${dashboardDrilldownRangeLabel(dashboardView)}.`}else{title='Pipeline des pistes';sub='Pilotez vos opportunités et le financement de chaque candidat.'}}if(type==='inscrits'){title='Inscrits';sub='Les candidats convertis et inscrits en formation.'}if(type==='disqualifies'){title='Prospects disqualifiés';sub='Retrouvez tous les dossiers écartés dans une vue dédiée.'}if(type==='relances'){title='Relances';sub='Toutes les personnes à recontacter, classées par date.'}if(statusFilter)list=list.filter(c=>contactHasPipelineStatus(c,statusFilter));const isLeads=type==='pistes';
- const cpfView=isLeads&&!dashboardView&&statusFilter===CPF_PENDING_PIPELINE_STATUS;if(isLeads)list=sortPipelineLeads(list,leadScoreSort);
- const formations=cpfView?[...new Set([...(cpfPendingFolders||[]),...cpfHiddenFolders].map(row=>row.formation).filter(Boolean))].sort():contactFormationOptions;const origins=isLeads?leadOriginFilterOptions(list):[],drilldownBanner=dashboardView?`<div class="dashboard-drilldown-banner"><a href="/crm">← Retour au tableau de bord</a><span>Filtre actif : <b>${esc(dashboardView.label)}</b> · ${esc(dashboardDrilldownRangeLabel(dashboardView))}</span></div>`:'',kpis=isLeads&&!dashboardView?`<div class="pipeline-heading"><h2>Étapes du pipeline</h2><button class="btn" id="manageStatuses">⚙ Gérer les étapes</button></div><div class="status-grid">${pipelineOverviewStatuses().map(s=>`<button type="button" class="status-kpi ${statusFilter===s?'active':''}" data-status="${esc(s)}" aria-pressed="${statusFilter===s}"><b>${pipelineStatusCount(activeContacts,s)}</b><span>${esc(s)}</span></button>`).join('')}</div>`:'',sessionFilter=isLeads?'<select id="sessionFilter" aria-label="Filtrer par session de formation"><option value="">Toutes les sessions</option></select>':'',originFilter=isLeads?`<select id="originFilter" aria-label="Filtrer selon l’origine"><option value="">Toutes les origines principales</option>${origins.map(origin=>`<option value="${esc(origin)}">${esc(origin)}</option>`).join('')}</select>`:'',bulkBar=isLeads?`<section class="lead-bulk-bar" id="leadBulkBar" hidden><div><b><span id="leadSelectedCount">0</span> piste(s) sélectionnée(s)</b><small>Choisissez l’action à appliquer à toutes les pistes sélectionnées.</small></div><div class="lead-bulk-actions"><button class="btn" type="button" id="changeSelectedLeadStatus">${crmIcon('check')} Changer le statut</button><button class="btn" type="button" data-bulk-message="email">${crmIcon('mail')} Envoyer un e-mail</button><button class="btn" type="button" data-bulk-message="sms">${crmIcon('message')} Envoyer un SMS</button><button class="btn danger" type="button" id="deleteSelectedLeads">⌫ Supprimer</button><button class="btn lead-clear-selection" type="button" id="clearLeadSelection">Annuler la sélection</button></div></section>`:'';return header('RELATION CLIENT',title,sub)+drilldownBanner+kpis+`<div class="filters${cpfView?' crm-cpf-filters':''}"><input id="listSearch" aria-label="Rechercher une piste" placeholder="⌕  Nom, e-mail ou téléphone…"><select id="formationFilter" aria-label="Filtrer par formation"><option value="">Toutes les formations</option>${formations.map(x=>`<option>${esc(x)}</option>`).join('')}</select>${sessionFilter}<select id="lieuFilter" aria-label="Filtrer par lieu"><option value="">Tous les lieux</option><option>Paris</option><option>Côte d’Azur</option><option>Auvergne</option></select>${originFilter}${isLeads?'<button class="btn lead-select-all-button" type="button" id="selectAllLeads">Tout sélectionner</button>':''}<span class="filter-result-count" id="filterResultCount">${list.length} ${cpfView?'dossier':'piste'}${list.length>1?'s':''}</span></div>${bulkBar}${cpfView?'<details id="cpfHiddenPanel" class="crm-cpf-hidden" hidden><summary>Dossiers masqués</summary><ul></ul></details>':''}<div id="resultTable">${table(list,{selectable:isLeads,scoreSortable:isLeads,showCompleteness:isLeads,showDespJourney:isLeads,cpfView})}</div>`}
+ const cpfView=isLeads&&!dashboardView&&isFolderQueue(statusFilter);if(isLeads)list=sortPipelineLeads(list,leadScoreSort);
+ if(cpfView&&statusFilter===FT_PENDING_PIPELINE_STATUS)sub='Chaque numéro de dossier en instruction dans Intégrale EDOF est compté une seule fois.';
+ if(isLeads&&!dashboardView&&statusFilter===FT_REVIEW_PIPELINE_STATUS)sub='Ces pistes sont signalées en cours dans le CRM. Intégrale EDOF ne confirme pas encore leur instruction par France Travail.';
+ const folderOptions=!cpfView?[]:statusFilter===FT_PENDING_PIPELINE_STATUS?(ftPendingFolders||[]):[...(cpfPendingFolders||[]),...cpfHiddenFolders];
+ const formations=cpfView?[...new Set(folderOptions.map(row=>row.formation).filter(Boolean))].sort():contactFormationOptions;const origins=isLeads?leadOriginFilterOptions(list):[],drilldownBanner=dashboardView?`<div class="dashboard-drilldown-banner"><a href="/crm">← Retour au tableau de bord</a><span>Filtre actif : <b>${esc(dashboardView.label)}</b> · ${esc(dashboardDrilldownRangeLabel(dashboardView))}</span></div>`:'',kpis=isLeads&&!dashboardView?`<div class="pipeline-heading"><h2>Étapes du pipeline</h2><button class="btn" id="manageStatuses">⚙ Gérer les étapes</button></div><div class="status-grid">${pipelineOverviewStatuses().map(s=>`<button type="button" class="status-kpi ${statusFilter===s?'active':''}" data-status="${esc(s)}" aria-pressed="${statusFilter===s}"><b>${pipelineStatusCount(activeContacts,s)}</b><span>${esc(s)}</span></button>`).join('')}</div>`:'',sessionFilter=isLeads?'<select id="sessionFilter" aria-label="Filtrer par session de formation"><option value="">Toutes les sessions</option></select>':'',originFilter=isLeads?`<select id="originFilter" aria-label="Filtrer selon l’origine"><option value="">Toutes les origines principales</option>${origins.map(origin=>`<option value="${esc(origin)}">${esc(origin)}</option>`).join('')}</select>`:'',bulkBar=isLeads?`<section class="lead-bulk-bar" id="leadBulkBar" hidden><div><b><span id="leadSelectedCount">0</span> piste(s) sélectionnée(s)</b><small>Choisissez l’action à appliquer à toutes les pistes sélectionnées.</small></div><div class="lead-bulk-actions"><button class="btn" type="button" id="changeSelectedLeadStatus">${crmIcon('check')} Changer le statut</button><button class="btn" type="button" data-bulk-message="email">${crmIcon('mail')} Envoyer un e-mail</button><button class="btn" type="button" data-bulk-message="sms">${crmIcon('message')} Envoyer un SMS</button><button class="btn danger" type="button" id="deleteSelectedLeads">⌫ Supprimer</button><button class="btn lead-clear-selection" type="button" id="clearLeadSelection">Annuler la sélection</button></div></section>`:'';return header('RELATION CLIENT',title,sub)+drilldownBanner+kpis+`<div class="filters${cpfView?' crm-cpf-filters':''}"><input id="listSearch" aria-label="Rechercher une piste" placeholder="⌕  Nom, e-mail ou téléphone…"><select id="formationFilter" aria-label="Filtrer par formation"><option value="">Toutes les formations</option>${formations.map(x=>`<option>${esc(x)}</option>`).join('')}</select>${sessionFilter}<select id="lieuFilter" aria-label="Filtrer par lieu"><option value="">Tous les lieux</option><option>Paris</option><option>Côte d’Azur</option><option>Auvergne</option></select>${originFilter}${isLeads?'<button class="btn lead-select-all-button" type="button" id="selectAllLeads">Tout sélectionner</button>':''}<span class="filter-result-count" id="filterResultCount">${list.length} ${cpfView?'dossier':'piste'}${list.length>1?'s':''}</span></div>${bulkBar}${cpfView&&statusFilter===CPF_PENDING_PIPELINE_STATUS?'<details id="cpfHiddenPanel" class="crm-cpf-hidden" hidden><summary>Dossiers masqués</summary><ul></ul></details>':''}<div id="resultTable">${table(list,{selectable:isLeads,scoreSortable:isLeads,showCompleteness:isLeads,showDespJourney:isLeads,cpfView})}</div>`}
 function updateLeadSelectionControls(){const visible=new Set(visibleLeadIds),selectedVisible=visibleLeadIds.filter(id=>selectedLeadIds.has(id)).length,allVisible=visibleLeadIds.length>0&&selectedVisible===visibleLeadIds.length,checkbox=document.querySelector('#leadSelectAll'),button=document.querySelector('#selectAllLeads'),bar=document.querySelector('#leadBulkBar'),count=document.querySelector('#leadSelectedCount');if(checkbox){checkbox.checked=allVisible;checkbox.indeterminate=selectedVisible>0&&!allVisible}if(button){const label=statusFilter===CPF_PENDING_PIPELINE_STATUS?'Sélectionner les contacts':'Tout sélectionner';button.textContent=allVisible?'Tout désélectionner':`${label}${visible.size?` (${visible.size})`:''}`;button.disabled=!visible.size}if(count)count.textContent=selectedLeadIds.size;if(bar)bar.hidden=!selectedLeadIds.size}
 function bindLeadSelection(list){const visible=new Set(list.filter(contact=>contact.id).map(contact=>String(contact.id)));visibleLeadIds=[...visible];[...selectedLeadIds].forEach(id=>{if(!visible.has(id))selectedLeadIds.delete(id)});document.querySelectorAll('[data-lead-select]').forEach(input=>input.onchange=()=>{const id=String(input.dataset.leadSelect);input.checked?selectedLeadIds.add(id):selectedLeadIds.delete(id);
  document.querySelectorAll('[data-lead-select]').forEach(other=>{if(other.dataset.leadSelect===id)other.checked=input.checked});
@@ -1090,7 +1118,7 @@ function bindList(type){const panel=document.querySelector('#cpfHiddenPanel');
    if(button)changeCpfVisibility(button.dataset.cpfRestore,false);
   });
  }
- let sessionSelect=document.querySelector('#sessionFilter');document.querySelectorAll('[data-status]').forEach(b=>b.onclick=()=>{statusFilter=statusFilter===b.dataset.status?'':b.dataset.status;selectedLeadIds.clear();render()});if(type==='pistes')document.querySelector('#manageStatuses')?.addEventListener('click',statusesModal);const refreshSessionOptions=()=>{if(!sessionSelect)return;const selected=sessionSelect.value,f=document.querySelector('#formationFilter').value,l=document.querySelector('#lieuFilter').value,rows=sessionFilterRows().filter(row=>(!f||row.formation===f)&&(!l||row.lieu===l));sessionSelect.innerHTML='<option value="">Toutes les sessions</option>'+rows.map(row=>`<option value="${esc(sessionFilterValue(row))}">${[row.formation,row.sessionName,row.lieu,row.venue,row.label].filter(Boolean).map(esc).join(' · ')}</option>`).join('');sessionSelect.value=[...sessionSelect.options].some(option=>option.value===selected)?selected:''};const filter=()=>{const cpfView=type==='pistes'&&!dashboardDrilldownState()&&statusFilter===CPF_PENDING_PIPELINE_STATUS;let q=document.querySelector('#listSearch').value,f=document.querySelector('#formationFilter').value,l=document.querySelector('#lieuFilter').value,origin=document.querySelector('#originFilter')?.value||'',session=sessionSelect?.value.split(sessionFilterSeparator)||[],x=listContactsForType(type).filter(c=>(!statusFilter||contactHasPipelineStatus(c,statusFilter))&&(!f||c.formation===f)&&(!l||c.lieu===l)&&(!origin||canonicalCrmOrigin(c)===origin)&&(!sessionSelect?.value||(c.formation===session[0]&&(c.lieu||'')===session[1]&&c.dates_formation===session[2]))&&(contactMatchesSearch(c,q)||(cpfView&&c.cpf_folder_id.includes(q.trim()))));if(type==='pistes')x=sortPipelineLeads(x,leadScoreSort);document.querySelector('#resultTable').innerHTML=table(x,{selectable:type==='pistes',scoreSortable:type==='pistes',showCompleteness:type==='pistes',showDespJourney:type==='pistes',cpfView});const count=document.querySelector('#filterResultCount');if(count)count.textContent=`${x.length} ${cpfView?'dossier':'piste'}${x.length>1?'s':''}`;bindRows();if(type==='pistes'){document.querySelector('[data-score-sort]')?.addEventListener('click',()=>{leadScoreSort=nextLeadScoreSortDirection(leadScoreSort);filter()});bindLeadSelection(x)}};['formationFilter','lieuFilter'].forEach(id=>document.querySelector('#'+id).addEventListener('input',()=>{refreshSessionOptions();filter()}));['listSearch','sessionFilter','originFilter'].forEach(id=>document.querySelector('#'+id)?.addEventListener('input',filter));document.querySelector('#selectAllLeads')?.addEventListener('click',()=>{const allSelected=visibleLeadIds.length>0&&visibleLeadIds.every(id=>selectedLeadIds.has(id));visibleLeadIds.forEach(id=>allSelected?selectedLeadIds.delete(id):selectedLeadIds.add(id));document.querySelectorAll('[data-lead-select]').forEach(input=>{input.checked=!allSelected});updateLeadSelectionControls()});document.querySelector('#clearLeadSelection')?.addEventListener('click',()=>{selectedLeadIds.clear();document.querySelectorAll('[data-lead-select]').forEach(input=>{input.checked=false});updateLeadSelectionControls()});document.querySelector('#changeSelectedLeadStatus')?.addEventListener('click',bulkLeadStatusModal);document.querySelector('#deleteSelectedLeads')?.addEventListener('click',bulkLeadDeleteModal);document.querySelectorAll('[data-bulk-message]').forEach(button=>button.addEventListener('click',()=>bulkMessageModal(button.dataset.bulkMessage)));refreshSessionOptions();filter()}
+ let sessionSelect=document.querySelector('#sessionFilter');document.querySelectorAll('[data-status]').forEach(b=>b.onclick=()=>{statusFilter=statusFilter===b.dataset.status?'':b.dataset.status;selectedLeadIds.clear();render()});if(type==='pistes')document.querySelector('#manageStatuses')?.addEventListener('click',statusesModal);const refreshSessionOptions=()=>{if(!sessionSelect)return;const selected=sessionSelect.value,f=document.querySelector('#formationFilter').value,l=document.querySelector('#lieuFilter').value,rows=sessionFilterRows().filter(row=>(!f||row.formation===f)&&(!l||row.lieu===l));sessionSelect.innerHTML='<option value="">Toutes les sessions</option>'+rows.map(row=>`<option value="${esc(sessionFilterValue(row))}">${[row.formation,row.sessionName,row.lieu,row.venue,row.label].filter(Boolean).map(esc).join(' · ')}</option>`).join('');sessionSelect.value=[...sessionSelect.options].some(option=>option.value===selected)?selected:''};const filter=()=>{const cpfView=type==='pistes'&&!dashboardDrilldownState()&&isFolderQueue(statusFilter);let q=document.querySelector('#listSearch').value,f=document.querySelector('#formationFilter').value,l=document.querySelector('#lieuFilter').value,origin=document.querySelector('#originFilter')?.value||'',session=sessionSelect?.value.split(sessionFilterSeparator)||[],x=listContactsForType(type).filter(c=>(!statusFilter||contactHasPipelineStatus(c,statusFilter))&&(!f||c.formation===f)&&(!l||c.lieu===l)&&(!origin||canonicalCrmOrigin(c)===origin)&&(!sessionSelect?.value||(c.formation===session[0]&&(c.lieu||'')===session[1]&&c.dates_formation===session[2]))&&(contactMatchesSearch(c,q)||(cpfView&&c.cpf_folder_id.includes(q.trim()))));if(type==='pistes')x=sortPipelineLeads(x,leadScoreSort);document.querySelector('#resultTable').innerHTML=table(x,{selectable:type==='pistes',scoreSortable:type==='pistes',showCompleteness:type==='pistes',showDespJourney:type==='pistes',cpfView});const count=document.querySelector('#filterResultCount');if(count)count.textContent=`${x.length} ${cpfView?'dossier':'piste'}${x.length>1?'s':''}`;bindRows();if(type==='pistes'){document.querySelector('[data-score-sort]')?.addEventListener('click',()=>{leadScoreSort=nextLeadScoreSortDirection(leadScoreSort);filter()});bindLeadSelection(x)}};['formationFilter','lieuFilter'].forEach(id=>document.querySelector('#'+id).addEventListener('input',()=>{refreshSessionOptions();filter()}));['listSearch','sessionFilter','originFilter'].forEach(id=>document.querySelector('#'+id)?.addEventListener('input',filter));document.querySelector('#selectAllLeads')?.addEventListener('click',()=>{const allSelected=visibleLeadIds.length>0&&visibleLeadIds.every(id=>selectedLeadIds.has(id));visibleLeadIds.forEach(id=>allSelected?selectedLeadIds.delete(id):selectedLeadIds.add(id));document.querySelectorAll('[data-lead-select]').forEach(input=>{input.checked=!allSelected});updateLeadSelectionControls()});document.querySelector('#clearLeadSelection')?.addEventListener('click',()=>{selectedLeadIds.clear();document.querySelectorAll('[data-lead-select]').forEach(input=>{input.checked=false});updateLeadSelectionControls()});document.querySelector('#changeSelectedLeadStatus')?.addEventListener('click',bulkLeadStatusModal);document.querySelector('#deleteSelectedLeads')?.addEventListener('click',bulkLeadDeleteModal);document.querySelectorAll('[data-bulk-message]').forEach(button=>button.addEventListener('click',()=>bulkMessageModal(button.dataset.bulkMessage)));refreshSessionOptions();filter()}
 
 const reservedStatuses=new Set(['A relancer','Disqualifié','Converti']);
 function replaceStatuses(next){S.splice(0,S.length,...next);if(statusFilter&&!S.includes(statusFilter))statusFilter=''}
@@ -1374,7 +1402,7 @@ function calendarPhone(appointment,contact){
 function calendarDossierDetails(contact) {
   if (!contact.id) return '';
   const secondaryBadges = contactPipelineStatuses(contact)
-    .filter(status => status === contact.statut_secondaire || SECONDARY_STATUSES.includes(status))
+    .filter(status => status === contact.statut_secondaire || status === 'Financement FT à vérifier' || SECONDARY_STATUSES.includes(status))
     .map(badge).join('');
   const session = String(contact.dates_formation || '').trim() || 'À préciser';
   const centre = String(contact.lieu || '').trim();
@@ -1566,7 +1594,7 @@ async function showContact(id,initialTab='contactInfoTab'){
 	  </div></details>
   <details class="form-section section-wallet funding-section"><summary><h3>${crmIcon('wallet')}<span>Financement</span></h3><small class="section-ai-summary">${fundingSummary(c)}</small></summary><div class="funding-workspace">
     <section class="funding-card funding-card-cpf"><div class="funding-card-head"><span class="funding-step" aria-hidden="true">01</span><div><h4>CPF et identité numérique</h4><p>Vérifier les droits disponibles et sécuriser l’accès au parcours CPF.</p></div></div><div class="section-fields funding-card-fields"><div class="field full">${selectHtml('cpf','Compte CPF consulté',c)}</div><div class="cpf-declared-values conditional" data-show="cpf-yes"><div class="field"><label>Montant CPF exact disponible (€)</label><input name="cpf_montant" type="number" min="0" step="0.01" value="${esc(c.cpf_montant)}"></div><div class="field"><label>Palier CPF déclaré</label>${cpfTierSelect(c.cpf_palier)}<small class="field-help">Palier CPF déclaré sur META ou par un conseiller ; conservé comme fourchette tant que le montant exact n’est pas confirmé.</small></div></div><div class="funding-identity-fields conditional" data-show="cpf-route">${selectField('identite_creation','Création identité numérique La Poste',c)}<div class="conditional" data-show="identity-created">${selectField('identite_ok','Identité numérique La Poste fonctionnelle',c)}</div></div></div></section>
-    <section class="funding-card funding-card-ft"><div class="funding-card-head"><span class="funding-step" aria-hidden="true">02</span><div><h4>France Travail</h4><p>Préparer la demande puis suivre son avancement et le montant accordé.</p></div></div><div class="section-fields funding-card-fields">${selectField('inscrit_ft','Inscrit à France Travail',c)}<div class="field full">${selectHtml('financement_ft','Souhaite un financement France Travail',c)}</div><div class="field full conditional" data-show="ft-relevant"><label>Statut réel de la demande France Travail</label><select name="statut_demande_financement_ft"><option value="">Non renseigné</option>${[['aucune_demande','Aucune demande'],['a_preparer','À préparer'],['transmise','Transmise'],['en_cours_instruction','En cours d’instruction'],['acceptee','Acceptée'],['refusee','Refusée'],['annulee','Annulée']].map(([v,l])=>`<option value="${v}" ${c.statut_demande_financement_ft===v?'selected':''}>${l}</option>`).join('')}</select><small class="field-help">Le statut réel prévaut sur la simple intention déclarée.</small></div><div class="field conditional" data-show="ft-accepted"><label>Montant accordé par France Travail (€)</label><input name="montant_accorde_ft" type="number" min="0" step="0.01" value="${esc(c.montant_accorde_ft)}"><small class="field-help">À renseigner uniquement après confirmation de l’accord.</small></div></div></section>
+    <section class="funding-card funding-card-ft"><div class="funding-card-head"><span class="funding-step" aria-hidden="true">02</span><div><h4>France Travail</h4><p>Préparer la demande puis suivre son avancement et le montant accordé.</p></div></div><div class="section-fields funding-card-fields">${selectField('inscrit_ft','Inscrit à France Travail',c)}<div class="field full">${selectHtml('financement_ft','Souhaite un financement France Travail',c)}</div><div class="field full conditional" data-show="ft-relevant"><label>Suivi France Travail dans le CRM</label><select name="statut_demande_financement_ft"><option value="">Non renseigné</option>${[['aucune_demande','Aucune demande'],['a_preparer','À préparer'],['transmise','Transmise'],['en_cours_instruction','Déclarée en cours'],['acceptee','Acceptée'],['refusee','Refusée'],['annulee','Annulée']].map(([v,l])=>`<option value="${v}" ${c.statut_demande_financement_ft===v?'selected':''}>${l}</option>`).join('')}</select><small class="field-help">Seule une demande confirmée par Intégrale EDOF est comptée en cours d’instruction.</small></div><div class="field conditional" data-show="ft-accepted"><label>Montant accordé par France Travail (€)</label><input name="montant_accorde_ft" type="number" min="0" step="0.01" value="${esc(c.montant_accorde_ft)}"><small class="field-help">À renseigner uniquement après confirmation de l’accord.</small></div></div></section>
     <section class="funding-card funding-card-personal conditional" data-show="personal-financing"><div class="funding-card-head"><span class="funding-step" aria-hidden="true">03</span><div><h4>Paiement personnel</h4><p id="personalPaymentDescription">Confirmer la capacité à couvrir tout ou partie du reste à charge.</p></div></div><div class="section-fields funding-card-fields"><div class="field full">${selectHtml('financement_perso_possible','Peut financer personnellement tout ou partie du reste à charge',c)}</div><div class="field full conditional" data-show="personal-remainder"><label id="personalRemainderLabel">Le candidat financera-t-il personnellement le reste à charge exact ?</label><div class="binary-choice" role="radiogroup" aria-labelledby="personalRemainderLabel"><label><input type="radio" name="reste_a_charge_perso" value="OUI" ${c.reste_a_charge_perso==='OUI'?'checked':''}>OUI</label><label><input type="radio" name="reste_a_charge_perso" value="NON" ${c.reste_a_charge_perso==='NON'?'checked':''}>NON</label></div><small class="field-help">Cette confirmation porte sur le montant exact calculé par le CRM.</small></div></div></section>
   </div></details>${metaAnswersSection(c)}
 	  </div></section><details class="card form-section section-activity tracking-details"><summary><h3 class="tracking-card-head">${crmIcon('activity')}<span>Suivi</span></h3><small class="section-ai-summary">Origine, attribution et valeur commerciale</small></summary><section class="tracking-card" id="trackingCard"><div class="tracking-card-toolbar"><span>Informations de suivi</span><button type="button" class="tracking-expand" id="trackingExpand" aria-label="Agrandir le suivi" aria-expanded="false" title="Agrandir le suivi">⛶</button></div><div class="section-fields"><div class="field"><label>Origine</label><select name="origine"><option></option>${['Google Ads','Google','Site internet','Simulateur VAE','Réseaux sociaux','CPF','Mon Compte Formation','FT','POEI','Secrétariat','Formulaire abandonné','Ajout manuel','Autre','Calendly'].filter(x=>x!=='Google Ads'||crmOriginHasGclid(c)).map(x=>`<option ${c.origine===x?'selected':''}>${x}</option>`).join('')}</select></div>${contactTrackingClickFields(c)}</div></section></details></div><aside class="contact-side-column"><section class="card calendly-card" id="calendlyCard"><div class="card-head calendly-card-head"><div class="calendly-title"><span class="calendly-title-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3v3m10-3v3M4.5 9.5h15M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg></span><div><h2>Rendez-vous Calendly</h2><small>Prochains rendez-vous et historique complet</small></div></div><button class="btn calendly-refresh" id="syncCalendlyBtn" hidden aria-hidden="true">Actualiser</button><span class="sync-status" id="calendlySyncStatus">Synchronisation automatique…</span></div><div class="appointment-list" id="appointmentList"><div class="activity-empty">Recherche des rendez-vous de cette personne…</div></div><div id="calendlyIntegration"></div></section>${vaeEligibilityCard(c)}<section class="card integration-score-card" id="integrationScoreCard"></section></aside></form></div><section class="wedof-panel" id="contactWedofPanel" role="tabpanel" aria-labelledby="contactWedofTab" hidden><div class="wedof-skeleton" aria-label="Chargement Intégrale EDOF"><i></i><i></i><i></i></div></section>${isDespVae(c)?`<section class="wedof-panel" id="contactVaePanel" role="tabpanel" aria-labelledby="contactVaeTab" hidden><section class="card vae-card vae-loading" id="vaeTrackingPanel" aria-live="polite"><div class="vae-head"><div><h2>Suivi du dossier VAE</h2><small>Données Gestion Stagiaires en lecture seule</small></div></div><div class="vae-state">Récupération du suivi VAE…</div></section></section>`:''}${C.external_meta?'':'<section class="wedof-panel dossier-panel" id="contactDossierPanel" role="tabpanel" aria-labelledby="contactDossierTab" hidden></section>'}<section class="wedof-panel contact-activity-panel" id="contactActivityPanel" role="tabpanel" aria-labelledby="contactActivityTab" hidden><section class="card activity-card"><div class="card-head"><h2>Journal d’activités</h2></div><div class="feed" id="activityFeed">${feed(c)}</div><section class="publications-card activity-publications-panel" id="activityPublicationsPanel" hidden><div class="card-head"><div><h2>Publications</h2><small>Fil d’actualité interne de la piste</small></div></div><div class="feed activity-publication-feed" id="publicationFeed">${feed(c,true,'publication')}</div><div class="publication-compose"><textarea id="publicationText" placeholder="Écrire une publication… (Entrée pour publier, Maj + Entrée pour une nouvelle ligne)"></textarea><div class="publication-compose-actions"><button class="btn" id="rephrasePublication" type="button">✦ Reformuler avec l’IA</button><button class="btn blue" id="publishBtn" type="button">Publier</button></div></div></section></section></section><section class="wedof-panel" id="contactRelancePanel" role="tabpanel" aria-labelledby="contactRelanceTab" hidden>${relanceTracking(c)}</section>`;
@@ -2128,9 +2156,14 @@ const wedofFranceTravailLabels={
  annulee:'Annulé',
 };
 function wedofFranceTravailStatus(p){
+ // Only the native directory provides the complete FT list. A cached
+ // solicitation can outlive a dossier's departure from that list.
+ const listed=p?.provider==='integrale_edof'&&p.externalId&&ftPendingFolders!==null;
+ if(listed&&ftPendingIds.has(String(p.externalId)))return'en_cours_instruction';
  const decisions=wedofFtSolicitationDecisions(p).sort((a,b)=>b.submitted-a.submitted||b.returned-a.returned),latest=decisions[0];
  if(!latest||decisions.some(item=>item.status!==latest.status&&((item.submitted===latest.submitted&&item.returned===latest.returned)||(!item.submitted&&!item.returned))))return'';
- return{refused:'refusee',rejected:'refusee',refuse:'refusee',accepted:'acceptee',approved:'acceptee',cancelled:'annulee',canceled:'annulee',pending:'en_cours_instruction',submitted:'en_cours_instruction',waiting:'en_cours_instruction',inprogress:'en_cours_instruction',waitingacceptation:'en_cours_instruction'}[latest.status]||'';
+ const status={refused:'refusee',rejected:'refusee',refuse:'refusee',accepted:'acceptee',approved:'acceptee',cancelled:'annulee',canceled:'annulee',pending:'en_cours_instruction',submitted:'en_cours_instruction',waiting:'en_cours_instruction',inprogress:'en_cours_instruction',waitingacceptation:'en_cours_instruction'}[latest.status]||'';
+ return listed&&status==='en_cours_instruction'?'':status;
 }
 const wedofHasExplicitSolicitationRefusal=p=>wedofFranceTravailStatus(p)==='refusee';
 function wedofMainStatusLabel(p){const ftStatus=wedofFranceTravailStatus(p),state=wedofState(p);if(ftStatus==='en_cours_instruction')return'En cours d’instruction France Travail';if(wedofNormalizeCode(state)==='validated')return'En attente d’acceptation du candidat';return wedofLabel(state)}
@@ -2186,16 +2219,31 @@ function contactWedofStatusDetails(resources=[],c={}){
  const latest=wedofLatestResource(resources);
  if(!latest)return null;
  const payload=latest.payload||{},state=wedofNormalizeCode(wedofState(payload))||'unknown',ftStatus=wedofFranceTravailStatus(payload);
- const persistedFtRefusal=c.statut_demande_financement_ft_source==='manual'&&c.statut_demande_financement_ft==='refusee';
  if(!contactExcludesFranceTravail(c)){
-  if(persistedFtRefusal||ftStatus==='refusee')return{state:'ft-refused',label:'CPF - Demande FT refusée',tone:'danger'};
+  if(ftStatus==='refusee')return{state:'ft-refused',label:'CPF - Demande FT refusée',tone:'danger'};
   if(ftStatus==='en_cours_instruction')return{state:'ft-pending',label:'CPF - Demande financement FT en cours',tone:'orange'};
  }
  return{state,...(wedofContactHeaderStatuses[state]||{label:`CPF - ${wedofMainStatusLabel(payload)||'Statut inconnu'}`,tone:'neutral'})};
 }
 function contactWedofStatusMarkup(resources=[],c={}){const details=contactWedofStatusDetails(resources,c);return details?`<span class="contact-wedof-status ${details.tone}" id="contactWedofStatus" aria-label="Statut Intégrale EDOF : ${esc(details.label)}">${esc(details.label)}</span>`:'<span class="contact-wedof-status" id="contactWedofStatus" hidden></span>'}
 function renderContactWedofStatus(c,resources=[]){const latest=wedofLatestResource(resources),cpfStatus=latest?wedofNormalizeCode(wedofState(latest.payload||{})):'';c.cpf_status=cpfStatus;mergeContactInStore(c.id,{cpf_status:cpfStatus});const current=document.querySelector('#contactWedofStatus');if(current)current.outerHTML=contactWedofStatusMarkup(resources,c)}
-function updateFundingBadges(c,resources=[]){const root=document.querySelector('#fundingBadges');if(!root)return;const funding=wedofFundingSummary(resources),ftSelected=c.financement_ft==='OUI'&&!contactExcludesFranceTravail(c),manualFt=ftSelected&&c.statut_demande_financement_ft_source==='manual'?c.statut_demande_financement_ft:'';const tags=[];const automaticFt=ftSelected?(funding.latest?(funding.ft||''):(c.statut_demande_financement_ft||'a_preparer')):'';const ftStatus=manualFt==='en_cours_instruction'&&funding.ft==='refusee'?'refusee':manualFt||automaticFt;if(ftStatus){const statuses={a_preparer:'Demande FT à préparer',transmise:'Demande FT transmise',en_cours_instruction:'Demande FT en cours d’instruction',acceptee:'Demande FT acceptée',refusee:'Demande FT refusée',annulee:'Demande FT annulée'},icons={acceptee:'✓',refusee:'!',annulee:'!',en_cours_instruction:'↻'};tags.push(`<span class="funding-badge ft ${ftStatus}"><i>${icons[ftStatus]||'↻'}</i> ${statuses[ftStatus]||statuses.a_preparer}</span>`)}root.innerHTML=tags.join('');root.hidden=!tags.length}
+function updateFundingBadges(c,resources=[]){
+ const root=document.querySelector('#fundingBadges');
+ if(!root)return;
+ const funding=wedofFundingSummary(resources);
+ const ftSelected=c.financement_ft==='OUI'&&!contactExcludesFranceTravail(c);
+ const local=ftSelected?c.statut_demande_financement_ft:'';
+ const manual=c.statut_demande_financement_ft_source==='manual';
+ const confirmed=c.id&&ftPendingContacts.has(String(c.id));
+ let status=ftSelected?(funding.ft||(manual?local:funding.latest?'':local||'a_preparer')):'';
+ if(confirmed)status='en_cours_instruction';
+ else if(status==='en_cours_instruction'&&funding.ft!=='en_cours_instruction')status='a_verifier';
+ const labels={a_preparer:'Demande FT à préparer',transmise:'Demande FT transmise',en_cours_instruction:'Demande FT en cours d’instruction · Intégrale EDOF',a_verifier:'Financement FT à vérifier · Saisie CRM',acceptee:'Demande FT acceptée',refusee:'Demande FT refusée',annulee:'Demande FT annulée'};
+ const icons={acceptee:'✓',refusee:'!',annulee:'!',a_verifier:'!'};
+ const tone=labels[status]?status:'a_preparer';
+ root.innerHTML=status?`<span class="funding-badge ft ${tone}"><i>${icons[tone]||'↻'}</i> ${labels[tone]}</span>`:'';
+ root.hidden=!status;
+}
 function refreshFundingBadges(c){updateFundingBadges(c)}
 const wedofLink=(href,label)=>{let url;try{url=new URL(href)}catch{return ''}return ['https:','http:'].includes(url.protocol)&&!/(?:^|\.)wedof\.(?:fr|com)\.?$/i.test(url.hostname)?`<a class="wedof-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`:''};
 function updateWedofTabCount(count,tab=document.querySelector('#contactWedofTab')){const badge=tab?.querySelector('.wedof-tab-count');if(!badge)return;badge.hidden=false;badge.textContent=count;badge.setAttribute('aria-label',`${count} dossier${count>1?'s':''} Intégrale EDOF lié${count>1?'s':''}`)}
@@ -3335,6 +3383,7 @@ async function loadCrmWorkspace(){
   ? await api(`/api/crm/bootstrap?section=${encodeURIComponent(C.section)}`)
   : await api(`/api/crm/bootstrap?section=${encodeURIComponent(C.section)}&view=workspace`);
  contacts=snapshot.contacts||[];
+ setFtPendingFolders(snapshot.ft_pending_folders??null);
  cpfPendingFolders=snapshot.cpf_pending_folders??null;
  cpfHiddenFolders=snapshot.cpf_hidden_folders||[];
  if(snapshot.templates || C.external_meta){
@@ -3476,7 +3525,7 @@ function scheduleCrmRefresh(delay=CRM_REFRESH_INTERVAL_MS){clearTimeout(crmRefre
 function refreshPipelineQueues(){
  if(C.section!=='pistes'||new URLSearchParams(location.search).has('fiche'))return;
  const activeContacts=crmActiveContacts();
- for(const status of [CPF_PENDING_PIPELINE_STATUS,'A relancer',MISSING_RELANCE_PIPELINE_STATUS]){
+ for(const status of [CPF_PENDING_PIPELINE_STATUS,FT_PENDING_PIPELINE_STATUS,FT_REVIEW_PIPELINE_STATUS,'A relancer',MISSING_RELANCE_PIPELINE_STATUS]){
   const count=document.querySelector(`[data-status="${status}"] b`);
   if(count)count.textContent=pipelineStatusCount(activeContacts,status);
  }
@@ -3505,7 +3554,7 @@ async function refreshCrmSnapshot(){
   if(section!==C.section||id!==new URLSearchParams(location.search).get('fiche'))return;
   if(snapshot.unchanged){refreshDashboardToday();crmUpdateRevision=snapshot.revision||'';lastCrmRefreshAt=Date.now();return}
   const updates=snapshot.contacts||[];
-  const pipelineContactChanged=updates.some(update=>['cpf_status','relance_date','statut','statut_secondaire'].some(field=>Object.prototype.hasOwnProperty.call(update,field)&&contactInStore(update.id)?.[field]!==update[field]));
+  const pipelineContactChanged=updates.some(update=>['cpf_status','relance_date','statut','statut_secondaire','statut_demande_financement_ft','financement_ft'].some(field=>Object.prototype.hasOwnProperty.call(update,field)&&contactInStore(update.id)?.[field]!==update[field]));
   const hasAppointments=Array.isArray(snapshot.appointments);
   if(snapshot.delta&&hasAppointments){
    const merged=new Map(crmAppointments.map(item=>[String(item.id),item]));
@@ -3527,7 +3576,7 @@ async function refreshCrmSnapshot(){
    contacts=fresh.map(summary=>{
     const detail=detailed.get(String(summary.id));
     if(!detail)return summary;
-    const merged={...summary,...detail,cpf_status:summary.cpf_status,relance_date:summary.relance_date,statut:summary.statut,statut_secondaire:summary.statut_secondaire};
+    const merged={...summary,...detail,cpf_status:summary.cpf_status,relance_date:summary.relance_date,statut:summary.statut,statut_secondaire:summary.statut_secondaire,financement_ft:summary.financement_ft,statut_demande_financement_ft:summary.statut_demande_financement_ft,statut_demande_financement_ft_source:summary.statut_demande_financement_ft_source};
     delete merged._summary;
     return merged;
    });
@@ -3537,6 +3586,8 @@ async function refreshCrmSnapshot(){
    JSON.stringify(snapshot.cpf_pending_folders)!==JSON.stringify(cpfPendingFolders);
   const hiddenChanged=!staleVisibility&&Object.hasOwn(snapshot,'cpf_hidden_folders')&&
    JSON.stringify(snapshot.cpf_hidden_folders)!==JSON.stringify(cpfHiddenFolders);
+  const ftChanged=Array.isArray(snapshot.ft_pending_folders)&&JSON.stringify(snapshot.ft_pending_folders)!==JSON.stringify(ftPendingFolders);
+  if(ftChanged)setFtPendingFolders(snapshot.ft_pending_folders);
   if(foldersChanged)cpfPendingFolders=snapshot.cpf_pending_folders;
   if(hiddenChanged)cpfHiddenFolders=snapshot.cpf_hidden_folders;
   if(snapshot.selected)mergeContactInStore(snapshot.selected.id,snapshot.selected);
@@ -3551,9 +3602,14 @@ async function refreshCrmSnapshot(){
   }
   updateLeadCount();
   updateVisibleAppointmentData();
-  if(membershipChanged||pipelineContactChanged||foldersChanged||hiddenChanged)refreshPipelineQueues();
+  if(membershipChanged||pipelineContactChanged||foldersChanged||hiddenChanged||ftChanged)refreshPipelineQueues();
   const current=id?contactInStore(id):null;
   if(current){
+   if(ftChanged){
+    updateFundingBadges(current);
+    const step=document.querySelector('[data-secondary-step="Financement FT en cours"]');
+    if(step)step.textContent=ftPendingContacts.has(String(current.id))?FT_PENDING_PIPELINE_STATUS:FT_REVIEW_PIPELINE_STATUS;
+   }
    renderContactAppointmentSummary(current);
    if(selectedAppointmentsChanged&&document.querySelector('#appointmentList'))void loadCalendlyAppointments(current);
    const feedRoot=document.querySelector('#activityFeed'),filterRoot=document.querySelector('#activityFilters'),pubRoot=document.querySelector('#publicationFeed'),refreshActivity=()=>filterRoot?.dispatchEvent(new Event('crm:refresh'));

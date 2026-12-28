@@ -34,6 +34,7 @@ import secretariat_booking_answers as booking_answers
 import training_information_sms
 import sys
 import crm_callback_email
+import crm_edof_ft
 import crm_callback_notifications
 from crm_team_contacts import AURELIE_NAME, TEAM_CONTACTS, team_member_name
 from crm_read_cache import LastProjection, UpdateSnapshots
@@ -10071,7 +10072,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261228-rappels-email-1"
+CRM_ASSET_VERSION = "20261228-edof-ft-1"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
@@ -16995,9 +16996,15 @@ def _edof_sync_requests():
     page = 1
     folder_ids = set()
     expected_total = None
+    ft_snapshot = None
     started = time.time()
     while True:
-        payload, headers = _wedof_request("/dossiers", params={"scope": "requests", "page": page})
+        params = {"scope": "requests", "page": page}
+        if page == 1:
+            params["include_ft"] = "1"
+        payload, headers = _wedof_request("/dossiers", params=params)
+        if page == 1 and isinstance(payload, dict):
+            ft_snapshot = payload.get("ft_pending")
         items = _wedof_items(payload)
         total = int(headers["X-Total-Count"])
         page_ids = {str(item.get("externalId", "")) for item in items}
@@ -17033,6 +17040,16 @@ def _edof_sync_requests():
             ON CONFLICT(sync_key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
             WHERE CAST(wedof_sync_state.updated_at AS REAL) <= CAST(excluded.updated_at AS REAL)
         """, (json.dumps(sorted(folder_ids)), str(started)))
+        crm_edof_ft.publish(db, ft_snapshot, started)
+
+
+def _crm_ft_pending_folders(section):
+    if not os.path.exists(_wedof_db_path()):
+        return None
+    return crm_edof_ft.pending_folders(
+        _wedof_connect, details=section == "pistes", training=_wedof_crm_training,
+        date_range=lambda start, end: _wedof_date_range_label(_wedof_date(start), _wedof_date(end)),
+    )
 
 
 def _crm_cpf_folder_lists(data):
@@ -19552,6 +19569,7 @@ def crm_contact_updates():
             "statut": contact.get("statut"),
             "statut_secondaire": contact.get("statut_secondaire", ""),
             "cpf_status": wedof_cpf_states.get(str(contact.get("id") or ""), ""),
+            **({"financement_ft": contact.get("financement_ft", "")} if workspace and section == "pistes" else {}),
             "relance_date": contact.get("relance_date", ""),
             "statut_demande_financement_ft": contact.get(
                 "statut_demande_financement_ft", ""
@@ -19580,6 +19598,8 @@ def crm_contact_updates():
     }
     if section == "pistes":
         payload.update(_crm_cpf_folder_lists(data))
+    if workspace or section == "pistes":
+        payload["ft_pending_folders"] = _crm_ft_pending_folders(section)
     if section == "demandes-rappel":
         payload["callback_requests"] = _crm_callback_requests_payload(data)
     if delta:
@@ -22241,6 +22261,8 @@ def crm_bootstrap():
     payload = {
         "contacts": contacts,
         **(_crm_cpf_folder_lists(data) if section == "pistes" else {}),
+        **({"ft_pending_folders": _crm_ft_pending_folders(section)}
+           if workspace or section == "pistes" else {}),
         "formation_sessions": _crm_contact_sessions(data, include_internal=True),
         "withdrawn_session_filters": crm_managed_sessions.withdrawn_contact_filters(contacts, catalogue, _session_date_range),
         "notifications": _crm_notifications_payload(

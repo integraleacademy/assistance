@@ -19,6 +19,7 @@ def test_native_pipeline_exclude_meta_preserves_filters_and_selection():
     def section(start, end):
         return source[source.index(start):source.index(end, source.index(start))]
     native = "\n".join([
+        section("const FT_PENDING_PIPELINE_STATUS=", "let cpfPendingFolders="),
         section("const crmOriginFilterValues=", "const dashboardHasContact="),
         section("function listContactsForType(", "const bulkDisqualificationReasons="),
         section("function bindList(type){", "const reservedStatuses="),

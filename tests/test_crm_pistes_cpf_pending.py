@@ -124,7 +124,7 @@ def test_pipeline_snapshots_follow_complete_request_list(cpf_client, monkeypatch
     total = 3
 
     def source(path, *, params):
-        assert path == "/dossiers" and params == {"scope": "requests", "page": 1}
+        assert path == "/dossiers" and params == {"scope": "requests", "page": 1, "include_ft": "1"}
         return {"items": items}, {"X-Total-Count": str(total)}
 
     monkeypatch.setattr(application, "_wedof_request", source)
@@ -170,7 +170,7 @@ def test_team_can_hide_and_restore_one_folder_across_syncs(cpf_client, monkeypat
             for i in range(3)]
 
     def directory(path, *, params):
-        assert (path, params) == ("/dossiers", {"scope": "requests", "page": 1})
+        assert (path, params) == ("/dossiers", {"scope": "requests", "page": 1, "include_ft": "1"})
         return {"items": rows}, {"X-Total-Count": str(len(rows))}
 
     monkeypatch.setattr(application, "_wedof_request", directory)
@@ -224,6 +224,55 @@ def test_team_can_hide_and_restore_one_folder_across_syncs(cpf_client, monkeypat
     assert "cpf_hidden_folders" not in other.get("/api/crm/bootstrap?section=contacts").json
 
 
+def test_official_ft_list_is_independent_of_manual_followups_and_tolerates_incomplete_sync(cpf_client, monkeypatch):
+    crm = cpf_client.post("/api/crm/contacts", json={
+        "prenom": "Test", "nom": "Exemple", "force_create": True,
+    }).json
+    cpf_client.patch("/api/crm/contacts/" + crm["id"], json={
+        "statut_secondaire": "Financement FT en cours", "financement_ft": "OUI",
+    })
+    with application._wedof_connect() as db:
+        for folder in ("123456", "123457"):
+            db.execute("INSERT INTO wedof_resources VALUES (?,?,?,?,?)",
+                       ("registrationFolder", folder, '{"state":"validated"}', None, "now"))
+            db.execute("INSERT INTO wedof_contact_links VALUES (?,?,?,?,?,?,?)",
+                       (crm["id"], "registrationFolder", folder, "", "stable", "now", "now"))
+    before = copy.deepcopy(application.load_data()["crm_contacts"])
+    url = "/api/crm/bootstrap?section=pistes&view=workspace"
+    updates = "/api/crm/contacts/updates?section=pistes&view=workspace&delta=1"
+    assert cpf_client.get(url).json["ft_pending_folders"] is None
+    data = {"items": []}
+    def request(path, *, params):
+        assert path == "/dossiers" and params == {"scope": "requests", "page": 1, "include_ft": "1"}
+        return data, {"X-Total-Count": "0"}
+    monkeypatch.setattr(application, "_wedof_request", request)
+    def sync(rows, total):
+        data["ft_pending"] = {"folders": rows, "total": total}
+        application._edof_sync_requests()
+        return cpf_client.get(url).json["ft_pending_folders"]
+    def item(number):
+        return {"folder_id": number, "first_name": "Test", "last_name": "Exemple", "title": "DESP VAE",
+                "session_start_date": "2027-01-25", "session_end_date": "2027-02-08"}
+    confirmed = sync([item("123456"), item("123457"), item("123458")], 3)
+    assert {r["folder_id"]: r["contact_id"] for r in confirmed} == {
+        "123456": crm["id"], "123457": crm["id"], "123458": None}
+    assert all(r["desp_type"] == "VAE" and r["edof_url"].endswith("tab=ft&folder=" + r["folder_id"])
+               for r in confirmed)
+    compact = cpf_client.get("/api/crm/bootstrap?section=contacts&view=workspace").json["ft_pending_folders"]
+    assert all(set(r) == {"contact_id", "folder_id"} for r in compact)
+    first = cpf_client.get(updates).json
+    assert first["ft_pending_folders"] == confirmed
+    assert sync([], 1) == confirmed
+    assert sync([item("123456"), item("123456")], 2) == confirmed
+    assert sync([item("wrong")], 1) == confirmed
+    del data["ft_pending"]
+    application._edof_sync_requests()
+    assert cpf_client.get(url).json["ft_pending_folders"] == confirmed
+    assert sync([], 0) == []
+    assert cpf_client.get(updates + "&cursor=" + first["cursor"]).json["ft_pending_folders"] == []
+    assert application.load_data()["crm_contacts"] == before
+
+
 def test_pipeline_counts_folders_and_refreshes_even_when_no_contact_changes():
     node = shutil.which("node")
     if not node:
@@ -237,6 +286,7 @@ def test_pipeline_counts_folders_and_refreshes_even_when_no_contact_changes():
     production = "\n".join([
         (ROOT / "static/crm_appointment_state.js").read_text(encoding="utf-8"),
         section("const isActiveLead=", "const manualNextActionValue="),
+        section("function contactExcludesFranceTravail(", "function wedofFtSolicitationDecisions("),
         section("const badge=", "const vaeEligibilityQuestions="),
         section("function listOriginTone(", "const dashboardPeriods="),
         section("function listContactsForType(", "function listPage("),
@@ -335,6 +385,32 @@ const api=async(url,options)=>{
  assert.ok(render(input.rows).includes('Aucun dossier CPF'));
  statusFilter='';assert.deepEqual(listContactsForType('pistes').map(c=>c.id),['three']);
  assert.equal(JSON.stringify(contacts),initial);
+ statusFilter=FT_PENDING_PIPELINE_STATUS;
+ const manual={id:'manual',statut:'A relancer',statut_secondaire:statusFilter,financement_ft:'OUI',
+  statut_demande_financement_ft:'en_cours_instruction',statut_demande_financement_ft_source:'manual',
+  relance_date:'2027-01-04'};
+ contacts.push(manual);
+ const saved=JSON.stringify(manual);
+ assert.equal(pipelineStatusCount(active(),statusFilter),'—');
+ interceptRead={delta:true,ft_pending_folders:[folder('100001','three')]};
+ await refreshCrmSnapshot();
+ assert.equal(pipelineStatusCount(active(),statusFilter),1);
+ assert.equal(pipelineStatusCount(active(),FT_REVIEW_PIPELINE_STATUS),1);
+ assert.deepEqual(input.rows.map(r=>r.id),['three']);
+ assert.equal(contactHasPipelineStatus(manual,statusFilter),false);
+ assert.equal(contactHasPipelineStatus(manual,'A relancer'),true);
+ assert.doesNotMatch(render(input.rows),/data-cpf-hide/);
+ interceptRead={delta:true,ft_pending_folders:[folder('100001','manual'),folder('100002','manual'),folder('100003',null)]};
+ await refreshCrmSnapshot();
+ assert.equal(pipelineStatusCount(active(),statusFilter),3);
+ assert.equal(pipelineStatusCount(active(),FT_REVIEW_PIPELINE_STATUS),0);
+ assert.deepEqual(input.rows.map(r=>r.id),['manual','manual',undefined]);
+ assert.match(render(input.rows),/Dossier 100003/);
+ interceptRead={delta:true,ft_pending_folders:[]};
+ await refreshCrmSnapshot();
+ assert.equal(pipelineStatusCount(active(),statusFilter),0);
+ assert.equal(pipelineStatusCount(active(),FT_REVIEW_PIPELINE_STATUS),1);
+ assert.equal(JSON.stringify(manual),saved);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20)

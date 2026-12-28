@@ -663,13 +663,18 @@ def test_legacy_cpf_badge_is_removed_below_converted_stage():
     script = r"""
 const assert=require('node:assert/strict');
 const root={innerHTML:'stale',hidden:false};
+const ftPendingContacts=new Set(['confirmed']);
 const document={querySelector:()=>root};
 const wedofFundingSummary=resources=>resources.length?{latest:resources[0],cpf:'validated',ft:''}:{latest:null,cpf:'',ft:''};
 """ + funding_guard + helper + r"""
 updateFundingBadges({cpf:'OUI',financement_ft:'NON'},[{payload:{state:'validated'}}]);
 assert.equal(root.innerHTML,'');
 assert.equal(root.hidden,true);
-updateFundingBadges({financement_ft:'OUI',statut_demande_financement_ft:'en_cours_instruction'},[]);
+const local={id:'manual',financement_ft:'OUI',statut_demande_financement_ft_source:'manual',statut_demande_financement_ft:'en_cours_instruction'};
+updateFundingBadges(local,[{payload:{state:'validated'}}]);
+assert.match(root.innerHTML,/FT à vérifier/);
+assert.doesNotMatch(root.innerHTML,/en cours d’instruction/);
+updateFundingBadges({...local,id:'confirmed'},[]);
 assert.match(root.innerHTML,/Demande FT en cours d’instruction/);
 assert.equal(root.hidden,false);
 updateFundingBadges({financement_ft:'OUI',statut_secondaire:'C2P en cours',statut_demande_financement_ft:'refusee'},[]);
