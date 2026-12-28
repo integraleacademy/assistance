@@ -7,16 +7,29 @@ delivery stays blocked for verification, rather than risking a duplicate mail.
 import copy
 import json
 import re
+from datetime import date, datetime
 
 from flask import g, jsonify, render_template, request
 from crm_team_contacts import reply_team_contacts
+from secretariat_calls import PARIS
 
 
 SIGNATURE = "Cassandre MENARD\nResponsable commerciale – Intégrale Academy\n04 22 47 07 68\ncassandre@integraleacademy.com"
 SECRETARIAT_SIGNATURE = "Le secrétariat – Intégrale Academy\n04 22 47 07 68\nhttps://www.integraleacademy.com"
 ACK_SUBJECT = "Nous avons bien reçu votre demande"
+CLOSURE_NOTICE = "Nos bureaux sont actuellement fermés. Nous serons de retour le lundi 4 janvier 2027."
 REPLY_INTRO = "Je me permets de revenir vers vous suite à votre conversation téléphonique avec notre secrétariat."
 REPLY_CLOSING = "Je vous souhaite une agréable journée.\n\nBien cordialement,"
+
+
+def closure_notice(created_at=None):
+    """Use the Paris intake date for receipts, even if delivery crosses midnight."""
+    try:
+        when = datetime.fromisoformat(created_at) if created_at else datetime.now(PARIS)
+    except (TypeError, ValueError):
+        when = datetime.now(PARIS)
+    day = when.astimezone(PARIS).date() if when.tzinfo else when.date()
+    return CLOSURE_NOTICE if date(2026, 12, 23) <= day <= date(2027, 1, 3) else ""
 
 
 def valid_email(value):
@@ -76,6 +89,7 @@ def render_mail(subject, body, *, acknowledgement=False, booking=None):
                            paragraphs=content.split("\n\n") if content else [],
                            closing_paragraphs=closing.split("\n\n") if closing else [],
                            acknowledgement=acknowledgement,
+                           closure_ack=acknowledgement and CLOSURE_NOTICE in body,
                            booking=booking)
 
 
@@ -109,7 +123,7 @@ def booking_selection(legacy, payload):
             "url": course.get("calendly") or legacy.SECRETARIAT_GENERIC_CALENDLY_URL}
 
 
-def compose_reply(name, content):
+def compose_reply(name, content, notice=""):
     """Keep the agreed opening and closing deterministic on generated drafts only."""
     content = re.sub(r"^\s*Bonjour[^\n]*[\n]+", "", content, flags=re.I).strip()
     content = content.replace(REPLY_INTRO, "").strip()
@@ -119,7 +133,9 @@ def compose_reply(name, content):
     if not content:
         raise ValueError("Le brouillon ne contient aucune réponse.")
     greeting = f"Bonjour {name}," if name else "Bonjour,"
-    return "\n\n".join(part for part in (greeting, REPLY_INTRO, content, REPLY_CLOSING) if part)
+    if notice and notice in content:
+        notice = ""
+    return "\n\n".join(part for part in (greeting, REPLY_INTRO, notice, content, REPLY_CLOSING) if part)
 
 
 def _touch(legacy, entry):
@@ -176,9 +192,15 @@ def acknowledge(legacy, request_id):
         contact = legacy._crm_callback_request_contact(data, entry)
         address = recipient(entry, contact)
         name = legacy._crm_format_first_name(entry.get("prenom") or (contact or {}).get("prenom") or "")
+        notice = closure_notice(entry.get("created_at"))
+        follow_up = (
+            f"{notice}\n\nVotre demande de rappel a bien été transmise à notre équipe, qui vous recontactera après la réouverture."
+            if notice else
+            "Je vous informe que je viens de transmettre votre demande à un membre de notre équipe qui reviendra vers vous dans les meilleurs délais."
+        )
         body = (f"Bonjour {name}," if name else "Bonjour,") + (
             "\n\nJe fais suite à notre conversation téléphonique."
-            "\n\nJe vous informe que je viens de transmettre votre demande à un membre de notre équipe qui reviendra vers vous dans les meilleurs délais."
+            f"\n\n{follow_up}"
             "\n\nNous vous remercions pour votre confiance et nous vous souhaitons une excellente journée."
             "\n\nBien cordialement,"
         )
@@ -333,6 +355,10 @@ def register(legacy):
             "N’expose pas de note interne. Si une information manque, demande une précision utile ou indique que l’équipe reviendra vers la personne après vérification. "
             "Un souhait de session n’est pas une inscription confirmée. Ne promets pas de délai précis sans consigne explicite."
         )
+        notice = closure_notice()
+        if notice:
+            system += (f" L’application insère déjà ce paragraphe dans la réponse : « {notice} » "
+                       "Ne le répète pas et ne promets pas de rappel avant la réouverture.")
         stage = "context"
         try:
             course = legacy._secretariat_ai_context(code) if code in legacy.SECRETARIAT_FORMATIONS else None
@@ -347,7 +373,7 @@ def register(legacy):
             if not isinstance(generated, dict):
                 raise ValueError("Invalid response")
             subject, body = _validate_message(generated)
-            body = compose_reply(name, body)
+            body = compose_reply(name, body, notice)
             stage = "render"
             return jsonify(subject=subject, body=body, html=render_mail(subject, body))
         except Exception as exc:
@@ -386,6 +412,10 @@ def register(legacy):
             return jsonify(error=str(exc)), 400
         address = str(payload.get("recipient") or "").strip()
         operation = str(payload.get("operation_id") or "")
+        # Older tabs only offered the combined send-and-close action.
+        mark_processed = payload.get("mark_processed", True)
+        if not isinstance(mark_processed, bool):
+            return jsonify(error="Choisissez si la demande doit être marquée comme traitée."), 400
         if not valid_email(address):
             return jsonify(error="Renseignez une seule adresse e-mail valide."), 400
         if not re.fullmatch(r"[a-f0-9]{32}", operation):
@@ -409,6 +439,7 @@ def register(legacy):
                 return jsonify(error="Cette demande a changé ou a déjà été traitée. Actualisez la liste avant de répondre."), 409
             delivery = {"id": operation, "status": "sending", "recipient": address,
                         "subject": subject, "body": body, "actor": actor, "booking": booking,
+                         "mark_processed": mark_processed,
                         "created_at": legacy._crm_callback_status_timestamp()}
             if previous:
                 previous.update(delivery)
@@ -429,8 +460,11 @@ def register(legacy):
             if status == "sent":
                 delivery["sent_at"] = stamp
                 delivery["html"] = html
-                entry.update(callback_status="processed", callback_status_updated_at=stamp,
-                             callback_processed_at=stamp, callback_processed_by=actor, callback_outcome="email_sent")
+                # Invalidate stale reply forms even when the callback remains open.
+                entry["callback_status_updated_at"] = legacy._crm_next_callback_revision(entry, stamp)
+                if delivery["mark_processed"]:
+                    entry.update(callback_status="processed", callback_processed_at=stamp,
+                                 callback_processed_by=actor, callback_outcome="email_sent")
                 legacy.secretariat_messages.add_event(entry, "email_sent", stamp, actor, event_id=operation)
                 legacy._crm_prepare_callback_request(data, entry)
                 _journal(legacy, data, entry, delivery, html, "Réponse à la demande de rappel envoyée")

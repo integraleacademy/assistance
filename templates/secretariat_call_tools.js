@@ -558,6 +558,7 @@ function renderReceipt(result, payload) {
     receiptRow('Demande de rappel', 'Ajoutée aux demandes à traiter', 'sent');
   }
   if (!training || item.callback_requested) {
+    if (item.callback_notice) receiptRow('À dire à l’appelant', item.callback_notice);
     receiptRow('À rappeler par', item.callback_recipient || payload.callback_recipient || 'Équipe');
     const due = receiptDeadline(item.callback_due_at);
     receiptRow('Échéance du rappel', due || 'Sans échéance convenue');

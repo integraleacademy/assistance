@@ -55,8 +55,17 @@ BASE = "/api/crm/callback-requests/request"
 
 
 @pytest.mark.parametrize("training", [False, True])
-def test_intake_acknowledges_once_without_closing_request(callback, training):
+@pytest.mark.parametrize("timestamp, closed", [
+    ("2026-12-22T22:59:59Z", False),
+    ("2026-12-22T23:00:00Z", True),
+    ("2027-01-03T22:59:59Z", True),
+    ("2027-01-03T23:00:00Z", False),
+    ("2027-12-28T15:00:00+01:00", False),
+])
+def test_intake_acknowledges_once_without_closing_request(callback, monkeypatch, training, timestamp, closed):
     client, sent = callback
+    form_entry = legacy._secretariat_form_entry
+    monkeypatch.setattr(legacy, "_secretariat_form_entry", lambda data: {**form_entry(data), "created_at": timestamp})
     payload = {"type": "formation" if training else "autre", "prenom": "Camille", "nom": "Camille Exemple",
         "telephone": "0601020304", "email": "camille@example.test", "notes": "Merci de me rappeler.",
         "formation": "APS" if training else "", "prospect_callback": "oui", "call_key": "b" * 32}
@@ -68,7 +77,11 @@ def test_intake_acknowledges_once_without_closing_request(callback, training):
     assert address == "camille@example.test" and subject == emails.ACK_SUBJECT
     assert subject == "Nous avons bien reçu votre demande"
     assert "Je fais suite à notre conversation téléphonique." in plain
-    assert "meilleurs délais" in plain and "Le secrétariat" in html
+    assert "Le secrétariat" in html
+    for version in (plain, html):
+        assert ("Nos bureaux sont actuellement fermés. Nous serons de retour le lundi 4 janvier 2027." in version) == closed
+        assert ("meilleurs délais" in version) != closed
+    assert ("Réouverture de nos bureaux le lundi 4 janvier 2027" in html) == closed
     assert "Le secrétariat – Intégrale Academy" in plain
     assert "Cassandre" not in plain and "Cassandre" not in html
     assert "EMAIL_FOOTER_DETAILS_START" in html and "font-style:italic" in html
@@ -77,6 +90,26 @@ def test_intake_acknowledges_once_without_closing_request(callback, training):
     entry = data["secretariat_demandes"][-1]
     assert entry["callback_status"] == "pending"
     assert entry["callback_email"]["ack"]["status"] == "sent"
+    assert entry["callback_email"]["ack"]["html"] == html
+
+
+@pytest.mark.parametrize("stamp, closed", [("2027-01-03T23:59:59+01:00", True), ("2027-01-04T00:00:00+01:00", False)])
+def test_closure_wording_for_desk_and_editable_draft(callback, monkeypatch, stamp, closed):
+    client, sent = callback
+    class Clock(emails.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromisoformat(stamp).astimezone(tz)
+    monkeypatch.setattr(emails, "datetime", Clock)
+    with legacy.app.app_context():
+        receipt = legacy._secretariat_receipt({"type": "autre", "email": ""}).json["demande"]
+        assert receipt.get("callback_notice", "") == (emails.CLOSURE_NOTICE if closed else "")
+        assert "callback_notice" not in legacy._secretariat_receipt({"type": "formation"}).json["demande"]
+    monkeypatch.setattr(legacy, "_crm_ai", lambda *a, **k: json.dumps({"subject": "Rappel", "body": "Votre dossier est complet."}))
+    draft = client.post(BASE + "/generate-reply", json={}).json
+    assert draft["body"].count(emails.CLOSURE_NOTICE) == int(closed)
+    assert draft["html"].count(emails.CLOSURE_NOTICE) == int(closed)
+    assert sent == []
 
 
 @pytest.mark.parametrize("acknowledgement", [False, True])
@@ -432,6 +465,31 @@ def test_edited_reply_matches_preview_is_archived_and_closes_once(callback):
     assert entry["callback_events"][-1]["kind"] == "email_sent"
 
 
+@pytest.mark.parametrize("claimed", [False, True])
+def test_reply_without_closing_keeps_callback_and_allows_later_completion(callback, claimed):
+    client, sent = callback
+    entry = legacy.load_data()["secretariat_demandes"][0]
+    revision = entry["callback_status_updated_at"]
+    if claimed:
+        result = client.patch(BASE, json={"status": "in_progress", "outcome": "no_answer", "revision": revision})
+        revision = result.json["request"]["revision"]
+    before = client.get("/api/crm/callback-requests").json["callback_requests"][0]
+    payload = reply(revision=revision, mark_processed=False, booking_formation="VTC")
+    response = client.post(BASE + "/reply", json=payload)
+    assert response.status_code == 200 and response.json["callback_pending_count"] == 1
+    row = response.json["request"]
+    for key in ("status", "recipient", "claimed_at", "claimed_by", "processed_at", "processed_by", "outcome", "comment"):
+        assert row[key] == before[key]
+    assert row["events"][-1]["kind"] == "email_sent" and row["email_delivery"]["sent_count"] == 1
+    assert client.get(BASE + "/emails/" + payload["operation_id"] + "/preview").json["html"] == sent[0][3]
+    assert client.post(BASE + "/reply", json=payload).status_code == 200
+    assert client.post(BASE + "/reply", json=reply(revision=revision, operation_id="b"*32)).status_code == 409
+    assert len(sent) == 1
+    later = client.post(BASE + "/reply", json=reply(revision=row["revision"], operation_id="c"*32, mark_processed=True))
+    assert later.json["request"]["status"] == "processed" and later.json["callback_pending_count"] == 0
+    assert len(sent) == 2 and len(client.get(BASE + "/emails").json["messages"]) == 2
+
+
 @pytest.mark.parametrize("uncertain", [False, True])
 def test_delivery_failure_keeps_request_open_and_blocks_uncertain_retry(callback, monkeypatch, uncertain):
     client, _ = callback
@@ -520,7 +578,7 @@ def test_smtp_timeout_never_falls_back_to_second_delivery(callback, monkeypatch)
 
 @pytest.mark.parametrize("changes", [{"recipient": ""}, {"recipient": "a@x.test,b@y.test"},
     {"subject": "one\nBcc: bad@example.test"}, {"body": " "}, {"body": "x" * 12001},
-    {"operation_id": "invalid"}])
+    {"operation_id": "invalid"}, {"mark_processed": "false"}, {"mark_processed": None}])
 def test_invalid_email_payload_never_sends(callback, changes):
     client, sent = callback
     assert client.post(BASE + "/reply", json=reply(**changes)).status_code == 400
@@ -668,15 +726,17 @@ const until=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTime
  $('callbackReplyBookingToggle').click();assert.equal($('callbackReplyFrame').hidden,true);
  assert.equal($('callbackReplyBookingFields').hidden,true);
  $('callbackReplyBookingToggle').click();await until(()=>$('callbackReplyBookingFields').hidden===false);
- $('callbackReplySend').click();$('callbackReplySend').click();
+ $('callbackReplySend').click();$('callbackReplySendOnly').click();
  await until(()=>$('callbackReplyFeedback').textContent.includes('Envoi échoué'));
  assert.equal(calls.filter(c=>c.url.endsWith('/reply')).length,1);
+ assert.equal(calls.at(-1).data.mark_processed,true);
  assert.equal(calls.at(-1).data.booking_formation,'VTC');
  assert.equal($('callbackReplyBody').value,'Bonjour,\n\nRéponse corrigée.');
  const key=calls.at(-1).data.operation_id;failSend=false;$('callbackReplySend').click();
  await until(()=>!$('callbackReplyBody'));
  assert.equal(calls.at(-1).data.operation_id,key);assert.equal(notices.at(-1)[0],'Réponse envoyée. La demande est maintenant traitée.');
  w.openReply({...row,email:''});assert.equal($('callbackReplySend').disabled,true);
+ assert.equal($('callbackReplySendOnly').disabled,true);
  $('dictateCallbackReply').click();$('callbackReplyClose').click();assert.equal(recognizer.aborted,true);
  dom.window.close();
 })().catch(e=>{console.error(e);process.exitCode=1;dom.window.close()});
@@ -687,7 +747,8 @@ const until=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTime
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_callback_reply_browser_dictation_preview_edit_and_send(callback, monkeypatch, width):
+@pytest.mark.parametrize("close", [False, True])
+def test_callback_reply_browser_dictation_preview_edit_and_send(callback, monkeypatch, width, close):
     playwright = pytest.importorskip("playwright.sync_api")
     client, sent = callback
     prompts = []
@@ -744,11 +805,13 @@ def test_callback_reply_browser_dictation_preview_edit_and_send(callback, monkey
             assert "Cassandre MENARD" in preview and "Version relue" in preview
             if os.getenv("CALLBACK_SCREENSHOT_DIR"):
                 page.screenshot(path=str(target / f"callback-preview-{width}.png"))
-            page.locator("#callbackReplySend").click()
+            page.locator("#callbackReplySend" if close else "#callbackReplySendOnly").click()
             page.locator(".callback-reply-modal").wait_for(state="detached")
             assert len(sent) == 1 and sent[0][3] == preview
-            assert legacy.load_data()["secretariat_demandes"][0]["callback_status"] == "processed"
-            assert page.locator("#callbackRequestPendingStat").inner_text() == "0"
+            assert legacy.load_data()["secretariat_demandes"][0]["callback_status"] == ("processed" if close else "pending")
+            assert page.locator("#callbackRequestPendingStat").inner_text() == ("0" if close else "1")
+            if not close:
+                assert page.locator(".callback-history-open").first.inner_text() == "Historique des mails (1)"
             assert errors == []
         finally:
             browser.close()

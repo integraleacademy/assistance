@@ -4888,6 +4888,10 @@ def _secretariat_receipt(entry):
     fields = ("id", "type", "formation", "rdv", "rdv_date", "rdv_time", "rdv_status",
               "devis", "callback_requested", "callback_recipient", "callback_due_at", "financement_a_confirmer")
     details = {key: entry.get(key) for key in fields}
+    if secretariat_calls.is_callback_request(entry):
+        notice = crm_callback_email.closure_notice()
+        if notice:
+            details["callback_notice"] = notice
     if entry.get("desk_submission_id"):
         details["submission_id"] = entry["desk_submission_id"]
     details["quote_created"] = bool(entry.get("devis_id"))
@@ -10067,7 +10071,7 @@ CRM_FT_STATUS_BY_SECONDARY = {
     for funding_status, secondary in CRM_FT_SECONDARY_BY_STATUS.items()
 }
 CRM_MANUAL_STATUS_SOURCE = "manual"
-CRM_ASSET_VERSION = "20261222-rappels-attribution-1"
+CRM_ASSET_VERSION = "20261228-rappels-email-1"
 CRM_PAGE_LABELS = {
     "accueil": "Accueil",
     "fil-actu": "Fil d’actualité",
