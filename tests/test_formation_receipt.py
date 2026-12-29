@@ -9,9 +9,8 @@ FORM = "/demande-informations-formations"
 RECEIPT = "/confirmation-demande-informations"
 
 
-@pytest.mark.parametrize("formation", sorted(application.PLAN_FORMATIONS))
-@pytest.mark.parametrize("hot", [False, True])
-def test_public_receipt_offers_booking_regardless_of_qualification(monkeypatch, formation, hot):
+@pytest.fixture
+def intake(monkeypatch):
     store = {}
     monkeypatch.setattr(application, "load_data", lambda: store)
     monkeypatch.setattr(application, "save_data", lambda *_: None)
@@ -19,13 +18,24 @@ def test_public_receipt_offers_booking_regardless_of_qualification(monkeypatch, 
     monkeypatch.setattr(application, "send_email_html", lambda *_: True)
     monkeypatch.setattr(application, "envoyer_sms_demande_infos_formation", lambda *_: True)
     monkeypatch.setattr(application, "get_upcoming_formation_sessions", lambda *args, **kwargs: {})
-    client = application.app.test_client()
+    return application.app.test_client(), store
+
+
+def _fields(formation, hot=False):
     fields = {"formation": formation, "centre": "cote_azur", "souhaite_devis": "OUI",
               "mail": "prospect@example.invalid", "accord_transmission": "sans_mesure"}
     if hot:
         fields.update(cpf_consulte="OUI", france_travail="NON", financement_perso="OUI", identite_numerique="OUI")
     else:
         fields.update(cpf_consulte="NON", france_travail="OUI", ft_refus_ok="NON", identite_numerique="NON")
+    return fields
+
+
+@pytest.mark.parametrize("formation", sorted(application.PLAN_FORMATIONS))
+@pytest.mark.parametrize("hot", [False, True])
+def test_public_receipt_offers_booking_regardless_of_qualification(intake, formation, hot):
+    client, store = intake
+    fields = _fields(formation, hot)
     response = client.post(FORM + "?ia_ads=off", data=fields, headers={"Accept": "application/json"})
     assert response.status_code == 200
     request_row, = (row for row in store["demandes"] if row.get("source") == "demande_infos_formations")
@@ -48,21 +58,63 @@ def test_public_receipt_offers_booking_regardless_of_qualification(monkeypatch, 
 
 
 @pytest.mark.parametrize("hot", [False, True])
-def test_desk_receipt_keeps_existing_booking_rules(hot):
-    with application.app.test_request_context(FORM + "?secretariat=1", method="POST"):
-        data = {"source_secretariat": "1", "formation": "APS"}
-        result = application._training_confirmation(data, hot, False)
-        page = application.app.test_client().get(result.location).text
-        assert ('href="#rendez-vous"' in page) == hot
-        data["formation"] = "DESP_VAE"
-        assert application._training_confirmation(data, hot, False).location == application.DESP_VAE_START_URL
+def test_desk_receipt_keeps_existing_booking_rules(intake, hot):
+    client, _ = intake
+    desk = FORM + "?secretariat=1"
+    result = client.post(desk, data=_fields("APS", hot))
+    page = client.get(result.location)
+    assert page.status_code == 200
+    assert ('href="#rendez-vous"' in page.text) == hot
+    assert client.post(desk, data=_fields("DESP_VAE", hot)).location == application.DESP_VAE_START_URL
+    vae = client.post(desk, data=_fields("DESP_VAE", hot), headers={"Accept": "application/json"})
+    vae_page = client.get(vae.json["confirmation_url"])
+    assert vae_page.status_code == 200 and 'id="vaeForward"' in vae_page.text
+    assert "calendly-inline-widget" not in vae_page.text
 
 
-def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
+def test_bare_return_and_unverified_formation_links_cannot_offer_booking(intake):
+    client, _ = intake
+    bare = client.get(RECEIPT)
+    assert bare.status_code == 200 and "calendly" not in bare.text.lower()
+    rejected = client.post(FORM, data={"formation": "DESP_INIT"})
+    assert rejected.status_code == 422
+    assert application._TRAINING_RECEIPT_PREFIX not in str(rejected.headers)
+    for query in ("", "&secretariat=1&hot=1", "&recu=wrong", "&recu=" + "a" * 32):
+        response = client.get(RECEIPT + "?formation=DESP_INIT" + query)
+        assert response.location == FORM + "?formation=DESP_INIT"
+        assert "no-store" in response.headers["Cache-Control"]
+        assert "calendly" not in response.text.lower()
+
+
+def test_booking_receipt_is_bound_to_browser_course_and_mode(intake, monkeypatch):
+    client, _ = intake
+    result = client.post(FORM, data=_fields("DESP_INIT"))
+    url = result.location
+    assert "prospect" not in url
+    assert application.app.test_client().get(url).location == FORM + "?formation=DESP_INIT"
+    assert client.get(url.replace("DESP_INIT", "DESP_VAE")).location == FORM + "?formation=DESP_VAE"
+    assert client.get(url + "&secretariat=1&hot=1").location == FORM + "?formation=DESP_INIT"
+    other = client.post(FORM, data=_fields("DESP_VAE")).location
+    for valid in (url, other, url):
+        assert "calendly-inline-widget" in client.get(valid).text
+    nonce = parse_qs(urlsplit(url).query)["recu"][0]
+    key = application._TRAINING_RECEIPT_PREFIX + nonce
+    cookie = client.get_cookie(key, path=RECEIPT)
+    assert cookie.secure and cookie.http_only and cookie.same_site == "Lax"
+    client.set_cookie(key, "bad." + cookie.value, path=RECEIPT)
+    assert client.get(url).location == FORM + "?formation=DESP_INIT"
+    monkeypatch.setattr(application, "_TRAINING_RECEIPT_TTL", -1)
+    assert client.get(other).location == FORM + "?formation=DESP_VAE"
+
+
+def test_browser_waits_for_receipt_and_recovers_from_error(intake):
     playwright = pytest.importorskip("playwright.sync_api")
-    monkeypatch.setattr(application, "load_data", lambda: {})
-    monkeypatch.setattr(application, "get_upcoming_formation_sessions", lambda *_: {})
-    client = application.app.test_client()
+    client, _ = intake
+
+    def confirmation_url(formation, *, desk=False, hot=False):
+        result = client.post(FORM + ("?secretariat=1" if desk else ""), data=_fields(formation, hot),
+                             headers={"Accept": "application/json"})
+        return result.json["confirmation_url"]
     pending = []
     google_requests = []
     drafts = []
@@ -176,7 +228,8 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         assert parse_qs(pending[1].request.post_data)["version_accord_mesure"] == [application.TRAINING_ADS_NOTICE_VERSION]
         assert not urlsplit(pending[1].request.url).query
         assert all(not {"gclid", "accord_transmission", "version_accord_mesure"}.intersection(draft) for draft in drafts)
-        pending[1].fulfill(json={"confirmation_url": RECEIPT + "?formation=DESP_INIT"})
+        saved = confirmation_url("DESP_INIT")
+        pending[1].fulfill(json={"confirmation_url": saved})
         page.wait_for_url("**" + RECEIPT + "*")
         fireworks = page.locator("#receiptFireworks")
         playwright.expect(fireworks).to_be_visible()
@@ -184,7 +237,7 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         playwright.expect(page.get_by_role("link", name="Consulter le dossier")).to_be_visible()
         playwright.expect(fireworks).to_be_hidden(timeout=6000)
         page.emulate_media(reduced_motion="reduce")
-        page.goto("https://formation.test" + RECEIPT + "?hot=1&formation=DESP_INIT")
+        page.goto("https://formation.test" + saved)
         playwright.expect(fireworks).to_be_hidden()
         reserve = page.get_by_role("link", name="Réserver mon rendez-vous téléphonique")
         widget = page.locator(".receipt-calendar")
@@ -211,7 +264,7 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
                 assert widget.bounding_box()["height"] == step_height
         playwright.expect(page.get_by_role("link", name="Ouvrir l’agenda en plein écran")).to_be_visible()
         page.clock.install()
-        vae_receipt = "https://formation.test" + RECEIPT + "?formation=DESP_VAE&poursuivre=1"
+        vae_receipt = "https://formation.test" + confirmation_url("DESP_VAE") + "&poursuivre=1"
         page.goto(vae_receipt)
         playwright.expect(page.get_by_role("link", name="Accéder à mon espace VAE")).to_be_visible()
         playwright.expect(reserve).to_be_visible()
@@ -219,12 +272,12 @@ def test_browser_waits_for_receipt_and_recovers_from_error(monkeypatch):
         page.clock.fast_forward(7000)
         assert page.url == vae_receipt + "#rendez-vous"
         playwright.expect(widget).to_be_in_viewport()
-        desk_vae = vae_receipt + "&secretariat=1"
+        desk_vae = "https://formation.test" + confirmation_url("DESP_VAE", desk=True)
         page.goto(desk_vae)
         page.get_by_role("button", name="Rester sur cette page").click()
         page.clock.fast_forward(7000)
         assert page.url == desk_vae
-        page.goto(desk_vae + "&hot=1")
+        page.goto("https://formation.test" + confirmation_url("DESP_VAE", desk=True, hot=True))
         with page.expect_request(application.DESP_VAE_START_URL):
             page.clock.fast_forward(7000)
         browser.close()

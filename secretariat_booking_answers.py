@@ -11,8 +11,8 @@ from uuid import uuid4
 from flask import jsonify, request
 from secretariat_calls import PARIS
 
-CAMPAIGNS = {"DESP_INIT": "desp_initial", "DESP_VAE": "desp_vae", "SSIAP3": "ssiap3"}
-COURSE_MARKERS = ("ssiap2", *CAMPAIGNS.values())
+CAMPAIGNS = {"DESP_INIT": "desp_initial", "DESP_VAE": "desp_vae", "SSIAP2": "ssiap2", "SSIAP3": "ssiap3"}
+COURSE_MARKERS = tuple(CAMPAIGNS.values())
 LIFETIME = 24 * 3600
 
 
@@ -59,7 +59,29 @@ def stage(app, entry):
     return ref
 
 
-def from_invitation(app, data, tracking, appointment, contact):
+def _matches_invitation(app, entry, appointment, contact):
+    """A Calendly guest can edit prefilled details before confirming."""
+    guest = {"prenom": entry["prenom"], "nom": entry["nom_famille"]}
+    if (appointment.get("identity_conflict")
+            or appointment.get("status", "active") != "active"
+            or app._crm_normalize_email(entry["email"]) != app._crm_normalize_email(appointment.get("invitee_email"))
+            or app._crm_calendly_name_match(guest, appointment.get("invitee_name")) is False
+            or (appointment.get("invitee_phone") and app._calendly_phone_number(entry["telephone"])
+                != app._calendly_phone_number(appointment["invitee_phone"]))):
+        return False
+    campaign = CAMPAIGNS.get(entry["formation"])
+    if campaign and appointment.get("booking_course") not in (campaign, "", None):
+        return False
+    if not contact or not app._crm_secretariat_answers_match_contact(contact, entry):
+        return False
+    if campaign in ("desp_initial", "desp_vae"):
+        course, pathway = app._crm_calendly_formation(app._crm_calendly_cached_payload(appointment))
+        if course not in ("", "DESP") or (pathway and "desp_" + pathway.lower() != campaign):
+            return False
+    return True
+
+
+def from_invitation(app, data, tracking, appointment, contact, *, new_contact=False):
     ref = str(tracking.get("utm_content") or "")
     if not re.fullmatch(r"desk-[0-9a-f]{32}", ref) or not _path(app).exists():
         return
@@ -72,19 +94,28 @@ def from_invitation(app, data, tracking, appointment, contact):
     if not row:
         return
     entry = json.loads(row[0])
-    if (app._crm_normalize_email(entry["email"]) != app._crm_normalize_email(appointment["invitee_email"])
-            or app._crm_calendly_name_match(contact, appointment.get("invitee_name")) is False
-            or not app._crm_secretariat_answers_match_contact(contact, entry)
-            or (appointment.get("invitee_phone") and app._calendly_phone_number(entry["telephone"])
-                != app._calendly_phone_number(appointment["invitee_phone"]))):
-        return
     campaign = CAMPAIGNS.get(entry["formation"])
     if campaign and tracking.get("utm_campaign") not in (campaign, "", None):
         return
-    _record(app, data, entry)
+    # A single Calendly name field splits a compound first name at the first
+    # space. Trust the desk's boundaries only for this brand-new invitation
+    # and only when both coordinates and the entire name agree.
+    guest = {"prenom": entry["prenom"], "nom": entry["nom_famille"]}
+    if (new_contact and app._crm_calendly_verified_pair(appointment, contact)
+            and app._crm_calendly_name_match(guest, appointment.get("invitee_name")) is True
+            and app._crm_calendly_name_match(contact, appointment.get("invitee_name")) is True
+            and not app._crm_secretariat_answers_match_contact(contact, entry)):
+        names = {"prenom": app._crm_format_first_name(guest["prenom"]),
+                 "nom": app._crm_format_last_name(guest["nom"])}
+        if not _matches_invitation(app, entry, appointment, {**contact, **names}):
+            return
+        contact.update(names)
+    elif not _matches_invitation(app, entry, appointment, contact):
+        return
+    _record(app, data, entry, fresh_contact=contact if new_contact else None)
 
 
-def _record(app, data, entry):
+def _record(app, data, entry, *, fresh_contact=None):
     """Called under the CRM lock. A retry or late webhook cannot reopen a finished call."""
     rows = data.setdefault("secretariat_demandes", [])
     previous = next((r for r in reversed(rows) if r.get("call_key_hash") == entry["call_key_hash"]), None)
@@ -97,9 +128,18 @@ def _record(app, data, entry):
     before = dict(candidate or {})
     contact = None
     if not candidate or app._crm_secretariat_answers_match_contact(candidate, entry):
+        # A webhook may beat the browser by a few seconds. Only the contact just
+        # created for this exact invitation can be attributed to this desk call.
+        if fresh_contact is not None and candidate is fresh_contact:
+            candidate.update(source="assistant-secretariat", source_secretariat_id=entry["id"],
+                             formulaire=dict(entry), commentaires=entry["notes"])
+            app._crm_record_origin(candidate, "Secrétariat", source="assistant-secretariat",
+                                   external_id=entry["id"], make_primary=True)
         contact = app._crm_create_contact_from_secretariat(
             data, entry, {"prenom": entry["prenom"], "nom": entry["nom_famille"]})
-    created = bool(contact and contact.get("source_secretariat_id") == entry["id"])
+    # Only a contact created by this desk request needs a new Salesforce lead
+    # on finalization. A Calendly-created contact already existed at this point.
+    created = bool(contact and contact is not fresh_contact and contact.get("source_secretariat_id") == entry["id"])
     written = {}
     if contact:
         app._secretariat_apply_whatsapp_preference(contact, entry)
@@ -115,9 +155,16 @@ def _record(app, data, entry):
     return entry, True
 
 
-def save(app, entry):
+def save(app, entry, *, invitee_uri=""):
     with app._CRM_RECONCILIATION_LOCK:
         data = app.load_data()
+        if invitee_uri:
+            appointment = next((a for a in data.get("crm_calendly_appointments", [])
+                                if a.get("invitee_uri") == invitee_uri), None)
+            if appointment:
+                contact = app._crm_contact(data, appointment.get("contact_id"))
+                if not _matches_invitation(app, entry, appointment, contact):
+                    return False
         saved, changed = _record(app, data, entry)
         if changed:
             app.save_data(data)
@@ -145,13 +192,16 @@ def finalize(app, data, entry, autosave):
     for field, initial in autosave["written"].items():
         if contact.get(field) == initial:
             contact[field] = values[field]
-    if autosave["created"]:
+    if autosave["created"] or contact.get("source_secretariat_id") == entry["id"]:
         contact["formulaire"] = dict(entry)
         if not contact.get("commentaires"):
             contact["commentaires"] = entry["notes"]
 
 
 def register(app):
+    if "secretariat_booking_answers" in app.app.view_functions:
+        return
+
     @app.app.post("/api/secretariat/calendly/reponses", endpoint="secretariat_booking_answers")
     def answers():
         if not app._secretariat_role():
@@ -166,4 +216,5 @@ def register(app):
             return app._secretariat_private(jsonify(ok=True, reference=stage(app, entry)))
         if body.get("phase") != "confirmed":
             return jsonify(error="Étape de réservation inconnue."), 400
-        return app._secretariat_private(jsonify(ok=True, linked=save(app, entry)))
+        linked = save(app, entry, invitee_uri=str(body.get("invitee_uri") or "").strip())
+        return app._secretariat_private(jsonify(ok=True, linked=linked))

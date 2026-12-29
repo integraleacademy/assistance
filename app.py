@@ -12,6 +12,7 @@ from email.mime.base import MIMEBase
 from email.mime.image import MIMEImage
 from email import encoders
 from werkzeug.utils import secure_filename
+from itsdangerous import BadData, URLSafeTimedSerializer
 import hebergement_reminders
 import vtc_form_audience
 import crm_web_ads
@@ -610,7 +611,7 @@ SECRETARIAT_FORMATIONS = {
     "APS": {"short": "APS", "duration": "175 h · 5 semaines", "price": _eur_display(PLAN_TARIFS["APS"]), "format": "Présentiel", "purpose": "Obtenir les compétences nécessaires aux missions de surveillance, de prévention et de sécurité privée.", "funding": "CPF, France Travail, financement employeur ou personnel (selon éligibilité).", "calendly": "https://calendly.com/integraleacademy/aps"},
     "SSIAP": {"short": "SSIAP 1", "duration": "70 h · 2 semaines", "price": "980 € seul · 1 230 € avec SST", "format": "Présentiel", "purpose": "Devenir agent de sécurité incendie dans les ERP et les immeubles de grande hauteur.", "funding": "France Travail, employeur ou financement personnel (selon éligibilité).", "calendly": SSIAP_BOOKING_URL},
     "SSIAP2": {"short": "SSIAP 2", "duration": "70 h hors examen", "price": "Sur devis", "format": "Présentiel", "purpose": "Chef d’équipe de sécurité incendie.",
-               "calendly": SECRETARIAT_GENERIC_CALENDLY_URL, "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-2"},
+               "calendly": SSIAP2_BOOKING_URL, "source_url": PUBLIC_CATALOGUE + "/formations-securite/ssiap-2"},
     "SSIAP3": {
         "short": "SSIAP 3", "duration": "216 heures hors examen", "format": "Présentiel",
         "price": _eur_display(PLAN_TARIFS["SSIAP3"]),
@@ -631,7 +632,7 @@ SECRETARIAT_FORMATIONS = {
 
 FORMATION_BOOKING_URLS = {code: SECRETARIAT_FORMATIONS[code]["calendly"] for code in PLAN_FORMATIONS}
 TRAINING_SMS_BOOKING_URLS = {**FORMATION_BOOKING_URLS, "SSIAP2": SSIAP2_BOOKING_URL}
-# Permanent course prefixes let even an expired SMS open the right agenda.
+# Preserve the selected course when an expired SMS must return to the form.
 SMS_BOOKING_COURSES = {
     "a": "APS", "p": "A3P", "d": "DESP_INIT", "v": "DESP_VAE", "t": "VTC",
     "1": "SSIAP", "2": "SSIAP2", "3": "SSIAP3",
@@ -5570,6 +5571,27 @@ def _submitted_training_form(data, form_id):
     return None
 
 
+# Only the successful POST issues this first-party cookie. Use one per form
+# so two tabs can finish independently, even without advertising consent.
+_TRAINING_RECEIPT_TTL = 30 * 60
+_TRAINING_RECEIPT_PREFIX = "ia_training_receipt_"
+_TRAINING_RECEIPT_SIGNER = URLSafeTimedSerializer(app.secret_key, salt="training-confirmation-v1")
+
+
+def _valid_training_receipt(formation, is_desk, hot):
+    nonce = request.args.get("recu", "")
+    if not re.fullmatch(r"[a-f0-9]{32}", nonce):
+        return False
+    cookie = request.cookies.get(_TRAINING_RECEIPT_PREFIX + nonce)
+    if not cookie:
+        return False
+    try:
+        saved = _TRAINING_RECEIPT_SIGNER.loads(cookie, max_age=_TRAINING_RECEIPT_TTL)
+    except BadData:
+        return False
+    return saved == [nonce, formation, is_desk, hot]
+
+
 def _training_confirmation(form_data, prospect_chaud, measure):
     formation = form_data.get("formation", "")
     is_desk = form_data.get("source_secretariat") == "1"
@@ -5580,13 +5602,22 @@ def _training_confirmation(form_data, prospect_chaud, measure):
     receipt = crm_web_ads.prepare_receipt(
         form_data, measure and formation in PLAN_FORMATIONS
     )
+    nonce = uuid.uuid4().hex
+    hot = bool(is_desk and prospect_chaud)
     confirmation_url = url_for(
         "confirmation_demande_infos", formation=formation, secretariat="1" if is_desk else None,
-        hot="1" if is_desk and prospect_chaud else None,
+        hot="1" if hot else None, recu=nonce,
         poursuivre="1" if is_desk and formation == "DESP_VAE" else None, ref=receipt["id"] if receipt else None,
     )
     response = jsonify(confirmation_url=confirmation_url) if as_json else redirect(confirmation_url)
-    return crm_web_ads.attach_receipt(response, receipt)
+    crm_web_ads.attach_receipt(response, receipt)
+    response.set_cookie(
+        _TRAINING_RECEIPT_PREFIX + nonce,
+        _TRAINING_RECEIPT_SIGNER.dumps([nonce, formation, is_desk, hot]),
+        path=url_for("confirmation_demande_infos"), max_age=_TRAINING_RECEIPT_TTL,
+        secure=True, httponly=True, samesite="Lax",
+    )
+    return response
 
 
 @app.route("/demande-informations-formations", methods=["GET", "POST"])
@@ -6165,9 +6196,18 @@ def _save_training_draft(payload, form_id, status):
 def confirmation_demande_infos():
     formation = request.args.get("formation") or ""
     is_desk = request.args.get("secretariat") == "1"
+    hot = request.args.get("hot") == "1"
+    # Keep the bare Salesforce return page, which has no course or agenda.
+    # A copied, expired or changed course URL must lead back to the form.
+    if formation and not _valid_training_receipt(formation, is_desk, hot):
+        response = redirect(url_for(
+            "demande_informations_formations",
+            formation=formation if formation in TRAINING_SMS_BOOKING_URLS else None,
+        ))
+        return crm_web_ads.consume_receipt(response, None)
     if is_desk:
         # Le secrétariat a déjà traité la question du rendez-vous pendant l'appel.
-        offer_booking = request.args.get("hot") == "1" and formation != "DESP_VAE"
+        offer_booking = hot and formation != "DESP_VAE"
         calendly_url = FORMATION_BOOKING_URLS.get(formation) if offer_booking else None
     else:
         # Même agenda par formation que dans le SMS, quelle que soit la qualification CRM.
@@ -11889,7 +11929,7 @@ def _training_sms_prefilled_link(recipient):
     try:
         token = training_information_sms.store_booking_prefill(DATA_FILE, course, query)
     except (sqlite3.Error, OSError):
-        app.logger.warning("Préremplissage SMS indisponible, utilisation de l’agenda de la formation.")
+        app.logger.warning("Préremplissage SMS indisponible, retour au formulaire de la formation.")
         return None
     return _short_booking_url(course, token)
 
@@ -11915,6 +11955,8 @@ def training_sms_appointment(course, token):
         query = ""
     if query:
         target += ("&" if "?" in target else "?") + query
+    else:
+        target = url_for("demande_informations_formations", formation=course)
     response = redirect(target)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -12958,7 +13000,9 @@ def _crm_upsert_calendly_appointment(
     if contact and (pipeline_changed or (record_activity and changed)):
         contact["updated_at"] = now
     if contact and status == "active" and isinstance(tracking, dict) and not appointment.get("old_invitee"):
-        booking_answers.from_invitation(sys.modules[__name__], data, tracking, appointment, contact)
+        booking_answers.from_invitation(
+            sys.modules[__name__], data, tracking, appointment, contact, new_contact=contact_created,
+        )
     return appointment, contact
 
 
@@ -23293,6 +23337,7 @@ def crm_send_test_sms():
 # point d'entrée ``crm_app``. Enregistrer l'extension ici garantit alors que
 # l'API affichée dans le CRM est bien disponible quel que soit le démarrage.
 crm_callback_email.register(sys.modules[__name__])
+booking_answers.register(sys.modules[__name__])
 
 from crm_salesforce_import import register_salesforce_import
 

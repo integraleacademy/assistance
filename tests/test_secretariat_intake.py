@@ -362,6 +362,12 @@ function setup(lookup={contact_id:null}){
     w.Calendly={initInlineWidget(options){widgets.push(options);options.parentElement.appendChild(w.document.createElement('iframe'))}};
     w.fetch=async(url,options={})=>{const body=JSON.parse(options.body||'{}');calls.push({url,body});let data={};
       if(url.includes('crm-contact'))data=lookup;
+      else if(url==='/api/secretariat/session')data={csrf:'desk-token'};
+      else if(url==='/api/secretariat/calendly/reponses'){
+        assert.equal(options.headers['X-CSRF-Token'],'desk-token');
+        if(body.phase==='confirmed')assert.equal(options.keepalive,true);
+        data=body.phase==='prepare'?{ok:true,reference:'desk-'+'a'.repeat(32)}:{ok:true,linked:true};
+      }
       else if(url.includes('prefill-schema'))data={outbound_call:true,questions:[{name:'Votre projet',type:'string',position:0},{name:'Téléphone',type:'phone_number',position:1}]};
       else if(url.includes('/demandes'))data={ok:true,demande:{type:body.type,callback_requested:body.type==='formation'&&body.prospect_callback==='oui'}};
       return {ok:true,json:async()=>data};
@@ -477,7 +483,16 @@ async function caller(t,type,mail='camille@example.com'){
     assert.equal(params.get('first_name'),'Camille');assert.equal(params.get('last_name'),'Martin');assert.equal(params.get('name'),'Camille Martin');
     assert.equal(params.get('email'),'camille@example.com');assert.equal(params.get('a2'),'+33601020304');assert.equal(params.has('a1'),false);
     assert.equal(params.get('location'),'+33601020304');assert.equal(t.$('#reviewRequest').disabled,true);
-    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',data:{event:'calendly.event_scheduled'}}));assert.equal(t.$('#reviewRequest').disabled,false);
+    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',source:t.$('#calendlyInline iframe').contentWindow,data:{event:'calendly.event_scheduled',payload:{invitee:{uri:'https://api.calendly.com/scheduled_events/test/invitees/one'}}}}));assert.equal(t.$('#reviewRequest').disabled,false);
+    assert.equal(params.get('utm_content'),'desk-'+'a'.repeat(32));
+    await until(()=>t.$('#bookingAnswersStatus').textContent.includes('Réponses sauvegardées'));
+    const snapshots=t.calls.filter(c=>c.url==='/api/secretariat/calendly/reponses').map(c=>c.body);
+    assert.deepEqual(snapshots.map(c=>c.phase),['prepare','confirmed']);
+    assert.equal(snapshots[0].call_key,snapshots[1].call_key);
+    assert.equal(snapshots[1].cpf_consulte,'NON');
+    assert.equal(snapshots[1].formation,'APS');
+    assert.equal(snapshots[1].invitee_uri,'https://api.calendly.com/scheduled_events/test/invitees/one');
+    assert.equal(t.calls.some(c=>c.url==='/api/secretariat/demandes'),false);
     t.click('#reviewRequest');t.fill('precision','Projet APS sans date définie');t.click('#finish');await until(()=>t.step()==='8');
     const saved=t.calls.find(c=>c.url==='/api/secretariat/demandes').body;assert.equal(saved.formation_date_souhaitee,'');assert.match(saved.rdv,/réservé/);t.close();
   }
@@ -495,7 +510,7 @@ async function caller(t,type,mail='camille@example.com'){
     const t=setup({contact_id:'known',contact:{prenom:'Camille',nom:'Martin',telephone:'0601020304',email:'updated@example.com'}});
     await caller(t,'suivi');t.fill('precision','Rappel avec rendez-vous');t.click('#addAppointment');t.click('[name="wants_rdv"][value="oui"]');
     await until(()=>t.widgets.length===1);
-    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',data:{event:'calendly.event_scheduled'}}));
+    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',source:t.$('#calendlyInline iframe').contentWindow,data:{event:'calendly.event_scheduled',payload:{invitee:{uri:'https://api.calendly.com/scheduled_events/test/invitees/one'}}}}));
     assert.equal(t.$('#reviewRequest').disabled,false);await until(()=>!t.$('#callerMatch').hidden);
     t.click('[data-step="6"] [data-back]');t.click('[data-step="7"] [data-back]');assert.equal(t.step(),'2');t.click('#useCallerMatch');
     assert.equal(t.$('#email').value,'updated@example.com');assert.equal(t.$('#reviewRequest').disabled,true);assert.equal(t.$('#bookingLayout').hidden,true);
@@ -549,7 +564,7 @@ async function caller(t,type,mail='camille@example.com'){
     const agenda='https://calendly.com/integraleacademy/parcourssecurite';
     const url=new URL(t.widgets[0].url); assert.equal(url.origin+url.pathname,agenda);
     assert.equal(t.$('#reviewRequest').disabled,true);
-    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',data:{event:'calendly.event_scheduled'}}));
+    t.w.dispatchEvent(new t.w.MessageEvent('message',{origin:'https://calendly.com',source:t.$('#calendlyInline iframe').contentWindow,data:{event:'calendly.event_scheduled',payload:{invitee:{uri:'https://api.calendly.com/scheduled_events/test/invitees/one'}}}}));
     t.click('#reviewRequest'); t.fill('precision','Souhaite candidater en alternance'); t.click('#finish');
     await until(()=>t.step()==='8');
     const payload=t.calls.find(c=>c.url==='/api/secretariat/demandes').body;

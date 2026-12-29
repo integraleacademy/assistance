@@ -252,7 +252,7 @@ def test_each_public_form_sends_the_approved_sms_and_prefills_its_agenda(intake,
     assert send.call_count == 1
 
 
-def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(intake, monkeypatch):
+def test_only_valid_personal_sms_links_can_skip_the_training_form(intake, monkeypatch):
     client, send = intake
     clock = [1_800_000_000]
     monkeypatch.setattr(sms, "time", SimpleNamespace(time=lambda: clock[0]))
@@ -265,16 +265,19 @@ def test_unavailable_expired_or_mismatched_prefill_opens_only_the_chosen_agenda(
     base = "https://calendly.com/integraleacademy/"
     assert client.get("/rdv/aps/" + legacy).location == base + "aps?first_name=Avant"
     assert client.get("/r/a" + token).location == base + "aps?first_name=Julie"
-    assert client.get("/r/p" + token).location == base + "apr"
-    assert client.get("/rdv/a3p/" + token).location == base + "apr"
-    assert client.get("/rdv/aps/invalid").location == base + "aps"
+    form = "/demande-informations-formations?formation="
+    assert client.get("/r/d").location == form + "DESP_INIT"
+    assert client.get("/r/v").location == form + "DESP_VAE"
+    assert client.get("/r/p" + token).location == form + "A3P"
+    assert client.get("/rdv/a3p/" + token).location == form + "A3P"
+    assert client.get("/rdv/aps/invalid").location == form + "APS"
     assert client.get("/rdv/nonexistent/" + token).status_code == 404
     clock[0] += 30 * 86400
-    assert client.get("/r/a" + token).location == base + "aps"
+    assert client.get("/r/a" + token).location == form + "APS"
     monkeypatch.setattr(sms, "store_booking_prefill", Mock(side_effect=sqlite3.OperationalError))
     _, body = app._training_booking_sms_message({"formation": "SSIAP2", "telephone": "0600000000"}, {}, for_delivery=True)
     assert body.startswith("Bonjour, c’est Cassandre")
-    assert booking_destination(client, body) == base + "ssiap1?utm_campaign=ssiap2"
+    assert booking_destination(client, body) == form + "SSIAP2"
     send.assert_not_called()
 
 

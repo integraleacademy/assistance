@@ -387,7 +387,7 @@ async function refreshFeedbackSession() {
       .then(async response => {
         if (response.status === 401 || response.status === 403) {
           delete document.body.dataset.deskCsrf;
-          feedbackLogin.hidden = false;
+          if (feedbackLogin) feedbackLogin.hidden = false;
           return false;
         }
         if (!response.ok) throw new Error('Connexion au secrétariat indisponible. Réessayez.');
@@ -395,7 +395,7 @@ async function refreshFeedbackSession() {
         if (typeof result.csrf !== 'string' || !result.csrf) throw new Error('Connexion au secrétariat à vérifier.');
         deskSessionRequired = true;
         document.body.dataset.deskCsrf = result.csrf;
-        feedbackLogin.hidden = true;
+        if (feedbackLogin) feedbackLogin.hidden = true;
         feedbackLoginOpened = false;
         return true;
       }).finally(() => { feedbackSessionRefresh = null; });

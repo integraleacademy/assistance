@@ -6,8 +6,10 @@ const chooseSmsBooking = document.getElementById('chooseSmsBooking');
 let bookingMode = 'hosted';
 let deskBookingWeek = 0, deskBookingCourse = '', deskBookingEvent = '';
 let bookingSlotsVersion = 0, bookingPending = false, bookingUncertain = false, nativeReceipt = null;
-function deskBookingConfirmed() { return Boolean(formationFirst && calendlyEvent); }
+function deskBookingConfirmed() { return Boolean(requestType === 'formation' && calendlyEvent); }
 const bookingAnswersStatus = document.getElementById('bookingAnswersStatus');
+const bookingRecovery = document.getElementById('bookingRecovery');
+document.getElementById('retryBooking').onclick = () => renderCalendlyWidget();
 const bookingAnswersPath = '/api/secretariat/calendly/reponses';
 function bookingAnswersPayload(phase) {
   return {...callData(false), notes: precision.value.trim(), phase};
@@ -18,28 +20,36 @@ function bookingAnswerNotice(text, tone = '') {
   bookingAnswersStatus.hidden = false;
 }
 async function prepareBookingAnswers() {
-  if (!formationFirst || !document.body.dataset.deskRole) return '';
+  if (requestType !== 'formation') return '';
+  // A signed-in desk is required to persist the answers before the iframe opens.
+  // Retrying after login must keep this tab's form and its original call key.
   try {
+    if (!document.body.dataset.deskCsrf && !await refreshFeedbackSession()) {
+      throw Object.assign(new Error(), {status: 401});
+    }
     const data = await postDeskData(bookingAnswersPath, bookingAnswersPayload('prepare'));
+    if (!/^desk-[a-f0-9]{32}$/.test(data.reference || '')) throw new Error();
     return data.reference;
-  } catch {
-    // The confirmation request still saves the answers if staging was unavailable.
-    return '';
+  } catch (error) {
+    if ([401, 403].includes(error.status)) {
+      delete document.body.dataset.deskCsrf;
+      error.message = 'Connectez-vous au secrétariat, puis réessayez ici. Vos réponses restent dans cet onglet.';
+    } else if (error.status !== 400) {
+      error.message = 'Impossible de sauvegarder les réponses avant la réservation. Gardez cet onglet ouvert et réessayez.';
+    }
+    throw error;
   }
 }
-async function confirmBookingAnswers(alreadyLinked = false) {
-  if (!document.body.dataset.deskRole) {
-    bookingAnswerNotice('Finalisez l’appel pour transmettre vos réponses au CRM.', 'is-error');
-    return;
-  }
+async function confirmBookingAnswers(alreadyLinked = false, inviteeUri = '') {
   bookingAnswerNotice('Sauvegarde des réponses dans le CRM…');
   try {
     if (!alreadyLinked) {
       const response = await fetch(bookingAnswersPath, {method: 'POST', headers: deskJsonHeaders(),
-        keepalive: true, body: JSON.stringify(bookingAnswersPayload('confirmed'))});
+        keepalive: true, body: JSON.stringify({...bookingAnswersPayload('confirmed'), invitee_uri: inviteeUri})});
       if (!response.ok || !(await response.json()).linked) throw new Error();
     }
-    bookingAnswerNotice('Réponses sauvegardées dans le CRM. Cliquez sur « Voir le récapitulatif », puis sur « Finaliser l’appel ».', 'is-success');
+    const next = formationFirst ? 'Voir le récapitulatif' : 'Continuer vers les précisions';
+    bookingAnswerNotice('Réponses sauvegardées dans le CRM. Cliquez sur « ' + next + ' », puis sur « Finaliser l’appel ».', 'is-success');
   } catch {
     bookingAnswerNotice('Rendez-vous réservé. Sauvegarde CRM à vérifier. Finalisez l’appel sans reprendre de rendez-vous.', 'is-error');
   }
